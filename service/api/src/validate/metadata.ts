@@ -24,6 +24,8 @@ export interface NativeDecl {
   paths: string[];
   sharedPath?: string;
   staticPath?: string;
+  /** What the osx-* subdirs use instead of `soname` and `file` (kind shared only): the library's name there and its resolved archive path. */
+  macos?: { soname: string; path: string };
 }
 
 export interface Mopm {
@@ -104,21 +106,40 @@ export function checkMopm(o: Record<string, unknown>, schema: 1 | 2 = METADATA_S
       if (r.exclusive !== undefined && (!isStr(r.exclusive) || !EXCLUSIVE_PATTERN.test(r.exclusive))) {
         return bad(`native '${r.id}': 'exclusive' must be a non-empty string with no leading or trailing space and no control character`);
       }
+      let macos: { soname: string; file: string } | undefined;
+      if (r.macos !== undefined && r.macos !== null) {
+        const m = r.macos as Record<string, unknown>;
+        if (typeof m !== 'object' || Array.isArray(m) || !isStr(m.soname) || !SONAME_PATTERN.test(m.soname) || !isStr(m.file)) {
+          return bad(`native '${r.id}': 'macos' must be an object with 'soname' and 'file'`);
+        }
+        if (kind !== 'shared') return bad(`native '${r.id}': 'macos' is only for kind shared`);
+        macos = { soname: m.soname, file: m.file };
+      }
       if ((kind === 'shared' || kind === 'both') && r.file === undefined) return bad(`native '${r.id}': kind ${String(kind)} needs 'file'`);
       if ((kind === 'static' || kind === 'both') && r.static_file === undefined) return bad(`native '${r.id}': kind ${String(kind)} needs 'static_file'`);
       const paths: string[] = [];
       const resolvedBy: Record<string, string> = {};
-      for (const [field, rel] of [['file', r.file], ['static_file', r.static_file]] as const) {
+      for (const [field, rel] of [['file', r.file], ['static_file', r.static_file], ['macos', macos?.file]] as const) {
         if (rel === undefined) continue;
         const resolved = posix.normalize(posix.join('lib/mojo', rel as string));
         // Native libraries live directly in lib/: one level, no climbing out, no absolute paths.
         if ((rel as string).startsWith('/') || !/^lib\/[^/]+$/.test(resolved)) {
           return fail('native_path', `native '${r.id}': '${String(rel)}' does not resolve to a file directly under lib/`);
         }
-        paths.push(resolved);
+        // `paths` is what every archive claims; the macOS file is claimed by the osx-* archives only, in place of `file`.
+        if (field !== 'macos') paths.push(resolved);
         resolvedBy[field] = resolved;
       }
-      native.push({ id: r.id, soname: r.soname, kind: kind as NativeDecl['kind'], mode: mode as NativeDecl['mode'], paths, sharedPath: resolvedBy.file, staticPath: resolvedBy.static_file });
+      native.push({
+        id: r.id,
+        soname: r.soname,
+        kind: kind as NativeDecl['kind'],
+        mode: mode as NativeDecl['mode'],
+        paths,
+        sharedPath: resolvedBy.file,
+        staticPath: resolvedBy.static_file,
+        ...(macos === undefined ? {} : { macos: { soname: macos.soname, path: resolvedBy.macos } }),
+      });
     }
   }
   return { name: o.name, version: o.version as string | undefined, deps, native, ...(o.source_sha256 === undefined ? {} : { sourceSha256: o.source_sha256 as string }) };
@@ -266,6 +287,11 @@ export function checkNativeNames(n: NativeDecl): void {
     const base = baseOf(n.sharedPath);
     const ok = base === n.soname || (/\.so(?:\.\d+)*$/.test(n.soname) && base.startsWith(`${n.soname}.`));
     if (!ok) fail('native_path', `native '${n.id}': file '${base}' does not fit soname '${n.soname}'`);
+  }
+  if (n.macos !== undefined) {
+    const base = baseOf(n.macos.path);
+    const ok = base === n.macos.soname || (/\.so(?:\.\d+)*$/.test(n.macos.soname) && base.startsWith(`${n.macos.soname}.`));
+    if (!ok) fail('native_path', `native '${n.id}': file '${base}' does not fit soname '${n.macos.soname}'`);
   }
   if (n.staticPath !== undefined) {
     const base = baseOf(n.staticPath);

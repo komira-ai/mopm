@@ -520,7 +520,9 @@ describe('the verdict codes are the contract', () => {
     expect(native.properties.kind.enum).toEqual([...NATIVE_KINDS]);
     expect(native.properties.mode.enum).toEqual([...NATIVE_MODES]);
     expect(new RegExp(native.properties.soname.pattern).source).toBe(SONAME_PATTERN.source);
-    expect(Object.keys(native.properties).sort()).toEqual(['exclusive', 'file', 'id', 'kind', 'mode', 'needs', 'soname', 'static_file']);
+    expect(Object.keys(native.properties).sort()).toEqual(['exclusive', 'file', 'id', 'kind', 'macos', 'mode', 'needs', 'soname', 'static_file']);
+    expect(native.properties.macos.required).toEqual(['soname', 'file']);
+    expect(new RegExp(native.properties.macos.properties.soname.pattern).source).toBe(SONAME_PATTERN.source);
     expect(native.properties.exclusive.type).toBe('string');
     expect(native.properties.exclusive.minLength).toBe(1);
     expect(new RegExp(native.properties.exclusive.pattern).source).toBe(EXCLUSIVE_PATTERN.source);

@@ -24,8 +24,9 @@
 //!    comes before its dependents; a cycle is refused. Dev-dependencies are not packed and are not edges.
 //! 3. Pack. The `.mojoc` of a member for a subdir is `<artifacts>/<subdir>/<namespace>/<import name>.mojoc`; each subdir that has one is
 //!    packed, with the path of every path dependency dropped and its version requirement kept (src/core/conda.zig).
-//!    A member with `[native.<id>]` libraries also needs, per subdir, each one's static archive at
-//!    `<artifacts>/<subdir>/<namespace>/<import name>.native/<archive name>` (`lib<id>.a`, or the native's `soname`), packed as
+//!    A member with `[native.<id>]` libraries also needs, per subdir, each one's file at
+//!    `<artifacts>/<subdir>/<namespace>/<import name>.native/<file name>`: a static archive `lib<id>.a` (or the native's
+//!    `soname`), or a shared library `lib<id>.so` (Linux subdirs) or `lib<id>.dylib` (osx-arm64), packed as
 //!    `mopm pack --native` packs it; one missing is refused, and `noarch` cannot hold natives.
 //!    A member with `[targets] bins` ships each program's source (the `.mojo` file the entry names, below the member
 //!    directory) in every subdir's package, at `lib/mojo/<import name>.bins/<bin>.mojo` (src/core/bins.zig); an unreadable,
@@ -57,6 +58,7 @@ const core = @import("mopm_core");
 const http = core.http;
 const manifest = core.manifest;
 const conda = core.conda;
+const metadata = core.metadata;
 const bins_mod = core.bins;
 const source_digest = core.source_digest;
 const registry = core.registry;
@@ -451,9 +453,17 @@ pub fn metadataProblem(arena: Allocator, in: conda.Input, paths: []const []const
     return null;
 }
 
-/// The directory of a member's native archives beside its `.mojoc`: `<artifacts>/<subdir>/<namespace>/<name>.native/<archive name>`,
-/// where the archive name is `lib<id>.a` (or the `soname` of the `[native.<id>]`).
+/// The directory of a member's native libraries beside its `.mojoc`: `<artifacts>/<subdir>/<namespace>/<name>.native/<file name>`,
+/// where the file name is `lib<id>.a` (or the `soname` of the `[native.<id>]`) for a static archive, and `lib<id>.so`
+/// (Linux subdirs) or `lib<id>.dylib` (osx-arm64) for a shared library (`nativeFileName`).
 pub const native_dir_suffix = ".native";
+
+/// The name of the file of `n` that `mopm stage` reads from the artifacts of `subdir`.
+pub fn nativeFileName(arena: Allocator, n: manifest.NativeLib, subdir: []const u8) Allocator.Error![]const u8 {
+    if (n.kind != .shared) return n.archiveName(arena);
+    const ext = if (metadata.Os.ofSubdir(subdir) == .macos) "dylib" else "so";
+    return std.fmt.allocPrint(arena, "lib{s}.{s}", .{ n.id, ext });
+}
 
 /// Packs `m` from the artifacts of every build in `builds`, or the reason it cannot be.
 pub fn packMember(arena: Allocator, members: []const Member, m: Member, builds: []const Build) !Result(Staged) {
@@ -560,21 +570,22 @@ const Packer = struct {
                 else => return bad(T, arena, "{s}: {s}", .{ file, @errorName(e) }),
             };
             if (bytes.len == 0) return bad(T, arena, "{s} is empty", .{file});
-            // The static archives of the member's `[native.<id>]`, as `mopm pack --native` would be given them.
+            // The native libraries of the member's `[native.<id>]`, as `mopm pack --native` would be given them.
             var natives = std.ArrayList(conda.Native).init(arena);
             if (m.m.native.len > 0) {
                 if (std.mem.eql(u8, subdir, "noarch")) {
                     return bad(T, arena, "{s} declares native libraries, which are built for one platform; its artifact must be under linux-64 (or another subdir), not noarch ({s})", .{ m.name, file });
                 }
                 for (m.m.native) |n| {
-                    const archive_name = try n.archiveName(arena);
-                    const nfile = try std.fmt.allocPrint(arena, "{s}/{s}/{s}/{s}{s}/{s}", .{ artifacts, subdir, m.m.package.namespace, m.import, native_dir_suffix, archive_name });
+                    const file_name = try nativeFileName(arena, n, subdir);
+                    const nfile = try std.fmt.allocPrint(arena, "{s}/{s}/{s}/{s}{s}/{s}", .{ artifacts, subdir, m.m.package.namespace, m.import, native_dir_suffix, file_name });
+                    const what = if (n.kind == .shared) "shared library" else "archive";
                     const nbytes = std.fs.cwd().readFileAlloc(arena, nfile, 1 << 30) catch |e| switch (e) {
-                        error.FileNotFound => return bad(T, arena, "{s}: native library '{s}' has no archive for {s}: expected {s}", .{ m.name, n.id, subdir, nfile }),
+                        error.FileNotFound => return bad(T, arena, "{s}: native library '{s}' has no {s} for {s}: expected {s}", .{ m.name, n.id, what, subdir, nfile }),
                         else => return bad(T, arena, "{s}: {s}: {s}", .{ m.name, nfile, @errorName(e) }),
                     };
-                    const native = conda.Native{ .id = n.id, .soname = archive_name, .needs = n.needs, .exclusive = n.exclusive, .link = n.link, .archive = nbytes };
-                    if (try conda.nativeProblem(arena, native)) |why_not| return bad(T, arena, "{s}: {s}: {s}", .{ m.name, nfile, why_not });
+                    const native = conda.Native{ .id = n.id, .soname = file_name, .kind = n.kind, .mode = n.mode, .needs = n.needs, .exclusive = n.exclusive, .link = n.link, .archive = nbytes };
+                    if (try conda.nativeProblem(arena, native, subdir)) |why_not| return bad(T, arena, "{s}: {s}: {s}", .{ m.name, nfile, why_not });
                     try natives.append(native);
                 }
             }

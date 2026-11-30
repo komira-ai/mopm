@@ -210,7 +210,10 @@ function run(buf: Buffer, expected: PublishExpectation, options: ValidatorOption
     if (ids.has(n.id)) fail('manifest_schema', `native id '${n.id}' is declared twice`);
     ids.add(n.id);
     checkNativeNames(n);
-    for (const p of n.paths) {
+    // In an osx-* archive a native with `macos` claims that file instead of its `file`.
+    const mac = expected.subdir.startsWith('osx-') ? n.macos : undefined;
+    const claims = mac === undefined ? n.paths : n.paths.map((p) => (p === n.sharedPath ? mac.path : p));
+    for (const p of claims) {
       if (roles.get(p) !== 'native') fail('native_missing', `native '${n.id}' declares '${p}', which the package does not contain`, p);
       claimed.add(p);
     }

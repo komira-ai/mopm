@@ -341,10 +341,16 @@ pub fn render(p: Plan, w: anytype) !void {
     for (p.diagnostics) |d| try w.print("  [{s}] {s}: {s}\n", .{ @tagName(d.command), @tagName(d.code), d.message });
 }
 
-/// Read and parse a `<import name>.mopm.json`; its directory anchors the native paths.
+/// Read and parse a `<import name>.mopm.json`; its directory anchors the native paths. Its native libraries are as they are
+/// on this machine's OS (`metadata.Native.forOs`): an installed package holds the files of the host's subdir.
 pub fn loadInput(arena: Allocator, path: []const u8) !Input {
+    return loadInputFor(arena, path, metadata.Os.host());
+}
+
+/// `loadInput` for the files of `os`.
+pub fn loadInputFor(arena: Allocator, path: []const u8, os: metadata.Os) !Input {
     const text = try std.fs.cwd().readFileAlloc(arena, path, 1 << 20);
-    const meta = try metadata.parse(arena, text);
+    const meta = try metadata.forOs(arena, try metadata.parse(arena, text), os);
     return .{ .dir = std.fs.path.dirname(path) orelse ".", .meta = meta };
 }
 
@@ -704,6 +710,32 @@ test "an absolute directory is normalised: ../ from lib/mojo lands in lib" {
     try expectList(&.{ "-L/env/lib", "-lx" }, p.build);
     try expectList(&.{"/env/lib/libx.so.1"}, p.run);
     try expectList(&.{"/env/lib/libx.so.1"}, p.preload);
+}
+
+// Defect it catches: a consumer on macOS linking (or a dlopen-ing package finding) `libx.so`, the Linux name, when the package
+// installed `lib/libx.dylib` from its osx-arm64 file.
+test "an installed package's metadata is read for an OS: on macOS a shared library's macos file, on Linux its own" {
+    var t = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer t.deinit();
+    const a = t.allocator();
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.makePath("lib/mojo");
+    try tmp.dir.writeFile("lib/mojo/x.mopm.json",
+        \\{"schema": 2, "name": "t/xx", "native": [
+        \\  {"id": "x", "soname": "libx.so", "file": "../libx.so", "macos": {"soname": "libx.dylib", "file": "../libx.dylib"}}]}
+    );
+    const root = try tmp.dir.realpathAlloc(a, ".");
+    const path = try std.fs.path.join(a, &.{ root, "lib/mojo/x.mopm.json" });
+    const lib = try std.fs.path.join(a, &.{ root, "lib" });
+
+    const mac = try plan(a, &.{try loadInputFor(a, path, .macos)});
+    try expectList(&.{ try std.fmt.allocPrint(a, "-L{s}", .{lib}), "-lx" }, mac.build);
+    try expectList(&.{try std.fs.path.join(a, &.{ lib, "libx.dylib" })}, mac.run);
+    const linux = try plan(a, &.{try loadInputFor(a, path, .linux)});
+    try expectList(&.{try std.fs.path.join(a, &.{ lib, "libx.so" })}, linux.run);
+    const host = try plan(a, &.{try loadInput(a, path)});
+    try expectList(&.{try std.fs.path.join(a, &.{ lib, if (@import("builtin").os.tag == .macos) "libx.dylib" else "libx.so" })}, host.run);
 }
 
 // Golden tests: read tests/fixtures and tests/golden relative to the working

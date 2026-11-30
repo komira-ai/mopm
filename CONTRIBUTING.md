@@ -71,6 +71,10 @@ Two builds describe the same program, and both stay.
   The `readme-e2e` job of `e2e.yml` runs `site/tools/readme-e2e.ts` after every deploy: the package page's shell and the
   view the site's own code builds from the API's readme, failing when the readme shows `mojo-hidden`
   (`site/README.md`, "Smoke test"); `site/test/readme-e2e.test.ts` runs it against a fake site (`//site:test`).
+  `//:shared_native` (`tests/drivers/shared_native_test.zig`, on every pull request; `//:shared_native_macos` is the same file on a Mac) packs a package
+  that ships its own shared library (`[native.<id>] kind = "shared"`), serves it from the fake registry, syncs it, and runs a real program,
+  with an empty environment, that opens the library by its bare name: the run path of the installed program is all that finds it
+  (the library and the program are built from `tests/shared_native` by `tests/shared_native/defs.bzl`).
   `//:native_static` (farm only, with `tests/drivers/mojo_compile_shim.zig` as the toolchain's `mojo_compile`) takes a
   static archive in an empty-module package from `mopm pack` and `mopm lock` to a test linked by `mopm unit test`.
   `//:native_workspace` is the walk of a user whose workspace member ships its own C library (`[native.<id>]` with `srcs`, fixture

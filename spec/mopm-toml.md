@@ -124,9 +124,21 @@ A package's name is a full name, `<namespace>/<name>`, such as `komira-ai/json`.
   the installed `<name>.mopm.json` (see `package-metadata.schema.json`) is what
   consumers' tooling reads. `needs` (sonames of other packages' libraries this
   one needs) and `exclusive` (a group name) are copied into that entry. `mopm
-  pack` packs a library with `kind = "static"` and `mode = "link"`, from the
-  archive given per subdir (`--native <id>=<subdir>:<file>`); a package that
-  declares one has no `noarch` file. A static library can also give `srcs`,
+  pack` packs a library with `kind = "static"` (`mode = "link"`) or `kind =
+  "shared"` (`mode = "link"` or `"load"`); `kind = "both"` and a static library
+  with `mode = "load"` are refused. The file is given per subdir
+  (`--native <id>=<subdir>:<file>`): its name is `lib<stem>.a` for a static
+  archive, `lib<stem>.so` in `linux-64` and `linux-aarch64` and
+  `lib<stem>.dylib` in `osx-arm64` for a shared library (`<stem>` has no `.` or
+  `/`, and is the same in every subdir; versioned names such as `libx.so.1` are
+  not packed). Its contents are checked against the subdir: an `ar` archive; an
+  ELF64 little-endian shared object for x86_64 (`linux-64`) or aarch64
+  (`linux-aarch64`); a thin 64-bit arm64 Mach-O dynamic library (`osx-arm64`;
+  a fat file is refused). A shared library may not set `soname` (that key names
+  a static archive). Its metadata entry names both platforms' files, whatever
+  subdirs were packed: `soname` and `file` for Linux, and `macos` (`soname` and
+  `file`) for macOS, so the metadata is the same bytes in every subdir's file. A
+  package that declares one has no `noarch` file. A static library can also give `srcs`,
   `hdrs`, `cflags`, `cflags_by_os`, `includes` and `soname`: the C sources a
   build system compiles into its archive (`unit-graph.md`, "Member natives").
   `provided = true` (with `kind = "static"` and `mode = "link"`) says the

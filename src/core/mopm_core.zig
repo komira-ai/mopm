@@ -87,6 +87,7 @@ test {
     _ = @import("ci_oidc.zig");
     _ = @import("conda.zig");
     _ = @import("conda_names_test.zig");
+    _ = @import("conda_shared_test.zig");
     _ = @import("bins.zig");
     _ = @import("source_digest.zig");
     _ = @import("resolve.zig");

@@ -44,6 +44,7 @@ const core = @import("mopm_core");
 const http = core.http;
 const manifest = core.manifest;
 const conda = core.conda;
+const metadata = core.metadata;
 const bins_mod = core.bins;
 const source_digest = core.source_digest;
 const registry = core.registry;
@@ -61,7 +62,8 @@ const usage =
     \\                    [--readme <file>] [--dry-run] [--oidc]
     \\
     \\  <subdir> is noarch (the default), linux-64, linux-aarch64 or osx-arm64.
-    \\  --native gives the static archive (lib<name>.a) of a [native.<id>] for one subdir; never noarch.
+    \\  --native gives the file of a [native.<id>] for one subdir, never noarch: a static archive (lib<name>.a), or a
+    \\  shared library (lib<name>.so for linux-64 and linux-aarch64, lib<name>.dylib for osx-arm64).
     \\  The token is $MOPM_TOKEN, else the one 'mopm login' stored.
     \\  --oidc, inside a GitHub Actions job with 'id-token: write', gets the token from the job's identity instead.
     \\
@@ -337,10 +339,11 @@ fn nativeBad(arena: Allocator, comptime fmt: []const u8, args: anytype) Allocato
     return .{ .bad = try std.fmt.allocPrint(arena, fmt, args) };
 }
 
-/// The static archives to pack, by subdir: for each `[native.<id>]` of `m` and each subdir `f.mojoc` packs, the file
-/// `--native` names, read and checked, or the reason it cannot be done. The registry wants every subdir's file to hold every
-/// native the metadata declares and every file of the version to carry the same `.mopm.json`, so a native without an
-/// archive for a subdir, a `--native` that nothing declares or packs, and a soname that differs between subdirs are
+/// The native libraries to pack, by subdir: for each `[native.<id>]` of `m` and each subdir `f.mojoc` packs, the file
+/// `--native` names (a static archive, or a shared library), read and checked, or the reason it cannot be done. The
+/// registry wants every subdir's file to hold every native the metadata declares and every file of the version to carry
+/// the same `.mopm.json`, so a native without a file for a subdir, a `--native` that nothing declares or packs, and a name
+/// that differs between subdirs (for a shared library: a stem, as `libx.so` and `libx.dylib` are one library) are
 /// refused here, before a byte is packed.
 fn nativeFiles(arena: Allocator, m: manifest.Manifest, f: Flags) anyerror!Files {
     var by_subdir = std.StringHashMap([]const conda.Native).init(arena);
@@ -370,13 +373,17 @@ fn nativeFiles(arena: Allocator, m: manifest.Manifest, f: Flags) anyerror!Files 
                 if (std.mem.eql(u8, nf.id, n.id) and std.mem.eql(u8, nf.subdir, entry.subdir)) found = nf;
             }
             const nf = found orelse {
+                if (n.kind == .shared) {
+                    const ext = if (metadata.Os.ofSubdir(entry.subdir) == .macos) "dylib" else "so";
+                    return nativeBad(arena, "native library '{s}' has no shared library for {s}: add --native {s}={s}:<lib<name>.{s}>", .{ n.id, entry.subdir, n.id, entry.subdir, ext });
+                }
                 return nativeBad(arena, "native library '{s}' has no archive for {s}: add --native {s}={s}:<lib<name>.a>", .{ n.id, entry.subdir, n.id, entry.subdir });
             };
             const bytes = std.fs.cwd().readFileAlloc(arena, nf.path, 1 << 30) catch |e| {
                 return nativeBad(arena, "{s}: {s}", .{ nf.path, @errorName(e) });
             };
-            const native = conda.Native{ .id = n.id, .soname = std.fs.path.basename(nf.path), .needs = n.needs, .exclusive = n.exclusive, .link = n.link, .archive = bytes };
-            if (try conda.nativeProblem(arena, native)) |why| {
+            const native = conda.Native{ .id = n.id, .soname = std.fs.path.basename(nf.path), .kind = n.kind, .mode = n.mode, .needs = n.needs, .exclusive = n.exclusive, .link = n.link, .archive = bytes };
+            if (try conda.nativeProblem(arena, native, entry.subdir)) |why| {
                 return nativeBad(arena, "{s}: {s}", .{ nf.path, why });
             }
             // A native the build system builds from `srcs`, or another rule provides, has the name the unit graph gave its archive; consumers' `needs` name it.
@@ -386,9 +393,17 @@ fn nativeFiles(arena: Allocator, m: manifest.Manifest, f: Flags) anyerror!Files 
                     return nativeBad(arena, "{s}: native library '{s}' is built as {s} (its soname in {s}); the archive given is named {s}", .{ nf.path, n.id, want, f.manifest, native.soname });
                 }
             }
-            // The first subdir fixes the name; a later one that differs would make a different `.mopm.json`.
+            // The first subdir fixes the name; a later one that differs would make a different `.mopm.json`. A shared
+            // library is one name on each OS, `lib<stem>.so` and `lib<stem>.dylib`: the stem is what must agree.
             for (by_subdir.get(f.mojoc[0].subdir) orelse &.{}) |first| {
-                if (std.mem.eql(u8, first.id, n.id) and !std.mem.eql(u8, first.soname, native.soname)) {
+                if (!std.mem.eql(u8, first.id, n.id)) continue;
+                if (n.kind == .shared) {
+                    const a_names = (try conda.sharedNames(arena, first.soname)).?;
+                    const b_names = (try conda.sharedNames(arena, native.soname)).?;
+                    if (!std.mem.eql(u8, a_names.linux, b_names.linux)) {
+                        return nativeBad(arena, "native library '{s}' is {s} for {s} but {s} for {s}; every subdir's file carries the same metadata, so the library has one name (lib<name>.so on Linux, lib<name>.dylib on macOS)", .{ n.id, first.soname, f.mojoc[0].subdir, native.soname, entry.subdir });
+                    }
+                } else if (!std.mem.eql(u8, first.soname, native.soname)) {
                     return nativeBad(arena, "native library '{s}' is {s} for {s} but {s} for {s}; every subdir's file carries the same metadata, so the archive has one name", .{ n.id, first.soname, f.mojoc[0].subdir, native.soname, entry.subdir });
                 }
             }
@@ -997,6 +1012,95 @@ test "a provided native is packed under lib<id>.a or its soname, and an archive 
     try std.testing.expect(found == .bad);
     try std.testing.expect(std.mem.indexOf(u8, found.bad, "native library 'shim' is built as libshim.a") != null);
     try std.testing.expect(std.mem.indexOf(u8, found.bad, "the archive given is named libother.a") != null);
+}
+
+/// The first bytes of a shared library of `subdir`, then `tail`: an ELF64 shared object for the machine of a Linux subdir
+/// (x86_64 or aarch64), or a 64-bit arm64 Mach-O dynamic library for osx-arm64 (what `conda.nativeProblem` reads).
+fn sharedLibraryForTest(a: Allocator, subdir: []const u8, tail: []const u8) ![]const u8 {
+    if (std.mem.eql(u8, subdir, "osx-arm64")) {
+        var h = [_]u8{0} ** 32;
+        std.mem.writeInt(u32, h[0..4], 0xfeedfacf, .little);
+        std.mem.writeInt(u32, h[4..8], 0x0100000c, .little);
+        std.mem.writeInt(u32, h[12..16], 6, .little);
+        return std.mem.concat(a, u8, &.{ &h, tail });
+    }
+    var h = [_]u8{0} ** 64;
+    @memcpy(h[0..4], "\x7fELF");
+    h[4] = 2;
+    h[5] = 1;
+    std.mem.writeInt(u16, h[16..18], 3, .little);
+    std.mem.writeInt(u16, h[18..20], if (std.mem.eql(u8, subdir, "linux-aarch64")) 183 else 62, .little);
+    return std.mem.concat(a, u8, &.{ &h, tail });
+}
+
+// Behaviour: a shared library is packed per subdir from the file `--native` names, under that file's name (lib<stem>.so on
+// Linux, lib<stem>.dylib on macOS) with the manifest's kind, mode, needs and group; one stem in every subdir, and a file of
+// the subdir's platform, or a refusal that says what is wrong before a byte is packed.
+test "nativeFiles packs a shared library per subdir under its platform's name, and refuses another stem, platform or a missing one" {
+    var st = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer st.deinit();
+    const a = st.allocator();
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.makePath("linux");
+    try tmp.dir.makePath("osx");
+    try tmp.dir.makePath("arm");
+    try tmp.dir.writeFile("linux/libanswer.so", try sharedLibraryForTest(a, "linux-64", "linux"));
+    try tmp.dir.writeFile("arm/libanswer.so", try sharedLibraryForTest(a, "linux-aarch64", "arm"));
+    try tmp.dir.writeFile("osx/libanswer.dylib", try sharedLibraryForTest(a, "osx-arm64", "osx"));
+    try tmp.dir.writeFile("osx/libother.dylib", try sharedLibraryForTest(a, "osx-arm64", "osx"));
+    try tmp.dir.writeFile("osx/libanswer.so", try sharedLibraryForTest(a, "osx-arm64", "osx"));
+    const root = try tmp.dir.realpathAlloc(a, ".");
+    var diag: manifest.Diagnostic = .{};
+    const head = "[package]\nname = \"example/answer\"\nversion = \"1.0.0\"\n\n[toolchain]\nmojo = \"1.0.0\"\n\n";
+    const m = try manifest.parse(a, head ++ "[native.answer]\nkind = \"shared\"\nmode = \"load\"\nneeds = [\"libz.so\"]\nexclusive = \"libanswer\"\n", &diag);
+    const linux = Mojoc{ .subdir = "linux-64", .path = "x" };
+    const arm = Mojoc{ .subdir = "linux-aarch64", .path = "x" };
+    const osx = Mojoc{ .subdir = "osx-arm64", .path = "x" };
+    const at = struct {
+        fn f(arena: Allocator, r: []const u8, id: []const u8, subdir: []const u8, rel: []const u8) NativeFile {
+            return .{ .id = id, .subdir = subdir, .path = std.fs.path.join(arena, &.{ r, rel }) catch unreachable };
+        }
+    }.f;
+    const n_linux = at(a, root, "answer", "linux-64", "linux/libanswer.so");
+    const n_arm = at(a, root, "answer", "linux-aarch64", "arm/libanswer.so");
+    const n_osx = at(a, root, "answer", "osx-arm64", "osx/libanswer.dylib");
+
+    const got = try nativeOk(a, m, nativeFlags(&.{ linux, arm, osx }, &.{ n_osx, n_linux, n_arm }));
+    for ([_][2][]const u8{ .{ "linux-64", "libanswer.so" }, .{ "linux-aarch64", "libanswer.so" }, .{ "osx-arm64", "libanswer.dylib" } }) |want| {
+        const n = got.get(want[0]).?;
+        try std.testing.expectEqual(@as(usize, 1), n.len);
+        try std.testing.expectEqualStrings(want[1], n[0].soname);
+        try std.testing.expectEqual(metadata.Kind.shared, n[0].kind);
+        try std.testing.expectEqual(metadata.Mode.load, n[0].mode);
+        try std.testing.expectEqualStrings("libz.so", n[0].needs[0]);
+        try std.testing.expectEqualStrings("libanswer", n[0].exclusive);
+        try std.testing.expectEqualStrings(try sharedLibraryForTest(a, want[0], if (std.mem.eql(u8, want[0], "linux-64")) "linux" else if (std.mem.eql(u8, want[0], "osx-arm64")) "osx" else "arm"), n[0].archive);
+    }
+    // Packed, the three files carry one metadata.
+    var sha: ?[64]u8 = null;
+    for ([_]Mojoc{ linux, arm, osx }) |mo| {
+        const p = try conda.pack(a, .{ .name = "example/answer", .version = "1.0.0", .compiler = "1.0.0", .subdir = mo.subdir, .mojoc = "MOJOC", .natives = got.get(mo.subdir).? });
+        if (sha) |s0| try std.testing.expectEqualSlices(u8, &s0, &p.manifest_sha256);
+        sha = p.manifest_sha256;
+    }
+
+    const Refusal = struct { flags: Flags, want: []const u8 };
+    const refusals = [_]Refusal{
+        .{ .flags = nativeFlags(&.{ linux, osx }, &.{n_linux}), .want = "native library 'answer' has no shared library for osx-arm64: add --native answer=osx-arm64:<lib<name>.dylib>" },
+        .{ .flags = nativeFlags(&.{ osx, linux }, &.{n_osx}), .want = "native library 'answer' has no shared library for linux-64: add --native answer=linux-64:<lib<name>.so>" },
+        .{ .flags = nativeFlags(&.{ linux, osx }, &.{ n_linux, at(a, root, "answer", "osx-arm64", "osx/libother.dylib") }), .want = "native library 'answer' is libanswer.so for linux-64 but libother.dylib for osx-arm64; every subdir's file carries the same metadata, so the library has one name (lib<name>.so on Linux, lib<name>.dylib on macOS)" },
+        .{ .flags = nativeFlags(&.{osx}, &.{at(a, root, "answer", "osx-arm64", "osx/libanswer.so")}), .want = "'libanswer.so' is not a shared library name for osx-arm64; it must be lib<name>.dylib with no other dot" },
+        .{ .flags = nativeFlags(&.{linux}, &.{at(a, root, "answer", "linux-64", "arm/libanswer.so")}), .want = "libanswer.so is not a shared library for linux-64 (it is not an ELF shared object for x86_64)" },
+    };
+    for (refusals) |r| {
+        const found = try nativeFiles(a, m, r.flags);
+        try std.testing.expect(found == .bad);
+        std.testing.expect(std.mem.indexOf(u8, found.bad, r.want) != null) catch |e| {
+            std.debug.print("said '{s}', want '{s}'\n", .{ found.bad, r.want });
+            return e;
+        };
+    }
 }
 
 test "version refusals" {

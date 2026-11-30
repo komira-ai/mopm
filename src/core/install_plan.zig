@@ -174,13 +174,24 @@ fn reusable(old: ?lock.Lock, rec: *const resolve.Record, f: resolve.File) ?[]con
         for (rec.native) |n| {
             var have = false;
             for (q.native) |m| {
-                if (std.mem.eql(u8, m.id, n.id) and std.mem.eql(u8, m.soname, n.soname) and m.sha256 != null) have = true;
+                if (std.mem.eql(u8, m.id, n.id) and sameLibrary(m.soname, n.soname, f.subdir) and m.sha256 != null) have = true;
             }
             all = all and have;
         }
         if (all) return q.native;
     }
     return null;
+}
+
+/// Whether the lock's `pinned` soname of a library is the one the index names `listed`, in the file of `subdir`: the same name,
+/// or, in an osx-* subdir, the macOS name of a shared library the index lists by its Linux name (`libx.dylib` for `libx.so`:
+/// the same link name). The file's sha256 is the lock's, so its metadata, which decides the name, is the one pinned.
+fn sameLibrary(pinned: []const u8, listed: []const u8, subdir: []const u8) bool {
+    if (std.mem.eql(u8, pinned, listed)) return true;
+    if (metadata.Os.ofSubdir(subdir) != .macos or !std.mem.endsWith(u8, pinned, ".dylib")) return false;
+    const a = metadata.linkName(pinned) orelse return false;
+    const b = metadata.linkName(listed) orelse return false;
+    return std.mem.eql(u8, a, b);
 }
 
 /// Fetches the file `f` of `rec`, checks it is the bytes the repodata and the index agreed on, and returns its
@@ -212,27 +223,31 @@ fn pinNatives(arena: Allocator, rec: *const resolve.Record, f: resolve.File, cha
     if (meta.native.len != rec.native.len) {
         return bad(arena, diag, "{s} {s}: the index lists {d} native libraries, and {s}/{s} declares {d}", .{ rec.name, rec.version, rec.native.len, f.subdir, f.filename, meta.native.len });
     }
+    // The index names each library by its soname on Linux (the metadata's `soname`); the file of an osx-* subdir holds the
+    // library under its macOS name when the metadata gives one, and that is the name the lock pins for this subdir.
+    const os = metadata.Os.ofSubdir(f.subdir);
     var paths = std.ArrayList([]const u8).init(arena);
+    var here = std.ArrayList(metadata.Native).init(arena);
     for (rec.native) |n| {
         const m = declared(meta, n) orelse {
             return bad(arena, diag, "{s} {s}: the index lists native library {s} ({s}), and {s}/{s} does not declare it", .{ rec.name, rec.version, n.id, n.soname, f.subdir, f.filename });
         };
-        try paths.append(try libraryPath(arena, diag, rec, f, m));
+        try here.append(m.forOs(os));
+        try paths.append(try libraryPath(arena, diag, rec, f, here.items[here.items.len - 1]));
     }
 
     const data = conda_unpack.readFiles(arena, bytes, window, paths.items, &unpack_diag) catch |e| return unreadable(arena, diag, rec, f, e, unpack_diag);
     var out = std.ArrayList(lock.Native).init(arena);
-    for (rec.native, 0..) |n, i| {
-        const m = declared(meta, n).?;
+    for (rec.native, here.items, 0..) |n, m, i| {
         const file = data[i] orelse {
-            return bad(arena, diag, "{s}/{s} declares native library {s} ({s}) but holds no {s}", .{ f.subdir, f.filename, n.id, n.soname, paths.items[i] });
+            return bad(arena, diag, "{s}/{s} declares native library {s} ({s}) but holds no {s}", .{ f.subdir, f.filename, n.id, m.soname, paths.items[i] });
         };
         if (file.len == 0) return bad(arena, diag, "{s}/{s}: {s} is empty", .{ f.subdir, f.filename, paths.items[i] });
         var d: [32]u8 = undefined;
         std.crypto.hash.sha2.Sha256.hash(file, &d, .{});
         try out.append(.{
             .id = n.id,
-            .soname = n.soname,
+            .soname = m.soname,
             .sha256 = try arena.dupe(u8, &std.fmt.bytesToHex(d, .lower)),
             .kind = m.kind,
             .needs = m.needs,
@@ -1219,6 +1234,103 @@ test "a .conda the old lock already pins is not fetched again; a different file,
     fetches = 0;
     _ = try worldLock(a, w, old_bare, &diag);
     try std.testing.expectEqual(@as(usize, 3), fetches);
+}
+
+/// The first bytes of a shared library of `subdir` (an ELF64 shared object for x86_64; an arm64 Mach-O dynamic library for
+/// osx-arm64), then `tail`, as `conda.pack` checks them.
+fn sharedLib(a: Allocator, subdir: []const u8, tail: []const u8) ![]const u8 {
+    if (std.mem.eql(u8, subdir, "osx-arm64")) {
+        var h = [_]u8{0} ** 32;
+        std.mem.writeInt(u32, h[0..4], 0xfeedfacf, .little);
+        std.mem.writeInt(u32, h[4..8], 0x0100000c, .little);
+        std.mem.writeInt(u32, h[12..16], 6, .little);
+        return std.mem.concat(a, u8, &.{ &h, tail });
+    }
+    var h = [_]u8{0} ** 64;
+    @memcpy(h[0..4], "\x7fELF");
+    h[4] = 2;
+    h[5] = 1;
+    std.mem.writeInt(u16, h[16..18], 3, .little);
+    std.mem.writeInt(u16, h[18..20], 62, .little);
+    return std.mem.concat(a, u8, &.{ &h, tail });
+}
+
+// Defects it catches: a macOS lock that pins `libanswer.so` (the name the index lists) when the osx-arm64 file holds
+// `libanswer.dylib`, so that the lock is refused or `mopm sync` checks a file that is not there; the Linux library's hash
+// pinned for the Mac; an old lock's macOS pin thrown away (and the file fetched again) because its name is not the index's.
+test "mopm lock pins a shared library per subdir under that subdir's name: libanswer.so for linux-64, libanswer.dylib for osx-arm64" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    const linux_lib = try sharedLib(a, "linux-64", "linux code");
+    const mac_lib = try sharedLib(a, "osx-arm64", "mac code");
+    const pl = try conda.pack(a, .{ .name = "acme/answer", .version = "1.0.0", .compiler = "1.0.0", .subdir = "linux-64", .mojoc = "MOJOC", .natives = &.{.{ .id = "answer", .soname = "libanswer.so", .kind = .shared, .mode = .load, .archive = linux_lib }} });
+    const po = try conda.pack(a, .{ .name = "acme/answer", .version = "1.0.0", .compiler = "1.0.0", .subdir = "osx-arm64", .mojoc = "MOJOC", .natives = &.{.{ .id = "answer", .soname = "libanswer.dylib", .kind = .shared, .mode = .load, .archive = mac_lib }} });
+    // The registry lists the library by the metadata's `soname`, its Linux name, for the whole version.
+    const rec = try recLine(a, "acme/answer", "1.0.0", "", "{\"id\":\"answer\",\"soname\":\"libanswer.so\"}", &.{ .{ .subdir = "linux-64", .p = pl }, .{ .subdir = "osx-arm64", .p = po } });
+    var fetches: usize = 0;
+    const channel = MemoryChannel{
+        .files = try a.dupe(resolve.Pair, &.{
+            .{ "acme/linux-64", try repoJson(a, "linux-64", &.{try repoEntry(a, "acme/answer", "1.0.0", "linux-64", pl)}) },
+            .{ "acme/osx-arm64", try repoJson(a, "osx-arm64", &.{try repoEntry(a, "acme/answer", "1.0.0", "osx-arm64", po)}) },
+        }),
+        .conda = try a.dupe(resolve.Pair, &.{
+            .{ try std.fmt.allocPrint(a, "acme/linux-64/{s}", .{pl.file_name}), pl.bytes },
+            .{ try std.fmt.allocPrint(a, "acme/osx-arm64/{s}", .{po.file_name}), po.bytes },
+        }),
+        .fetches = &fetches,
+    };
+    const index = MemoryIndex{ .files = try a.dupe(resolve.Pair, &.{.{ "acme/answer", rec }}) };
+    var diag: Diagnostic = .{};
+    const res = try resolve.resolve(a, index, .{ .mojo = "1.0.0", .roots = &.{.{ .name = "acme/answer", .requirement = "1" }} }, &diag);
+    const l = buildLock(a, res, "https://conda.mopm.dev/", channel, null, &diag) catch |e| {
+        std.debug.print("{s}: {s}\n", .{ @tagName(diag.kind), diag.message });
+        return e;
+    };
+    try std.testing.expectEqual(@as(usize, 2), fetches);
+    const linux = nativeOf(l, "acme/answer", "linux-64").?;
+    try std.testing.expectEqualStrings("libanswer.so", linux.soname);
+    try std.testing.expectEqualStrings(try hexOf(a, linux_lib), linux.sha256.?);
+    try std.testing.expectEqual(metadata.Kind.shared, linux.kind);
+    const mac = nativeOf(l, "acme/answer", "osx-arm64").?;
+    try std.testing.expectEqualStrings("libanswer.dylib", mac.soname);
+    try std.testing.expectEqualStrings(try hexOf(a, mac_lib), mac.sha256.?);
+    try std.testing.expectEqual(metadata.Kind.shared, mac.kind);
+    // What is written reads back, under every rule of spec/lock.md.
+    const text = try lock.render(a, l);
+    var why: []const u8 = "";
+    _ = lock.parse(a, text, &why) catch |e| {
+        std.debug.print("refused: {s}\n", .{why});
+        return e;
+    };
+
+    // Locked again with that lock: both pins are kept, nothing is fetched.
+    fetches = 0;
+    const again = try buildLock(a, res, "https://conda.mopm.dev/", channel, l, &diag);
+    try std.testing.expectEqual(@as(usize, 0), fetches);
+    try std.testing.expectEqualStrings(text, try lock.render(a, again));
+    // A pin under another library's name is not this library's, on the Mac too: fetched again.
+    const renamed = try a.dupe(lock.Package, l.packages);
+    for (renamed) |*p| {
+        if (std.mem.eql(u8, p.subdir, "osx-arm64")) p.native = try a.dupe(lock.Native, &.{.{ .id = "answer", .soname = "libother.dylib", .sha256 = "4" ** 64, .kind = .shared }});
+    }
+    var old_renamed = l;
+    old_renamed.packages = renamed;
+    fetches = 0;
+    const third = try buildLock(a, res, "https://conda.mopm.dev/", channel, old_renamed, &diag);
+    try std.testing.expectEqual(@as(usize, 1), fetches);
+    try std.testing.expectEqualStrings("libanswer.dylib", nativeOf(third, "acme/answer", "osx-arm64").?.soname);
+}
+
+test "sameLibrary: the index's name, or on the Mac the .dylib of the same library" {
+    try std.testing.expect(sameLibrary("libx.so", "libx.so", "linux-64"));
+    try std.testing.expect(sameLibrary("libx.a", "libx.a", "osx-arm64"));
+    try std.testing.expect(sameLibrary("libx.dylib", "libx.so", "osx-arm64"));
+    try std.testing.expect(!sameLibrary("libx.dylib", "libx.so", "linux-64"));
+    try std.testing.expect(!sameLibrary("liby.dylib", "libx.so", "osx-arm64"));
+    try std.testing.expect(!sameLibrary("libx.a", "libx.so", "osx-arm64"));
+    try std.testing.expect(!sameLibrary("x.dylib", "libx.so", "osx-arm64"));
+    try std.testing.expect(!sameLibrary("libx.dylib", "x.so", "osx-arm64"));
 }
 
 test "a package without natives is never fetched" {

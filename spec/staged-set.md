@@ -15,7 +15,8 @@ request.
 
 `mopm stage --artifacts <dir>` reads each member's library from
 `<dir>/<subdir>/<namespace>/<name>.mojoc`, and each of its natives from
-`<dir>/<subdir>/<namespace>/<name>.native/lib<id>.a`, where `<subdir>` is one of
+`<dir>/<subdir>/<namespace>/<name>.native/lib<id>.a` (a static archive; or the `soname` it names) or
+`lib<id>.so` (Linux subdirs) / `lib<id>.dylib` (`osx-arm64`) for a shared library, where `<subdir>` is one of
 `noarch`, `linux-64`, `linux-aarch64`, `osx-arm64`. The layout without the
 namespace directory is not read. A member with none of the files is refused:
 `<full name> has no build artifact: expected <artifacts>/<subdir>/<namespace>/<name>.mojoc

@@ -89,7 +89,9 @@ const hand_usage =
     \\                          (noarch, linux-64, linux-aarch64, osx-arm64) and
     \\                          print its sha256; --manifest <file> names another
     \\                          mopm.toml; --native <id>=<subdir>:<file> gives the
-    \\                          static archive of a [native.<id>] for one subdir
+    \\                          static archive (lib<name>.a) or shared library
+    \\                          (lib<name>.so, or lib<name>.dylib for osx-arm64)
+    \\                          of a [native.<id>] for one subdir
     \\  publish [pack options] [--registry <prod|gamma|beta|url>] [--config-dir <dir>]
     \\          [--readme <file>] [--dry-run] [--oidc]
     \\                          pack and publish to a registry; the token is

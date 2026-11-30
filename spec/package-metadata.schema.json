@@ -78,6 +78,22 @@
             "description": "Static archive, relative to this file. Required for kind static and both.",
             "type": "string"
           },
+          "macos": {
+            "description": "The library's name and file in the osx-* subdirs, when they differ from soname and file (a shared library is lib<name>.so on Linux and lib<name>.dylib on macOS). Left out: the same as soname and file. Only for kind shared.",
+            "type": "object",
+            "required": ["soname", "file"],
+            "properties": {
+              "soname": {
+                "description": "Library file name on macOS, lib<name>.<suffix>.",
+                "type": "string",
+                "pattern": "^lib[^./]+\\..+$"
+              },
+              "file": {
+                "description": "The library on macOS, relative to this file.",
+                "type": "string"
+              }
+            }
+          },
           "needs": {
             "description": "Sonames of native libraries from other packages this one needs.",
             "type": "array",
@@ -98,6 +114,10 @@
           {
             "if": { "required": ["kind"], "properties": { "kind": { "enum": ["static", "both"] } } },
             "then": { "required": ["static_file"] }
+          },
+          {
+            "if": { "required": ["macos"] },
+            "then": { "properties": { "kind": { "const": "shared" } } }
           }
         ]
       }

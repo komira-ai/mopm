@@ -368,7 +368,17 @@ fn run(buf: &[u8], expected: &PublishExpectation, limits: &Limits) -> Checked<Pa
             );
         }
         metadata::check_native_names(n)?;
+        // In an osx-* archive a native with `macos` claims that file instead of its `file`.
+        let mac = if expected.subdir.starts_with("osx-") {
+            n.macos.as_ref()
+        } else {
+            None
+        };
         for p in &n.paths {
+            let p = match mac {
+                Some(m) if n.shared_path.as_ref() == Some(p) => &m.path,
+                _ => p,
+            };
             if roles.get(p.as_str()) != Some(&Role::Native) {
                 return fail_at(
                     RuleCode::NativeMissing,
@@ -424,3 +434,5 @@ fn run(buf: &[u8], expected: &PublishExpectation, limits: &Limits) -> Checked<Pa
 mod corpus_replay;
 #[cfg(test)]
 mod corpus_table;
+#[cfg(test)]
+mod native_macos_tests;
