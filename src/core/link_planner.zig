@@ -722,7 +722,7 @@ test "an installed package's metadata is read for an OS: on macOS a shared libra
     defer tmp.cleanup();
     try tmp.dir.makePath("lib/mojo");
     try tmp.dir.writeFile("lib/mojo/x.mopm.json",
-        \\{"schema": 2, "name": "t/x", "native": [
+        \\{"schema": 2, "name": "t/xx", "native": [
         \\  {"id": "x", "soname": "libx.so", "file": "../libx.so", "macos": {"soname": "libx.dylib", "file": "../libx.dylib"}}]}
     );
     const root = try tmp.dir.realpathAlloc(a, ".");
