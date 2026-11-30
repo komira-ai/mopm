@@ -175,8 +175,8 @@ the result with `--mojoc` (`publish`) or `--artifacts` (`stage`); mopm does not 
 
 ## 6. Natives and autolink
 
-A Mojo package can ship native shared libraries (`[native.<id>]` in `mopm.toml`: `kind` shared, static
-or both; `mode` link or load). The published metadata lists each library's id, soname and the
+A Mojo package can ship native libraries (`[native.<id>]` in `mopm.toml`: `kind` shared, static
+or both; `mode` link or load; `mopm pack` packs static and shared ones). The published metadata lists each library's id, soname and the
 sonames it needs from other packages. Consumers should not have to know any of this.
 
 For `mopm build`, `run` and `repl`, mopm reads the `<name>.mopm.json` of every package installed in

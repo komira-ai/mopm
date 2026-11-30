@@ -22,6 +22,7 @@ load("//platforms:macos.bzl", "host_run", "macos_gate", "zig_test_bin")
 load("@buildrules//ci:workflow_lint.bzl", "actionlint_check")
 load("//:buildrules.bzl", "cargo_workspace")
 load("//tests/compat:tree.bzl", "tree")
+load("//tests/shared_native:defs.bzl", "shared_native_build")
 
 # The Rust workspace (Cargo.toml): `:check` (is the generated table what Cargo.toml / Cargo.lock / rust-toolchain.toml say),
 # one aggregate per step, `:fmt :lint :debug :test :release`, over every member, and `:ci` (Cargo.toml's action: fmt, lint,
@@ -34,6 +35,9 @@ _TOOLS = {
     "exec_compatible_with": LINUX_X86_64,
     "zig": "buildrules//rules/pins:zig",
 }
+
+# The glibc floor of the programs the drivers build for linux (tests/drivers/zigcc.zig links against the same one).
+_GLIBC_FLOOR = "x86_64-linux-gnu.2.34"
 
 # The files each root imports by a relative name (all siblings of the root).
 # src/core/toolchain/*.json are embedded (@embedFile) by src/core/unit_graph.zig, std-modules.txt by src/core/names.zig and src/core/std_modules.zig.
@@ -262,6 +266,43 @@ zig_test(  # buck-only: mopm pack and publish against the fake registry and a st
     env_tools = {
         "MOPM": ":mopm",
         "MOPM_FAKE_REGISTRY": ":mopm-fake-registry",
+    },
+    **_TOOLS
+)
+
+# A package's own shared library, end to end (tests/drivers/shared_native_test.zig): mopm packs a real library, a fake registry serves it,
+# mopm sync installs it, and a real program with no environment opens it by its bare name. The library and the program are built by
+# tests/shared_native/defs.bzl (buildrules' zig_exe makes neither a shared library nor a run path); the same two sources are built
+# for the Mac below.
+shared_native_build(
+    name = "shared_native_lib",
+    src = "tests/shared_native/answer.zig",
+    kind = "lib",
+    lib_name = "answer",
+    out = "libanswer.so",
+    target = _GLIBC_FLOOR,
+    **_TOOLS
+)
+
+shared_native_build(
+    name = "shared_native_probe",
+    src = "tests/shared_native/probe.zig",
+    kind = "exe",
+    out = "answer_probe",
+    rpath = "$ORIGIN/../lib",
+    target = _GLIBC_FLOOR,
+    **_TOOLS
+)
+
+zig_test(  # buck-only: mopm pack, sync and build of a package's own shared library, against the fake registry
+    name = "shared_native",
+    src = "tests/drivers/shared_native_test.zig",
+    imports = ["tests/drivers/harness.zig", "tests/drivers/conda_pkg.zig"],
+    env_tools = {
+        "MOPM": ":mopm",
+        "MOPM_FAKE_REGISTRY": ":mopm-fake-registry",
+        "SHARED_NATIVE_LIB": ":shared_native_lib",
+        "SHARED_NATIVE_PROBE": ":shared_native_probe",
     },
     **_TOOLS
 )
@@ -817,6 +858,60 @@ zig_test_bin(
 host_run(
     name = "fake_test_macos",
     exe = ":fake_test_macos_bin",
+    exec_compatible_with = MACOS_AARCH64,
+    labels = ["macos-farm"],
+    target_compatible_with = macos_gate(),
+)
+
+zig_exe(  # buck-only: the fake registry for the Mac, which :shared_native_macos serves a package from
+    name = "mopm-fake-registry_macos",
+    src = "registry/fake/main.zig",
+    imports = _FAKE_SRCS,
+    target = _MACOS,
+    unit_tests = [":fake_test_macos"],
+    target_compatible_with = macos_gate(),
+    **_TOOLS
+)
+
+shared_native_build(
+    name = "shared_native_lib_macos",
+    src = "tests/shared_native/answer.zig",
+    kind = "lib",
+    lib_name = "answer",
+    out = "libanswer.dylib",
+    target = _MACOS,
+    target_compatible_with = macos_gate(),
+    **_TOOLS
+)
+
+shared_native_build(
+    name = "shared_native_probe_macos",
+    src = "tests/shared_native/probe.zig",
+    kind = "exe",
+    out = "answer_probe",
+    rpath = "@executable_path/../lib",
+    target = _MACOS,
+    target_compatible_with = macos_gate(),
+    **_TOOLS
+)
+
+zig_test_bin(
+    name = "shared_native_macos_bin",
+    target = _MACOS,
+    test = ":shared_native",
+    target_compatible_with = macos_gate(),
+)
+
+# The same test on a Mac: the library is a .dylib, the lock names it, and dyld finds it through the program's LC_RPATH.
+host_run(
+    name = "shared_native_macos",
+    exe = ":shared_native_macos_bin",
+    env_tools = {
+        "MOPM": ":mopm_macos",
+        "MOPM_FAKE_REGISTRY": ":mopm-fake-registry_macos",
+        "SHARED_NATIVE_LIB": ":shared_native_lib_macos",
+        "SHARED_NATIVE_PROBE": ":shared_native_probe_macos",
+    },
     exec_compatible_with = MACOS_AARCH64,
     labels = ["macos-farm"],
     target_compatible_with = macos_gate(),

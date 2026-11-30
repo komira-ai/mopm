@@ -27,6 +27,16 @@ pub struct NativeDecl {
     pub shared_path: Option<String>,
     #[serde(rename = "staticPath", skip_serializing_if = "Option::is_none")]
     pub static_path: Option<String>,
+    /// What the osx-* subdirs use instead of `soname` and `file` (kind shared only).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub macos: Option<MacosDecl>,
+}
+
+/// The `macos` object of a native entry: the library's name there and its resolved archive path.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct MacosDecl {
+    pub soname: String,
+    pub path: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -230,6 +240,26 @@ fn check_native(item: &Value) -> Checked<NativeDecl> {
     {
         return bad(format!("native '{id}': 'exclusive' must be a non-empty string with no leading or trailing space and no control character"));
     }
+    // `macos`, when present and not null: an object of a soname and a file, and only for kind shared.
+    let macos = match r.get("macos").filter(|v| !v.is_null()) {
+        None => None,
+        Some(m) => {
+            let m = m.as_object();
+            let soname = m
+                .and_then(|m| str_of(m.get("soname")))
+                .filter(|s| soname_ok(s));
+            let file = m.and_then(|m| str_of(m.get("file")));
+            let (Some(soname), Some(file)) = (soname, file) else {
+                return bad(format!(
+                    "native '{id}': 'macos' must be an object with 'soname' and 'file'"
+                ));
+            };
+            if kind != "shared" {
+                return bad(format!("native '{id}': 'macos' is only for kind shared"));
+            }
+            Some((soname.to_string(), file))
+        }
+    };
     let file = str_of(r.get("file"));
     let static_file = str_of(r.get("static_file"));
     if matches!(kind, "shared" | "both") && file.is_none() {
@@ -239,8 +269,13 @@ fn check_native(item: &Value) -> Checked<NativeDecl> {
         return bad(format!("native '{id}': kind {kind} needs 'static_file'"));
     }
     let mut paths = Vec::new();
-    let (mut shared_path, mut static_path) = (None, None);
-    for (field, rel) in [("file", file), ("static_file", static_file)] {
+    let (mut shared_path, mut static_path, mut macos_path) = (None, None, None);
+    let macos_file = macos.as_ref().map(|(_, f)| *f);
+    for (field, rel) in [
+        ("file", file),
+        ("static_file", static_file),
+        ("macos", macos_file),
+    ] {
         let Some(rel) = rel else { continue };
         let resolved = js::posix_normalize(&js::posix_join("lib/mojo", rel));
         // Native libraries live directly in lib/: one level, no climbing out, no absolute paths.
@@ -253,11 +288,16 @@ fn check_native(item: &Value) -> Checked<NativeDecl> {
                 format!("native '{id}': '{rel}' does not resolve to a file directly under lib/"),
             );
         }
-        paths.push(resolved.clone());
-        if field == "file" {
-            shared_path = Some(resolved);
-        } else {
-            static_path = Some(resolved);
+        match field {
+            "file" => {
+                paths.push(resolved.clone());
+                shared_path = Some(resolved);
+            }
+            "static_file" => {
+                paths.push(resolved.clone());
+                static_path = Some(resolved);
+            }
+            _ => macos_path = Some(resolved),
         }
     }
     Ok(NativeDecl {
@@ -268,6 +308,9 @@ fn check_native(item: &Value) -> Checked<NativeDecl> {
         paths,
         shared_path,
         static_path,
+        macos: macos
+            .zip(macos_path)
+            .map(|((soname, _), path)| MacosDecl { soname, path }),
     })
 }
 
@@ -525,29 +568,45 @@ pub fn same_version(a: &str, b: &str) -> bool {
     matches!((canonical_version(a), canonical_version(b)), (Ok(x), Ok(y)) if x == y)
 }
 
+/// A file of this base name is the library of this soname: the soname itself, or, for a `.so` soname, a version suffix on it.
+fn soname_fits(soname: &str, base: &str) -> bool {
+    let so_like = {
+        // /\.so(?:\.\d+)*$/ on the soname
+        soname.match_indices(".so").any(|(i, _)| {
+            let tail = &soname[i + 3..];
+            tail.split('.')
+                .skip(1)
+                .all(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()))
+                && (tail.is_empty() || tail.starts_with('.'))
+        })
+    };
+    base == soname || (so_like && base.starts_with(&format!("{soname}.")))
+}
+
 /// The file naming rules relative to the declared soname.
 pub fn check_native_names(n: &NativeDecl) -> Checked<()> {
     let stem = n.soname.split('.').next().unwrap_or("");
     let base_of = |p: &str| p.rsplit('/').next().unwrap_or(p).to_string();
     if let Some(shared) = &n.shared_path {
         let base = base_of(shared);
-        let so_like = {
-            // /\.so(?:\.\d+)*$/ on the soname
-            n.soname.match_indices(".so").any(|(i, _)| {
-                let tail = &n.soname[i + 3..];
-                tail.split('.')
-                    .skip(1)
-                    .all(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()))
-                    && (tail.is_empty() || tail.starts_with('.'))
-            })
-        };
-        let ok = base == n.soname || (so_like && base.starts_with(&format!("{}.", n.soname)));
-        if !ok {
+        if !soname_fits(&n.soname, &base) {
             return fail(
                 RuleCode::NativePath,
                 format!(
                     "native '{}': file '{base}' does not fit soname '{}'",
                     n.id, n.soname
+                ),
+            );
+        }
+    }
+    if let Some(mac) = &n.macos {
+        let base = base_of(&mac.path);
+        if !soname_fits(&mac.soname, &base) {
+            return fail(
+                RuleCode::NativePath,
+                format!(
+                    "native '{}': file '{base}' does not fit soname '{}'",
+                    n.id, mac.soname
                 ),
             );
         }
@@ -697,6 +756,117 @@ mod tests {
                 format!("native 'z': '{bad}' does not resolve to a file directly under lib/")
             );
         }
+    }
+
+    fn with_macos(kind: &str, macos: Value) -> Value {
+        json!({"schema": 1, "name": "d", "native": [{"id": "z", "soname": "libz.so", "kind": kind, "file": "../libz.so", "static_file": "../libz.a", "macos": macos}]})
+    }
+
+    #[test]
+    fn a_macos_pair_on_a_shared_native_is_resolved_like_file_and_kept_apart_from_it() {
+        let m = check_mopm(&obj(with_macos(
+            "shared",
+            json!({"soname": "libz.dylib", "file": "../libz.dylib"}),
+        )))
+        .unwrap();
+        let n = &m.native[0];
+        assert_eq!(n.soname, "libz.so");
+        assert_eq!(n.shared_path.as_deref(), Some("lib/libz.so"));
+        assert_eq!(
+            n.macos,
+            Some(MacosDecl {
+                soname: "libz.dylib".into(),
+                path: "lib/libz.dylib".into()
+            })
+        );
+        // `paths` stays the Linux claim: the file and the static archive.
+        assert_eq!(n.paths, ["lib/libz.so", "lib/libz.a"]);
+        // `macos` absent or null is the same as no `macos`.
+        let m = check_mopm(&obj(with_macos("shared", json!(null)))).unwrap();
+        assert_eq!(m.native[0].macos, None);
+        let no_key = json!({"schema": 1, "name": "d", "native": [{"id": "z", "soname": "libz.so", "file": "../libz.so"}]});
+        assert_eq!(check_mopm(&obj(no_key)).unwrap().native[0].macos, None);
+    }
+
+    #[test]
+    fn a_macos_that_is_not_an_object_of_a_soname_and_a_file_is_refused() {
+        let want = "native 'z': 'macos' must be an object with 'soname' and 'file'";
+        for bad in [
+            json!("libz.dylib"),
+            json!(3),
+            json!(false),
+            json!([]),
+            json!({}),
+            json!({"soname": "libz.dylib"}),
+            json!({"file": "../libz.dylib"}),
+            json!({"soname": "z.dylib", "file": "../libz.dylib"}),
+            json!({"soname": 1, "file": "../libz.dylib"}),
+            json!({"soname": "libz.dylib", "file": 1}),
+        ] {
+            let (rule, msg) = mopm_msg(with_macos("shared", bad.clone()));
+            assert_eq!(rule, RuleCode::ManifestSchema, "{bad}");
+            assert_eq!(msg, format!("<name>.mopm.json: {want}"), "{bad}");
+        }
+    }
+
+    #[test]
+    fn macos_is_only_for_kind_shared() {
+        let pair = json!({"soname": "libz.dylib", "file": "../libz.dylib"});
+        for kind in ["static", "both"] {
+            let (rule, msg) = mopm_msg(with_macos(kind, pair.clone()));
+            assert_eq!(rule, RuleCode::ManifestSchema, "{kind}");
+            assert_eq!(
+                msg, "<name>.mopm.json: native 'z': 'macos' is only for kind shared",
+                "{kind}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_macos_file_must_resolve_to_one_file_directly_under_lib() {
+        for bad in [
+            "libz.dylib",
+            "/lib/libz.dylib",
+            "../../libz.dylib",
+            "../sub/libz.dylib",
+        ] {
+            let (rule, msg) = mopm_msg(with_macos(
+                "shared",
+                json!({"soname": "libz.dylib", "file": bad}),
+            ));
+            assert_eq!(rule, RuleCode::NativePath, "{bad}");
+            assert_eq!(
+                msg,
+                format!("native 'z': '{bad}' does not resolve to a file directly under lib/")
+            );
+        }
+    }
+
+    #[test]
+    fn the_macos_pair_obeys_the_naming_rule() {
+        let n = |soname: &str, path: &str| NativeDecl {
+            id: "z".into(),
+            soname: "libz.so".into(),
+            kind: "shared".into(),
+            mode: "load".into(),
+            paths: vec![],
+            shared_path: Some("lib/libz.so".into()),
+            static_path: None,
+            macos: Some(MacosDecl {
+                soname: soname.into(),
+                path: path.into(),
+            }),
+        };
+        check_native_names(&n("libz.dylib", "lib/libz.dylib")).unwrap();
+        check_native_names(&n("libz.so.1", "lib/libz.so.1.2")).unwrap();
+        let e = check_native_names(&n("libz.dylib", "lib/libother.dylib")).unwrap_err();
+        assert_eq!(
+            (e.rule, e.message.as_str()),
+            (
+                RuleCode::NativePath,
+                "native 'z': file 'libother.dylib' does not fit soname 'libz.dylib'"
+            )
+        );
     }
 
     #[test]
@@ -966,6 +1136,7 @@ mod tests {
             paths: vec![],
             shared_path: shared.map(String::from),
             static_path: stat.map(String::from),
+            macos: None,
         };
         check_native_names(&n("libz.so.1", Some("lib/libz.so.1"), Some("lib/libz.a"))).unwrap();
         check_native_names(&n("libz.so", Some("lib/libz.so.1.2"), None)).unwrap();

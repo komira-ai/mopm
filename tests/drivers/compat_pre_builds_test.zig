@@ -8,7 +8,8 @@
 //!
 //! What it is given is what this release writes, in the shape the writers use (the TypeScript index writer of service/api
 //! and the fake registry write the same keys, sorted): an index line with `builds`, a getVersion body with `builds`, and a
-//! package's `<name>.mopm.json` with `source_sha256`, the last made by the current writer itself.
+//! package's `<name>.mopm.json` with `source_sha256` and one with a shared library's `macos`, those two made by the current
+//! writer itself.
 //!
 //! The other direction, this release reading a line without `builds`, a v1 line and a getVersion body without `builds`, is held
 //! by src/core/builds_test.zig ("a line without builds is one build: the top-level one"), the prod-shape tests of the registry
@@ -231,6 +232,37 @@ test "the previous metadata reader reads a package's .mopm.json with source_sha2
     try std.testing.expectEqualStrings("1.2.3", m.version);
     try std.testing.expectEqual(@as(usize, 0), m.deps.len);
     try std.testing.expectEqual(@as(usize, 0), m.native.len);
+}
+
+// Behaviour: the metadata of a package with its own shared library, as this release writes it, is read by the previous reader
+// as a shared library with its Linux name and file: the `macos` key is ignored, so on Linux the previous release pins and finds
+// the file the package holds (`lib/libanswer.so`); on a Mac it looks for that file in the osx-arm64 package, which holds the
+// .dylib, and refuses to lock (src/core/install_plan.zig, "holds no").
+test "the previous metadata reader reads a shared library's .mopm.json by its Linux name and file, ignoring macos" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    const text = try core.conda.mopmJson(a, .{
+        .name = "example/answer",
+        .version = "1.0.0",
+        .compiler = "1.0.0",
+        .subdir = "osx-arm64",
+        .mojoc = "MOJOC",
+        .natives = &.{.{ .id = "answer", .soname = "libanswer.dylib", .kind = .shared, .mode = .load, .archive = "the library" }},
+    });
+    try std.testing.expect(std.mem.indexOf(u8, text, "\"macos\":{\"file\":\"../libanswer.dylib\",\"soname\":\"libanswer.dylib\"}") != null);
+
+    const m = try prev.metadata.parse(a, text);
+    try std.testing.expectEqual(@as(usize, 1), m.native.len);
+    try std.testing.expectEqualStrings("answer", m.native[0].id);
+    try std.testing.expectEqualStrings("libanswer.so", m.native[0].soname);
+    try std.testing.expectEqualStrings("../libanswer.so", m.native[0].file);
+    try std.testing.expectEqual(prev.metadata.Kind.shared, m.native[0].kind);
+    try std.testing.expectEqual(prev.metadata.Mode.load, m.native[0].mode);
+    // This release reads the same bytes, and each OS's file from them.
+    const now = try core.metadata.parse(a, text);
+    try std.testing.expectEqualStrings("libanswer.so", now.native[0].forOs(.linux).soname);
+    try std.testing.expectEqualStrings("libanswer.dylib", now.native[0].forOs(.macos).soname);
 }
 
 // ---- The previous generated client on a getVersion answer with builds ---------------------------------------------------------

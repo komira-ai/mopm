@@ -432,9 +432,9 @@ test "mopm pack and publish against the fake registry, and a rejection against a
     rep.check("a readme of exactly 65536 bytes is accepted", r.code == 0 and h.contains(r.stdout, "would send a readme of 65536 bytes"), r.stdout);
 
     const native_manifest = try h.join(a, &.{ work, "native", "mopm.toml" });
-    try h.writeFile(native_manifest, try tomlText(a, "pubdemo", "0.1.0", "[native.zlib]\nkind = \"shared\"\n"));
+    try h.writeFile(native_manifest, try tomlText(a, "pubdemo", "0.1.0", "[native.zlib]\nkind = \"both\"\n"));
     r = try m.run(&.{ "publish", "--compiler", "1.0.0", "--mojoc", mojoc, "--manifest", native_manifest, "--registry", dead, "--config-dir", conf }, null);
-    rep.check("a shared native library is refused before any request", r.code == 1 and h.contains(r.stderr, "native library 'zlib' is kind = \"shared\"; only static archives are packed") and !h.contains(r.stderr, "cannot reach"), r.stderr);
+    rep.check("a native library of kind both is refused before any request", r.code == 1 and h.contains(r.stderr, "native library 'zlib' is kind = \"both\"; mopm packs a static archive (kind = \"static\") or a shared library (kind = \"shared\")") and !h.contains(r.stderr, "cannot reach"), r.stderr);
 
     try staticNatives(a, &rep, m, work, mojoc, conf);
     try publishFalse(a, &rep, m, work, mojoc);

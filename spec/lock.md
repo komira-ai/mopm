@@ -88,7 +88,11 @@ project with `[toolchain] mojo` has a one-element `mojo`.
     natives (once, and not again while the old lock pins that file), checks its
     size and sha256 against the channel's repodata, and hashes the library
     file that carries `soname` (the shared object for `kind` shared or both, the
-    archive for static), which must be `lib/<soname>` in the package. `kind` is
+    archive for static), which must be `lib/<soname>` in the package. An entry is
+    for one subdir, so the `soname` and `sha256` of a native are that subdir's
+    file: a shared library packed by `mopm pack` is `libanswer.so` in a Linux
+    entry and `libanswer.dylib` in an `osx-arm64` one (the package metadata names
+    both, `macos` for the second). `kind` is
     `shared` (the default, left out), `static` or `both`; `needs` lists the
     sonames of other packages' libraries this one needs; `exclusive` names a
     group of which a closure may hold one library; `link` lists the system

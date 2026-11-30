@@ -17,6 +17,7 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const manifest = @import("manifest.zig");
+const metadata = @import("metadata.zig");
 const names = @import("names.zig");
 const native_link = @import("native_link.zig");
 const semver = @import("semver.zig");
@@ -50,7 +51,7 @@ pub const Input = struct {
     native_deps: []const Dep = &.{},
     /// The bytes of the `.mojoc`.
     mojoc: []const u8,
-    /// The static native libraries of this subdir: each one's archive goes to `lib/<soname>`.
+    /// The native libraries of this subdir (static archives and shared libraries): each one's file goes to `lib/<soname>`.
     natives: []const Native = &.{},
     /// The programs of this package (`[targets] bins`), as source: each one goes to `lib/mojo/<name>.bins/<bin>.mojo`,
     /// to be built on the machine that installs the package (src/core/bins.zig).
@@ -68,33 +69,115 @@ pub const Bin = struct {
     source: []const u8,
 };
 
-/// A static native library a package ships (`[native.<id>] kind = "static"`), as it is packed for one subdir.
+/// A native library a package ships, as it is packed for one subdir: a static archive (`[native.<id>] kind = "static"`) or a
+/// shared library (`kind = "shared"`).
 pub const Native = struct {
     id: []const u8,
-    /// `lib<name>.a`: the archive's file name, which is also the soname consumers' `needs` name.
+    /// The file's name in this subdir, which is also the soname consumers' `needs` name: `lib<name>.a` for a static
+    /// archive; for a shared library `lib<name>.so` in the Linux subdirs and `lib<name>.dylib` in osx-arm64 (`sharedNames`).
     soname: []const u8,
+    /// `.static` or `.shared`; mopm does not pack `.both`.
+    kind: metadata.Kind = .static,
+    /// `.link` (consumers' builds link it) or `.load` (the package opens it itself); a static archive is linked.
+    mode: metadata.Mode = .link,
     /// Sonames of other packages' native libraries this one needs.
     needs: []const []const u8 = &.{},
     /// An exclusivity group, or "".
     exclusive: []const u8 = "",
     /// System libraries a consumer's final link adds (`native_link.allowed`), in the order the manifest gave.
     link: []const []const u8 = &.{},
-    /// The bytes of the archive built for the subdir.
+    /// The bytes of the file built for the subdir: the archive, or the shared library.
     archive: []const u8,
 };
+
+/// The names of a shared library on each OS, from its name on one of them: `lib<stem>.so` on Linux and `lib<stem>.dylib`
+/// on macOS. Null when `soname` is neither, or its stem is empty or has a dot or a slash.
+pub fn sharedNames(arena: Allocator, soname: []const u8) Allocator.Error!?SharedNames {
+    if (!std.mem.startsWith(u8, soname, "lib")) return null;
+    const stem = if (std.mem.endsWith(u8, soname, ".so"))
+        soname[3 .. soname.len - 3]
+    else if (std.mem.endsWith(u8, soname, ".dylib"))
+        soname[3 .. soname.len - 6]
+    else
+        return null;
+    if (stem.len == 0) return null;
+    for (stem) |c| {
+        if (c == '.' or c == '/') return null;
+    }
+    return .{
+        .linux = try std.fmt.allocPrint(arena, "lib{s}.so", .{stem}),
+        .macos = try std.fmt.allocPrint(arena, "lib{s}.dylib", .{stem}),
+    };
+}
+
+pub const SharedNames = struct {
+    linux: []const u8,
+    macos: []const u8,
+
+    /// The name of the file in the package of `subdir`.
+    pub fn forSubdir(self: SharedNames, subdir: []const u8) []const u8 {
+        return switch (metadata.Os.ofSubdir(subdir)) {
+            .linux => self.linux,
+            .macos => self.macos,
+        };
+    }
+};
+
+/// What a shared library of `subdir` is: the machine its code is for, and the form of the file, as a refusal says it.
+fn sharedFormOf(subdir: []const u8) []const u8 {
+    if (std.mem.eql(u8, subdir, "linux-64")) return "an ELF shared object for x86_64";
+    if (std.mem.eql(u8, subdir, "linux-aarch64")) return "an ELF shared object for aarch64";
+    return "a 64-bit Mach-O dynamic library for arm64";
+}
+
+/// Whether `bytes` is a shared library for `subdir`: an ELF64, little-endian, `ET_DYN` file for the subdir's machine
+/// (x86_64 or aarch64), or, for osx-arm64, a 64-bit Mach-O (not a fat file) of type `MH_DYLIB` for arm64.
+fn isSharedFor(bytes: []const u8, subdir: []const u8) bool {
+    if (metadata.Os.ofSubdir(subdir) == .macos) {
+        if (bytes.len < 32) return false;
+        const magic = std.mem.readInt(u32, bytes[0..4], .little);
+        const cputype = std.mem.readInt(u32, bytes[4..8], .little);
+        const filetype = std.mem.readInt(u32, bytes[12..16], .little);
+        return magic == 0xfeedfacf and cputype == 0x0100000c and filetype == 6;
+    }
+    if (bytes.len < 64 or !std.mem.eql(u8, bytes[0..4], "\x7fELF") or bytes[4] != 2 or bytes[5] != 1) return false;
+    const e_type = std.mem.readInt(u16, bytes[16..18], .little);
+    const e_machine = std.mem.readInt(u16, bytes[18..20], .little);
+    const want: u16 = if (std.mem.eql(u8, subdir, "linux-aarch64")) 183 else 62;
+    return e_type == 3 and e_machine == want;
+}
 
 /// The first four bytes of a Unix archive (`ar`) are `!<arch>`; the whole magic is eight.
 pub const ar_magic = "!<arch>\n";
 
-/// Why `n` cannot be packed as a static native library, or null. The registry holds the same names to the
-/// same rules (`lib/lib<stem>.a`, `static_file` resolved from `lib/mojo/`), so a refusal here is one the
-/// registry would make later.
-pub fn nativeProblem(arena: Allocator, n: Native) Allocator.Error!?[]const u8 {
-    if (!staticSoname(n.soname)) {
-        return try std.fmt.allocPrint(arena, "native '{s}': '{s}' is not a static archive name; it must be lib<name>.a with no other dot", .{ n.id, n.soname });
-    }
-    if (n.archive.len <= ar_magic.len or !std.mem.eql(u8, n.archive[0..ar_magic.len], ar_magic)) {
-        return try std.fmt.allocPrint(arena, "native '{s}': {s} is not a static archive (it does not start with {s})", .{ n.id, n.soname, "!<arch>" });
+/// Why `n` cannot be packed as a native library of `subdir`, or null. The registry holds the same names to the
+/// same rules (`lib/lib<stem>.a`, `static_file` and `file` resolved from `lib/mojo/`), so a refusal here is one the
+/// registry would make later; the check of a shared library's bytes is mopm's own, so that a library built for another
+/// platform is not published as this one's.
+pub fn nativeProblem(arena: Allocator, n: Native, subdir: []const u8) Allocator.Error!?[]const u8 {
+    switch (n.kind) {
+        .static => {
+            if (!staticSoname(n.soname)) {
+                return try std.fmt.allocPrint(arena, "native '{s}': '{s}' is not a static archive name; it must be lib<name>.a with no other dot", .{ n.id, n.soname });
+            }
+            if (n.mode != .link) return try std.fmt.allocPrint(arena, "native '{s}': a static archive is linked, not loaded (mode = \"link\")", .{n.id});
+            if (n.archive.len <= ar_magic.len or !std.mem.eql(u8, n.archive[0..ar_magic.len], ar_magic)) {
+                return try std.fmt.allocPrint(arena, "native '{s}': {s} is not a static archive (it does not start with {s})", .{ n.id, n.soname, "!<arch>" });
+            }
+        },
+        .shared => {
+            if (std.mem.eql(u8, subdir, "noarch")) return try std.fmt.allocPrint(arena, "native '{s}': a shared library is built for one platform; it cannot be packed for noarch", .{n.id});
+            const want = if (try sharedNames(arena, n.soname)) |names_| names_.forSubdir(subdir) else null;
+            if (want == null or !std.mem.eql(u8, want.?, n.soname)) {
+                const ext = if (metadata.Os.ofSubdir(subdir) == .macos) "dylib" else "so";
+                return try std.fmt.allocPrint(arena, "native '{s}': '{s}' is not a shared library name for {s}; it must be lib<name>.{s} with no other dot", .{ n.id, n.soname, subdir, ext });
+            }
+            if (!isSharedFor(n.archive, subdir)) {
+                return try std.fmt.allocPrint(arena, "native '{s}': {s} is not a shared library for {s} (it is not {s})", .{ n.id, n.soname, subdir, sharedFormOf(subdir) });
+            }
+            if (n.link.len > 0) return try std.fmt.allocPrint(arena, "native '{s}': link is for a static archive; a shared library names what it needs itself", .{n.id});
+        },
+        .both => return try std.fmt.allocPrint(arena, "native '{s}': kind = \"both\" is not packed; pack a static archive or a shared library", .{n.id}),
     }
     for (n.needs) |need| {
         if (!validNeed(need)) return try std.fmt.allocPrint(arena, "native '{s}': '{s}' is not a library name (lib<name>.<suffix>)", .{ n.id, need });
@@ -420,6 +503,10 @@ pub fn mopmJson(arena: Allocator, in: Input) Allocator.Error![]u8 {
         try w.writeAll(",\"native\":[");
         for (sorted, 0..) |n, i| {
             if (i > 0) try w.writeByte(',');
+            if (n.kind == .shared) {
+                try sharedEntry(arena, w, n);
+                continue;
+            }
             try w.writeByte('{');
             if (n.exclusive.len > 0) {
                 try w.writeAll("\"exclusive\":");
@@ -463,6 +550,37 @@ pub fn mopmJson(arena: Allocator, in: Input) Allocator.Error![]u8 {
     try jsonStr(w, in.version);
     try w.writeByte('}');
     return out.items;
+}
+
+/// The metadata entry of a shared library (keys sorted). It names the library's file on Linux (`soname`, `file`) and on
+/// macOS (`macos`) whatever subdir is being packed, so that the metadata is the same bytes in every subdir's file.
+fn sharedEntry(arena: Allocator, w: anytype, n: Native) !void {
+    // `pack` checked the name (nativeProblem) before the metadata is written.
+    const both = (try sharedNames(arena, n.soname)).?;
+    try w.writeByte('{');
+    if (n.exclusive.len > 0) {
+        try w.writeAll("\"exclusive\":");
+        try jsonStr(w, n.exclusive);
+        try w.writeByte(',');
+    }
+    try w.writeAll("\"file\":");
+    try jsonStr(w, try std.fmt.allocPrint(arena, "../{s}", .{both.linux}));
+    try w.writeAll(",\"id\":");
+    try jsonStr(w, n.id);
+    try w.writeAll(",\"kind\":\"shared\",\"macos\":{\"file\":");
+    try jsonStr(w, try std.fmt.allocPrint(arena, "../{s}", .{both.macos}));
+    try w.writeAll(",\"soname\":");
+    try jsonStr(w, both.macos);
+    try w.print("}},\"mode\":\"{s}\",\"needs\":[", .{@tagName(n.mode)});
+    const needs = try arena.dupe([]const u8, n.needs);
+    std.mem.sort([]const u8, needs, {}, lessStr);
+    for (needs, 0..) |need, k| {
+        if (k > 0) try w.writeByte(',');
+        try jsonStr(w, need);
+    }
+    try w.writeAll("],\"soname\":");
+    try jsonStr(w, both.linux);
+    try w.writeByte('}');
 }
 
 fn lessNative(_: void, a: Native, b: Native) bool {
@@ -525,7 +643,7 @@ pub fn pack(arena: Allocator, in: Input) PackError!Packed {
     if (!isSubdir(in.subdir)) return error.BadSubdir;
 
     for (in.natives) |n| {
-        if ((try nativeProblem(arena, n)) != null) return error.BadNative;
+        if ((try nativeProblem(arena, n, in.subdir)) != null) return error.BadNative;
     }
     for (in.bins, 0..) |b, i| {
         if (!validBinName(b.name) or b.source.len == 0) return error.BadBin;
@@ -744,17 +862,24 @@ pub const path_unsatisfied_fmt = "dependency '{s}' requires version \"{s}\", but
 /// The Mojo dependencies of `m` as `Dep`s sorted by name, or `Unpackable`
 /// with `why` when `m` cannot be packed: a path dependency with no version,
 /// one whose package (in `path_versions`) does not satisfy its version,
-/// a native library that is not a linked static archive, or a native dependency `nativeDepsOf` refuses.
+/// a native library mopm does not pack (kind both, a static archive to load, a shared library that names a soname), or a
+/// native dependency `nativeDepsOf` refuses.
 /// A path dependency with a version is published as that version alone: the path is never written.
 pub fn depsOf(arena: Allocator, m: manifest.Manifest, path_versions: []const PathVersion, why: *[]const u8) error{ Unpackable, OutOfMemory }![]const Dep {
     for (m.native) |n| {
-        if (n.kind != .static) {
-            why.* = try std.fmt.allocPrint(arena, "native library '{s}' is kind = \"{s}\"; only static archives are packed (kind = \"static\")", .{ n.id, @tagName(n.kind) });
-            return error.Unpackable;
-        }
-        if (n.mode != .link) {
-            why.* = try std.fmt.allocPrint(arena, "native library '{s}' is mode = \"load\"; only mode = \"link\" is packed", .{n.id});
-            return error.Unpackable;
+        switch (n.kind) {
+            .static => if (n.mode != .link) {
+                why.* = try std.fmt.allocPrint(arena, "native library '{s}' is mode = \"load\"; a static archive is packed with mode = \"link\"", .{n.id});
+                return error.Unpackable;
+            },
+            .shared => if (n.soname.len > 0) {
+                why.* = try std.fmt.allocPrint(arena, "native library '{s}' is kind = \"shared\" and names soname \"{s}\"; soname names a static archive, and a shared library is the file given for each subdir", .{ n.id, n.soname });
+                return error.Unpackable;
+            },
+            .both => {
+                why.* = try std.fmt.allocPrint(arena, "native library '{s}' is kind = \"both\"; mopm packs a static archive (kind = \"static\") or a shared library (kind = \"shared\")", .{n.id});
+                return error.Unpackable;
+            },
         }
     }
     _ = try nativeDepsOf(arena, m, why);
@@ -1133,11 +1258,11 @@ test "a manifest: dependencies, and what cannot be packed" {
         \\mojo = "1.0.0"
         \\
         \\[native.zlib]
-        \\kind = "shared"
+        \\kind = "both"
         \\
     , &diag);
     try std.testing.expectError(error.Unpackable, depsOf(a, native, &.{}, &why));
-    try std.testing.expectEqualStrings("native library 'zlib' is kind = \"shared\"; only static archives are packed (kind = \"static\")", why);
+    try std.testing.expectEqualStrings("native library 'zlib' is kind = \"both\"; mopm packs a static archive (kind = \"static\") or a shared library (kind = \"shared\")", why);
 }
 
 const path_dep_head =
@@ -1379,7 +1504,7 @@ test "pack refuses a native library that is not a static archive named lib<name>
         .{ .n = .{ .id = "t", .soname = "libt.a", .needs = &.{"libt.a"}, .archive = ar_x }, .want = "needs itself" },
     };
     for (cases) |c| {
-        const why = (try nativeProblem(a, c.n)) orelse {
+        const why = (try nativeProblem(a, c.n, "linux-64")) orelse {
             std.debug.print("accepted, want: {s}\n", .{c.want});
             return error.TestUnexpectedResult;
         };
@@ -1391,12 +1516,14 @@ test "pack refuses a native library that is not a static archive named lib<name>
         in.natives = &.{c.n};
         try std.testing.expectError(error.BadNative, pack(a, in));
     }
-    try std.testing.expect((try nativeProblem(a, good)) == null);
+    try std.testing.expect((try nativeProblem(a, good, "linux-64")) == null);
     // A shared library named in `needs` is a library name too.
-    try std.testing.expect((try nativeProblem(a, .{ .id = "t", .soname = "libt.a", .needs = &.{"libz.so.1"}, .archive = ar_x })) == null);
+    try std.testing.expect((try nativeProblem(a, .{ .id = "t", .soname = "libt.a", .needs = &.{"libz.so.1"}, .archive = ar_x }, "linux-64")) == null);
+    // A static archive is linked: one to load is refused, whatever its bytes.
+    try std.testing.expectEqualStrings("native 't': a static archive is linked, not loaded (mode = \"link\")", (try nativeProblem(a, .{ .id = "t", .soname = "libt.a", .mode = .load, .archive = ar_x }, "linux-64")).?);
 }
 
-test "a manifest's native libraries: static, link mode packs; shared, both or load mode does not, and says why" {
+test "a manifest's native libraries: static and shared pack; both, a static archive to load, or a shared one with a soname do not, and say why" {
     var st = testArena();
     defer st.deinit();
     const a = st.allocator();
@@ -1408,10 +1535,15 @@ test "a manifest's native libraries: static, link mode packs; shared, both or lo
     try std.testing.expectEqualStrings("libz.a", ok.native[0].needs[0]);
     try std.testing.expectEqualStrings("libtls", ok.native[0].exclusive);
 
+    // A shared library, to link (the default kind and mode) or to load.
+    for ([_][]const u8{ "[native.s]\n", "[native.s]\nkind = \"shared\"\nmode = \"load\"\nneeds = [\"libz.so\"]\n" }) |text| {
+        const m = try manifest.parse(a, try std.mem.concat(a, u8, &.{ head, text }), &diag);
+        _ = try depsOf(a, m, &.{}, &why);
+    }
     for ([_][2][]const u8{
-        .{ "[native.s]\nkind = \"both\"\n", "native library 's' is kind = \"both\"; only static archives are packed (kind = \"static\")" },
-        .{ "[native.s]\n", "native library 's' is kind = \"shared\"; only static archives are packed (kind = \"static\")" },
-        .{ "[native.s]\nkind = \"static\"\nmode = \"load\"\n", "native library 's' is mode = \"load\"; only mode = \"link\" is packed" },
+        .{ "[native.s]\nkind = \"both\"\n", "native library 's' is kind = \"both\"; mopm packs a static archive (kind = \"static\") or a shared library (kind = \"shared\")" },
+        .{ "[native.s]\nkind = \"static\"\nmode = \"load\"\n", "native library 's' is mode = \"load\"; a static archive is packed with mode = \"link\"" },
+        .{ "[native.s]\nkind = \"shared\"\nsoname = \"libs.a\"\n", "native library 's' is kind = \"shared\" and names soname \"libs.a\"; soname names a static archive, and a shared library is the file given for each subdir" },
     }) |c| {
         const m = try manifest.parse(a, try std.mem.concat(a, u8, &.{ head, c[0] }), &diag);
         try std.testing.expectError(error.Unpackable, depsOf(a, m, &.{}, &why));
@@ -1572,7 +1704,7 @@ test "a native's link names are in the published metadata, in order, and read ba
     try std.testing.expect(std.mem.indexOf(u8, plain, "\"link\":") == null);
 
     const bad = Native{ .id = "snappy", .soname = "libsnappy.a", .link = &.{"stdc++"}, .archive = ar_x };
-    const why = (try nativeProblem(a, bad)) orelse return error.TestUnexpectedResult;
+    const why = (try nativeProblem(a, bad, "linux-64")) orelse return error.TestUnexpectedResult;
     try std.testing.expectEqualStrings("native 'snappy': link: 'stdc++' is not a system library a native may link; the allowed ones are c++, dl, m and pthread", why);
     try std.testing.expectError(error.BadNative, pack(a, .{ .name = input.name, .version = input.version, .compiler = input.compiler, .subdir = "linux-64", .mojoc = "MOJOC", .natives = try a.dupe(Native, &.{bad}) }));
 }

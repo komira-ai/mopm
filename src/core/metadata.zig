@@ -23,6 +23,29 @@ pub const Dep = struct {
     range: []const u8 = "",
 };
 
+/// The operating systems whose files a native library's metadata can name apart.
+pub const Os = enum {
+    linux,
+    macos,
+
+    /// The OS of a conda subdir: `osx-*` is macOS, every other subdir (`linux-64`, `linux-aarch64`) Linux.
+    pub fn ofSubdir(subdir: []const u8) Os {
+        return if (std.mem.startsWith(u8, subdir, "osx-")) .macos else .linux;
+    }
+
+    /// The OS this program runs on, as far as native libraries go.
+    pub fn host() Os {
+        return if (@import("builtin").os.tag == .macos) .macos else .linux;
+    }
+};
+
+/// A shared library's name and file on macOS (`macos` in the metadata), where they differ from Linux's.
+pub const Platform = struct {
+    soname: []const u8,
+    /// Relative to the metadata file, as `Native.file`.
+    file: []const u8,
+};
+
 pub const Native = struct {
     id: []const u8,
     soname: []const u8,
@@ -38,6 +61,23 @@ pub const Native = struct {
     exclusive: []const u8 = "",
     /// System libraries the final link of a consumer adds as `-l<name>` (a static archive only; `native_link.allowed`).
     link: []const []const u8 = &.{},
+    /// The soname and file of the library in the files of the `osx-*` subdirs (kind shared only); null: the same as
+    /// `soname` and `file`. One metadata file is the same bytes in every subdir's package, so a shared library whose
+    /// name differs by OS (`libx.so`, `libx.dylib`) names both.
+    macos: ?Platform = null,
+
+    /// This library as it is on `os`: on macOS, `soname` and `file` are those of `macos` when it is given.
+    pub fn forOs(self: Native, os: Os) Native {
+        var out = self;
+        if (os == .macos) {
+            if (self.macos) |m| {
+                out.soname = m.soname;
+                out.file = m.file;
+            }
+        }
+        out.macos = null;
+        return out;
+    }
 };
 
 pub const Metadata = struct {
@@ -57,6 +97,8 @@ pub const ParseError = error{
     MissingFile,
     BadSoname,
     BadLink,
+    /// `macos` on a library that is not kind shared, or naming no file or no library.
+    BadMacos,
     OutOfMemory,
 };
 
@@ -95,8 +137,20 @@ pub fn parse(arena: Allocator, text: []const u8) ParseError!Metadata {
             if (n.kind != .static or n.mode != .link) return error.BadLink;
             if (!native_link.allAllowed(n.link)) return error.BadLink;
         }
+        if (n.macos) |mac| {
+            if (n.kind != .shared or linkName(mac.soname) == null or mac.file.len == 0) return error.BadMacos;
+        }
     }
     return m;
+}
+
+/// `m` with every native library as it is on `os` (`Native.forOs`).
+pub fn forOs(arena: Allocator, m: Metadata, os: Os) Allocator.Error!Metadata {
+    const natives = try arena.alloc(Native, m.native.len);
+    for (m.native, natives) |n, *out| out.* = n.forOs(os);
+    var out = m;
+    out.native = natives;
+    return out;
 }
 
 fn arenaFor(t: *std.heap.ArenaAllocator) Allocator {
@@ -236,4 +290,55 @@ test "a static native's link names are read in order, empty when the metadata na
     try std.testing.expectError(error.BadLink, parse(a, head ++ "\"kind\": \"static\", \"mode\": \"load\", \"static_file\": \"f\", \"link\": [\"m\"]}]}"));
     // not a list of strings
     try std.testing.expectError(error.InvalidMetadata, parse(a, head ++ "\"kind\": \"static\", \"static_file\": \"f\", \"link\": \"m\"}]}"));
+}
+
+// Defect it catches: a macOS consumer pinning or linking `libx.so` from a package whose osx-arm64 file holds `libx.dylib`;
+// `macos` read where it cannot be meant (a static archive), or one that names no library.
+test "a shared library's macOS name and file are read, used on macOS only, and refused where they do not fit" {
+    var t = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer t.deinit();
+    const a = arenaFor(&t);
+    const m = try parse(a,
+        \\{"schema": 2, "name": "o/xx", "native": [
+        \\  {"id": "x", "soname": "libx.so", "file": "../libx.so", "mode": "load",
+        \\   "macos": {"soname": "libx.dylib", "file": "../libx.dylib"}},
+        \\  {"id": "s", "soname": "libs.a", "kind": "static", "static_file": "../libs.a"}]}
+    );
+    try std.testing.expectEqualStrings("libx.dylib", m.native[0].macos.?.soname);
+    const linux = m.native[0].forOs(.linux);
+    try std.testing.expectEqualStrings("libx.so", linux.soname);
+    try std.testing.expectEqualStrings("../libx.so", linux.file);
+    try std.testing.expect(linux.macos == null);
+    const mac = m.native[0].forOs(.macos);
+    try std.testing.expectEqualStrings("libx.dylib", mac.soname);
+    try std.testing.expectEqualStrings("../libx.dylib", mac.file);
+    try std.testing.expectEqual(Mode.load, mac.mode);
+    try std.testing.expect(mac.macos == null);
+    // No `macos`: the same on both.
+    try std.testing.expectEqualStrings("libs.a", m.native[1].forOs(.macos).soname);
+    try std.testing.expectEqualStrings("../libs.a", m.native[1].forOs(.macos).static_file);
+    const whole = try forOs(a, m, .macos);
+    try std.testing.expectEqualStrings("libx.dylib", whole.native[0].soname);
+    try std.testing.expectEqualStrings("libs.a", whole.native[1].soname);
+    try std.testing.expectEqualStrings("libx.so", m.native[0].soname);
+
+    const head = "{\"schema\": 2, \"name\": \"o/xx\", \"native\": [{\"id\": \"x\", \"soname\": \"libx.so\", \"file\": \"../libx.so\", ";
+    // on a static archive, on both kinds, a name that is no library, no file
+    try std.testing.expectError(error.BadMacos, parse(a, head ++ "\"kind\": \"static\", \"static_file\": \"../libx.a\", \"macos\": {\"soname\": \"libx.dylib\", \"file\": \"../libx.dylib\"}}]}"));
+    try std.testing.expectError(error.BadMacos, parse(a, head ++ "\"kind\": \"both\", \"static_file\": \"../libx.a\", \"macos\": {\"soname\": \"libx.dylib\", \"file\": \"../libx.dylib\"}}]}"));
+    try std.testing.expectError(error.BadMacos, parse(a, head ++ "\"macos\": {\"soname\": \"x.dylib\", \"file\": \"../x.dylib\"}}]}"));
+    try std.testing.expectError(error.BadMacos, parse(a, head ++ "\"macos\": {\"soname\": \"libx.dylib\", \"file\": \"\"}}]}"));
+    // not an object with both strings
+    try std.testing.expectError(error.InvalidMetadata, parse(a, head ++ "\"macos\": \"libx.dylib\"}]}"));
+    try std.testing.expectError(error.InvalidMetadata, parse(a, head ++ "\"macos\": {\"soname\": \"libx.dylib\"}}]}"));
+    // null is no `macos`
+    const n = try parse(a, head ++ "\"macos\": null}]}");
+    try std.testing.expect(n.native[0].macos == null);
+}
+
+test "the OS of a subdir: osx-* is macOS, the others Linux" {
+    try std.testing.expectEqual(Os.macos, Os.ofSubdir("osx-arm64"));
+    try std.testing.expectEqual(Os.linux, Os.ofSubdir("linux-64"));
+    try std.testing.expectEqual(Os.linux, Os.ofSubdir("linux-aarch64"));
+    try std.testing.expectEqual(if (@import("builtin").os.tag == .macos) Os.macos else Os.linux, Os.host());
 }

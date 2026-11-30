@@ -140,7 +140,7 @@ A client reads these paths under the conda prefix:
 ```text
 lib/mojo/<import name>.mojoc          the compiled Mojo package
 lib/mojo/<import name>.mopm.json      the embedded metadata (package-metadata.schema.json)
-lib/<soname>                          native libraries the package declares, if any
+lib/<soname>                          native libraries the package declares, if any: in each subdir's file, the file of that subdir
 lib/mojo/<import name>.bins/<bin>.mojo  the source of a program the package ships (`[targets] bins`), if any
 ```
 
@@ -152,7 +152,12 @@ other file below `lib/mojo/<import name>.bins/`.
 The import name is the part of the full name after `/`. `<import name>.mopm.json` is the source of truth for
 dependencies and native libraries; its `schema` field is 2, its `name` and each dependency's `name` are full names, and
 any other value is refused. Paths inside
-it are relative to the file.
+it are relative to the file. A native library entry of kind `shared` may have a `macos` object (`soname` and `file`): the
+library's name and file in the `osx-*` subdirs, where they differ from `soname` and `file` (`libanswer.so` on Linux,
+`libanswer.dylib` on macOS). A reader of an `osx-*` file, or on macOS, uses `macos` when it is there and `soname` and `file`
+otherwise (always the case for a static archive, and for a package published before the key existed). In the archive of
+an `osx-*` subdir the library at the `macos` path is the one declared, and the `file` path must not be there; in any other
+subdir it is the other way round. `macos` on a native of another kind is refused.
 
 `source_sha256` is an optional key of that file: the sha256, as 64 lower-case hex digits, of a text with one line
 `<sha256 of the file> <path>\n` for each file of the package, sorted by path (as bytes), the paths relative to the

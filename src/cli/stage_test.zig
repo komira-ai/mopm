@@ -713,6 +713,75 @@ test "a native member whose archive is missing, not an archive, or for another s
     for ([_][]const u8{ "o1", "o2", "o3", "o4" }) |o| try std.testing.expect(!fx.exists(o));
 }
 
+/// The first bytes of a shared library of `subdir` (an ELF64 shared object for x86_64, or an arm64 Mach-O dynamic library
+/// for osx-arm64), then `tail`.
+fn sharedLibrary(a: Allocator, subdir: []const u8, tail: []const u8) ![]const u8 {
+    if (std.mem.eql(u8, subdir, "osx-arm64")) {
+        var h = [_]u8{0} ** 32;
+        std.mem.writeInt(u32, h[0..4], 0xfeedfacf, .little);
+        std.mem.writeInt(u32, h[4..8], 0x0100000c, .little);
+        std.mem.writeInt(u32, h[12..16], 6, .little);
+        return std.mem.concat(a, u8, &.{ &h, tail });
+    }
+    var h = [_]u8{0} ** 64;
+    @memcpy(h[0..4], "\x7fELF");
+    h[4] = 2;
+    h[5] = 1;
+    std.mem.writeInt(u16, h[16..18], 3, .little);
+    std.mem.writeInt(u16, h[18..20], 62, .little);
+    return std.mem.concat(a, u8, &.{ &h, tail });
+}
+
+// Behaviour: a member's shared library is read from `<artifacts>/<subdir>/<namespace>/<import>.native/lib<id>.so` (Linux) or
+// `lib<id>.dylib` (osx-arm64) and staged byte for byte as `mopm pack` packs it, both subdirs under one metadata; a missing
+// one, or one built for another platform, is refused with the member and the file named.
+test "a member with a shared library is staged per subdir under its platform's name, as mopm pack packs it, or refused" {
+    var st = arenaTest();
+    defer st.deinit();
+    const a = st.allocator();
+    var fx = try Fx.init(a);
+    defer fx.deinit();
+    try fx.put("ws/src/answer/mopm.toml", "[package]\nname = \"example/answer\"\nversion = \"1.0.0\"\nmojo = [\"1.0.0\"]\n\n[native.answer]\nkind = \"shared\"\nmode = \"load\"\n");
+    try fx.put("art/linux-64/example/answer.mojoc", "the mojoc of answer");
+    try fx.put("art/osx-arm64/example/answer.mojoc", "the mojoc of answer, for the Mac");
+    var stub = newStub(a);
+
+    // No library for linux-64 yet: refused, naming the file it looked for.
+    var r = try runStage(fx, &stub, "o1", &.{});
+    try std.testing.expect(r.code == 1 and contains(r.err, "example/answer: native library 'answer' has no shared library for linux-64") and contains(r.err, "answer.native/libanswer.so"));
+    const linux_lib = try sharedLibrary(a, "linux-64", "linux code");
+    const mac_lib = try sharedLibrary(a, "osx-arm64", "mac code");
+    try fx.put("art/linux-64/example/answer.native/libanswer.so", linux_lib);
+    r = try runStage(fx, &stub, "o2", &.{});
+    try std.testing.expect(r.code == 1 and contains(r.err, "native library 'answer' has no shared library for osx-arm64") and contains(r.err, "answer.native/libanswer.dylib"));
+    // A Linux library where the Mac's belongs.
+    try fx.put("art/osx-arm64/example/answer.native/libanswer.dylib", linux_lib);
+    r = try runStage(fx, &stub, "o3", &.{});
+    try std.testing.expect(r.code == 1 and contains(r.err, "example/answer: ") and contains(r.err, "libanswer.dylib is not a shared library for osx-arm64"));
+    for ([_][]const u8{ "o1", "o2", "o3" }) |o| try std.testing.expect(!fx.exists(o));
+
+    try fx.put("art/osx-arm64/example/answer.native/libanswer.dylib", mac_lib);
+    r = try runStage(fx, &stub, "out", &.{});
+    try std.testing.expect(r.code == 0);
+    var sha: ?[64]u8 = null;
+    for ([_][3][]const u8{ .{ "linux-64", "libanswer.so", "the mojoc of answer" }, .{ "osx-arm64", "libanswer.dylib", "the mojoc of answer, for the Mac" } }) |sub| {
+        const lib = if (std.mem.eql(u8, sub[0], "osx-arm64")) mac_lib else linux_lib;
+        const by_pack = try conda.pack(a, .{
+            .name = "example/answer",
+            .version = "1.0.0",
+            .compiler = "1.0.0",
+            .subdir = sub[0],
+            .mojoc = sub[2],
+            .natives = &.{.{ .id = "answer", .soname = sub[1], .kind = .shared, .mode = .load, .archive = lib }},
+        });
+        const staged = try fx.read(try std.fmt.allocPrint(a, "out/{s}/{s}", .{ sub[0], by_pack.file_name }));
+        try std.testing.expectEqualSlices(u8, by_pack.bytes, staged);
+        try std.testing.expect(contains(staged, try std.fmt.allocPrint(a, "lib/{s}", .{sub[1]})) and contains(staged, lib));
+        if (sha) |s0| try std.testing.expectEqualSlices(u8, &s0, &by_pack.manifest_sha256);
+        sha = by_pack.manifest_sha256;
+    }
+}
+
 test "packing is deterministic, and what is packed holds no URL, no lock entry and no path" {
     var st = arenaTest();
     defer st.deinit();
