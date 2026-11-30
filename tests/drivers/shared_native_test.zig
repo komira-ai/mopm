@@ -119,10 +119,10 @@ test "a package's own shared library is packed, locked, installed, and found by 
 
 fn run(a: Allocator, rep: *h.Report, work: []const u8) !void {
     const subdir = cp.hostSubdir();
-    const mopm_exe = try h.toolPathAbs(a, "MOPM");
-    const fake_exe = try h.toolPathAbs(a, "MOPM_FAKE_REGISTRY");
-    const probe_exe_bytes = try h.readFile(a, try h.toolPathAbs(a, "SHARED_NATIVE_PROBE"));
-    const lib_bytes = try h.readFile(a, try h.toolPathAbs(a, "SHARED_NATIVE_LIB"));
+    const mopm_exe = try h.toolPath(a, "MOPM");
+    const fake_exe = try h.toolPath(a, "MOPM_FAKE_REGISTRY");
+    const probe_exe_bytes = try h.readFile(a, try h.toolPath(a, "SHARED_NATIVE_PROBE"));
+    const lib_bytes = try h.readFile(a, try h.toolPath(a, "SHARED_NATIVE_LIB"));
     const lib_sha = try cp.sha256Hex(a, lib_bytes);
 
     // mopm runs with this process's environment, minus anything that names another environment, and a HOME of its own.
