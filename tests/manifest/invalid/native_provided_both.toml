@@ -1,0 +1,7 @@
+[package]
+name = "example/demo"
+version = "0.1.0"
+
+[native.shim]
+kind = "both"
+provided = true

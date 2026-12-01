@@ -1,0 +1,19 @@
+# Shared libraries another build produces (spec/mopm-toml.md, [native.<id>] provided): one the package opens itself
+# (mode = "load"), and one its programs link (mode = "link").
+[package]
+name = "example/sdk"
+version = "1.0.0"
+
+[toolchain]
+mojo = "1.0.0"
+
+[native.engine]
+kind = "shared"
+mode = "load"
+provided = true
+
+[native.codec]
+kind = "shared"
+provided = true
+needs = ["libz.so"]
+exclusive = "libcodec"

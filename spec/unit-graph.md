@@ -89,7 +89,7 @@ name alone is enough to stage and import a library.
 is the first with full names: the unit ids and `package` carry the full name,
 and each unit has `import`. It includes the `native` unit and the `built` native
 entry ("Member natives", below), `system_libs` and the `loads` of a unit
-("System libraries", below), `provided` on a `native` unit ("Provided natives",
+("System libraries", below), `provided` on a `native` unit and `mode` on a built shared entry ("Provided natives",
 below) and `link` on the units that link archives ("System libraries of a
 native", below); each of these is left out of a graph that has none. `package`
 is the root package, `<full name>@<version>`. `units` are sorted by `id`, and the
@@ -124,7 +124,7 @@ lock whose recorded hash is not the one this mopm computes.
 | `srcs` | `path` (relative to the workspace, never containing `..`) and `sha256` of each source, sorted by path (for a `native` unit: its C sources) |
 | `soname`, `hdrs`, `cflags`, `cflags_by_os`, `includes`, `needs` | `native`: see "Member natives" |
 | `deps` | ids of the units this one imports, in the order `mopm.toml` lists them (order is significant) |
-| `natives` | `id`, `soname`, `sha256`, `package` (a full name) of every prebuilt native library in the unit's dependency closure, and `kind`, `needs`, `exclusive` when the lock gives them (left out when `shared`, empty, none); a workspace member's own native library is listed with `id`, `soname`, `package`, `kind`, `needs`, `exclusive` (the same omissions) and `built`, the id of the `native` unit that builds it, and no `sha256`. They are in link order: a library before every library it `needs`, the sonames' order between libraries that do not constrain one another. A closure holding two libraries of one `exclusive` group is refused, naming both (group names are compared exactly: `libcrypto` and `LibCrypto` are two groups; `mopm.toml` refuses a name with leading or trailing whitespace or a control character). The refusal is graph-wide: one unit with a clash refuses the whole graph, so a clash reached only through a dev-only dependency, and so only by the `test:` unit, blocks the build |
+| `natives` | `id`, `soname`, `sha256`, `package` (a full name) of every prebuilt native library in the unit's dependency closure, and `kind`, `needs`, `exclusive` when the lock gives them (left out when `shared`, empty, none); a workspace member's own native library is listed with `id`, `soname`, `package`, `kind`, `mode` (`load` only; left out for `link`), `needs`, `exclusive` (the same omissions) and `built`, the id of the `native` unit that builds or supplies it, and no `sha256`. They are in link order: a library before every library it `needs`, the sonames' order between libraries that do not constrain one another. A closure holding two libraries of one `exclusive` group is refused, naming both (group names are compared exactly: `libcrypto` and `LibCrypto` are two groups; `mopm.toml` refuses a name with leading or trailing whitespace or a control character). The refusal is graph-wide: one unit with a clash refuses the whole graph, so a clash reached only through a dev-only dependency, and so only by the `test:` unit, blocks the build |
 | `loads` | `test` and `bin`: the conda names of the system libraries the unit loads at run time, sorted, run dependencies included; each is an entry of the graph's `system_libs` (left out when empty, see "System libraries") |
 | `artifact` | `prebuilt`: `url`, `sha256`, `size` of the `.conda` for `M` (from the lock) |
 | `mojoc` | `prebuilt`: the `.mojoc` inside that package |
@@ -227,11 +227,12 @@ workspace built for both (`src/core/unit_graph.zig`, "golden").
 ## Member natives
 
 A workspace member (the root package, or a path dependency at any depth) can
-build a native library of its own: a static archive made from C sources.
+build a native library of its own: a static archive made from C sources. (A
+library another rule builds, static or shared, is `provided`, below.)
 
 ```toml
 [native.shim]
-kind = "static"                    # the only kind a unit graph builds
+kind = "static"                    # the only kind a unit graph builds from srcs
 srcs = ["native/*.c"]              # globs, relative to the member; required
 hdrs = ["native/*.h"]              # optional
 cflags = ["-O2"]                   # optional, for every platform
@@ -252,9 +253,9 @@ path may not be a symbolic link or pass through one. A file may not be in both
 any other key is refused. There is no CPU level in a manifest: the build system
 compiles at the platform's baseline.
 
-A `shared` or `both` native, one with `mode = "load"`, and one with no `srcs`
-(unless it is `provided`, below) are refused when the graph is made, naming the
-manifest and the native.
+A `both` native, a `shared` one that is not `provided`, a static one with
+`mode = "load"`, and a static one with no `srcs` (unless it is `provided`,
+below) are refused when the graph is made, naming the manifest and the native.
 
 Each such native is one **`native` unit**, `native:<full name>/<id>` (the id follows
 the last `/`, and is not followed by `#mojo<M>`: C code does not depend on the
@@ -297,23 +298,51 @@ and for a path dependency at any depth.
 
 ## Provided natives
 
-A static native can be built by something other than mopm: `[native.<id>]` with
-`kind = "static"` and `provided = true` (and no `srcs`, `hdrs`, `cflags`,
-`cflags_by_os`, `includes`, `build` or `outputs`; `mopm.toml` refuses them with
-`provided`). The archive is the product of a rule of the build system, which
-packs it as `lib<id>.a` into the conda artifact; `needs`, `exclusive` and
-`soname` are read as for any native.
+A native can be built by something other than mopm: `[native.<id>]` with
+`provided = true` (and no `srcs`, `hdrs`, `cflags`, `cflags_by_os`, `includes`,
+`build` or `outputs`; `mopm.toml` refuses them with `provided`), and `kind`
+written out:
+
+- `kind = "static"` (with `mode = "link"`): an archive, which the build system
+  packs as `lib<id>.a` (or its `soname`) into the conda artifact; `needs`,
+  `exclusive`, `soname` and `link` are read as for any native.
+- `kind = "shared"`, with `mode = "link"` (programs link it) or `mode = "load"`
+  (the package opens it itself, by its bare name): one shared library per
+  platform, `lib<id>.so` in a graph for `linux-64` or `linux-aarch64` and
+  `lib<id>.dylib` in one for `osx-arm64`, and no versioned siblings. It may not
+  set `soname` or `link`; `needs` and `exclusive` are read as for any native,
+  and a shared library's `needs` are resolved by the loader, so a need that is
+  not in the closure is not refused.
+
+```toml
+[native.sdk]
+kind = "shared"
+mode = "load"
+provided = true
+```
 
 The graph has a `native` unit for it, as for a built native, with `"provided":
 true`, the `soname` and `outputs`, and no `srcs`, `hdrs`, `cflags` or
-`includes`. The build system does not compile it: it supplies the archive of
-that name. The `lib`, `test` and `bin` units that link it list it in `natives`
-as built, in the link order of "Member natives" (a library before every library
-it `needs`). The unit's `key` covers the declaration, not the archive's bytes,
-so a build system that caches by `key` adds the archive's digest to the provided unit's key and to the key of every unit that links it: a dependent's `key` hashes the key of the provided unit, never the archive. A consumer
+`includes`. The build system does not compile it: it supplies the archive or
+shared library of that name. The `lib`, `test` and `bin` units that link it list
+it in `natives` as built, in the link order of "Member natives" (a library
+before every library it `needs`). A shared library's entry has no `kind` (it is
+`shared`, the default) and has `"mode": "load"` when the package opens it
+itself (left out for `link`):
+
+    {"id": "sdk", "soname": "libsdk.so", "package": "example/sdk", "mode": "load", "built": "native:example/sdk/sdk"}
+
+`mopm unit build` gives a linked shared library to the linker, as it does a
+prebuilt one, and puts every shared library of a `test` or `bin` unit, linked or
+loaded, in `<out>/lib/` beside the binary, where its run path finds it ("Running
+a unit"). The unit's `key` covers the declaration, not the file's bytes,
+so a build system that caches by `key` adds the file's digest to the provided unit's key and to the key of every unit that links it: a dependent's `key` hashes the key of the provided unit, never the file. The `mode` of an entry is in the key of the unit that lists it. A consumer
 that depends on the published package gets a prebuilt entry from its lock, as
-for any static native. A reader that does not know `provided` would make an
-empty archive of a unit with no sources.
+for any native it ships (a lock records no `mode`, so a prebuilt shared library
+is linked). A reader that does not know `provided` would make an
+empty archive of a unit with no sources; one that does not know `mode` links a
+library its package means to load, and one that takes every built entry for an
+archive refuses a shared one (`mopm unit` before this: `is not a static archive`).
 
 ## System libraries of a native
 
@@ -408,7 +437,7 @@ A refusal is one line on standard error, `error: <reason>`.
 |---|---|
 | `--src` (`.`) | the member sources; the graph's `srcs` paths are relative to it |
 | `--deps` (`deps`) | `<import>.mojoc` of every unit in the transitive closure of `deps`, flat. A `prebuilt` unit's file is the `.mojoc` unpacked from its `.conda` |
-| `--natives` (`natives`) | the native libraries, flat, by `soname`. A prebuilt one is checked against the graph's sha256; a `built` one must exist and begin with `!<arch>` followed by a newline (an `ar` archive), and has no hash to match |
+| `--natives` (`natives`) | the native libraries, flat, by `soname`. A prebuilt one is checked against the graph's sha256; a `built` one has no hash to match, and must exist and be, for a static one, an archive (it begins with `!<arch>` followed by a newline), and for a shared one a shared library of the graph's subdir (an ELF64 little-endian shared object for x86_64 or aarch64, a thin 64-bit arm64 Mach-O dynamic library for `osx-arm64`) |
 | `--toolchain` | `mojo_compile`, the pinned hermetic wrapper, and `CLOSURE_SHA256`, one line naming the closure it is |
 | `--stage` (`<out>.stage`) | scratch: the tree the compiler sees |
 | `--out` | the outputs |
@@ -419,7 +448,7 @@ status 4 and `error: <reason>` on the first that fails: the toolchain's
 `CLOSURE_SHA256` is not the graph's `closure_sha256`; `mojo_compile` is
 missing; a source is missing or its sha256 is not the graph's; a dependency's
 `.mojoc` is missing or empty; a native library is missing or its sha256 is
-not the graph's (a built one: missing, or not an archive). A `prebuilt` unit is refused (it is fetched, not built), and
+not the graph's (a built one: missing, or not an archive or a shared library of the subdir, as its `kind` says). A `prebuilt` unit is refused (it is fetched, not built), and
 so is `unit test` on a unit that is not a test. Nothing is resolved or
 fetched, and nothing but the declared inputs is read.
 
@@ -439,7 +468,8 @@ arguments are
   with the shared libraries also copied to `<out>/lib/` beside the binary
   (`--runpath=$ORIGIN/lib`: no absolute path is baked in); a static archive is
   linked into the binary and is not copied. The `-Xlinker` operands are in the
-  unit's `natives` order
+  unit's `natives` order; an entry with `"mode": "load"` is copied and is not
+  an operand (its package opens it by its bare name)
 
 A native library reaches the linker as `-Xlinker <path>`. The wrapper's `cc` must hand that
 operand to the C driver as an input file: zig's own driver refuses a bare operand given to `-Xlinker` ("unsupported

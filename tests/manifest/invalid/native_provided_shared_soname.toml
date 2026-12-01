@@ -5,3 +5,4 @@ version = "0.1.0"
 [native.shim]
 kind = "shared"
 provided = true
+soname = "libshim.a"

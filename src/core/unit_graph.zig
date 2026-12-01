@@ -37,6 +37,7 @@ pub const format_version: u32 = 6;
 pub const Src = struct { path: []const u8, sha256: []const u8 };
 /// A native library in a unit's dependency closure: pinned by `sha256`, from `package` (a full name). `kind`, `needs` and `exclusive`
 /// are the package's declarations (the lock copies them); the unit's natives are in link order (see `orderNatives`).
+/// `mode` is a member's own declaration: a prebuilt entry is always `link`, as a lock records no mode.
 pub const NativeRef = struct {
     id: []const u8,
     soname: []const u8,
@@ -44,6 +45,9 @@ pub const NativeRef = struct {
     sha256: []const u8 = "",
     package: []const u8,
     kind: metadata.Kind = .shared,
+    /// `load`: a member's provided shared library that the package opens itself. It is put beside the binary, and is
+    /// not given to the linker.
+    mode: metadata.Mode = .link,
     needs: []const []const u8 = &.{},
     exclusive: []const u8 = "",
     /// System libraries the package's metadata (or the manifest, for a built native) names for the final link.
@@ -68,9 +72,10 @@ pub const Unit = struct {
     kind: []const u8,
     /// lib: the package directory, relative to the workspace.
     root: []const u8 = "",
-    /// native: the archive's file name.
+    /// native: the file name of the archive, or of the shared library (`lib<id>.so` for a Linux subdir, `lib<id>.dylib`
+    /// for osx-arm64).
     soname: []const u8 = "",
-    /// native: the archive is built by another rule and given to the build; there are no sources to compile.
+    /// native: the archive or shared library is built by another rule and given to the build; there are no sources to compile.
     provided: bool = false,
     srcs: []const Src = &.{},
     /// native: the headers, the flags (common, then per OS), the include directories (relative to the member) and
@@ -520,23 +525,28 @@ const Builder = struct {
     }
 
     /// A workspace member's own natives (`[native.<id>]` of its mopm.toml `file`): one `native` unit each, which the
-    /// build system builds, and the entries that the member's units, and those of every package that depends on it,
-    /// list in `natives` as `built`. Only a static archive made from `srcs` can be built; the others are refused,
-    /// so that a native is never dropped from a graph without a word.
+    /// build system builds or supplies, and the entries that the member's units, and those of every package that
+    /// depends on it, list in `natives` as `built`. A static archive is made from `srcs` or provided; a shared
+    /// library is provided only (mopm.toml has checked that it names no sources), as `lib<id>.so` for a Linux subdir
+    /// and `lib<id>.dylib` for osx-arm64. The others are refused, so that a native is never dropped from a graph
+    /// without a word.
     fn addNatives(b: *Builder, m: manifest.Manifest, member_rel: []const u8, file: []const u8) !void {
         if (m.native.len == 0) return;
         var refs = std.ArrayList(NativeRef).init(b.arena);
         for (m.native) |n| {
-            if (n.kind != .static) {
-                return b.fail("{s}: [native.{s}] is kind = \"{s}\"; a unit graph builds a member's native as a static archive only (kind = \"static\")", .{ file, n.id, @tagName(n.kind) });
-            }
-            if (n.mode != .link) {
-                return b.fail("{s}: [native.{s}] is mode = \"load\"; a static archive is linked, not loaded", .{ file, n.id });
+            switch (n.kind) {
+                .static => if (n.mode != .link) {
+                    return b.fail("{s}: [native.{s}] is mode = \"load\"; a static archive is linked, not loaded", .{ file, n.id });
+                },
+                .shared => if (!n.provided) {
+                    return b.fail("{s}: [native.{s}] is kind = \"shared\"; a unit graph builds a member's native from srcs as a static archive only, and takes a shared library only when another rule builds it (provided = true)", .{ file, n.id });
+                },
+                .both => return b.fail("{s}: [native.{s}] is kind = \"both\"; a unit graph takes a member's native as a static archive or a provided shared library", .{ file, n.id }),
             }
             if (n.srcs.len == 0 and !n.provided) {
                 return b.fail("{s}: [native.{s}] has no srcs; a unit graph builds a member's native from its C sources (or give provided = true, if another rule builds the archive)", .{ file, n.id });
             }
-            const soname = try n.archiveName(b.arena);
+            const soname = try n.fileName(b.arena, metadata.Os.ofSubdir(b.in.subdir));
             const srcs = try b.nativeFiles(file, n.id, "srcs", member_rel, n.srcs);
             const hdrs = try b.nativeFiles(file, n.id, "hdrs", member_rel, n.hdrs);
             for (srcs) |s| {
@@ -566,7 +576,7 @@ const Builder = struct {
                 .needs = n.needs,
                 .outputs = try b.arena.dupe([]const u8, &.{soname}),
             });
-            try refs.append(.{ .id = n.id, .soname = soname, .package = m.package.full_name, .kind = .static, .needs = n.needs, .exclusive = n.exclusive, .link = n.link, .built = id });
+            try refs.append(.{ .id = n.id, .soname = soname, .package = m.package.full_name, .kind = n.kind, .mode = n.mode, .needs = n.needs, .exclusive = n.exclusive, .link = n.link, .built = id });
         }
         try b.member_natives.put(m.package.full_name, refs.items);
     }
@@ -1088,6 +1098,7 @@ pub fn writeUnit(w: anytype, u: Unit, ind: []const u8) !void {
         try str(w, n.package);
         // Left out when they are what a lock written before them means, so such a graph (and each key) is what it was.
         if (n.kind != .shared) try w.print(", \"kind\": \"{s}\"", .{@tagName(n.kind)});
+        if (n.mode != .link) try w.print(", \"mode\": \"{s}\"", .{@tagName(n.mode)});
         if (n.needs.len > 0) {
             try w.writeAll(", \"needs\": ");
             try strList(w, n.needs);
@@ -2260,9 +2271,10 @@ test "a member's native that the graph cannot build is refused, naming the manif
     defer tmp.cleanup();
     const Case = struct { native: []const u8, want: []const u8 };
     const cases = [_]Case{
-        .{ .native = "kind = \"shared\"\nsrcs = [\"native/*.c\"]\n", .want = "util/mopm.toml: [native.s] is kind = \"shared\"; a unit graph builds a member's native as a static archive only" },
-        .{ .native = "srcs = [\"native/*.c\"]\n", .want = "util/mopm.toml: [native.s] is kind = \"shared\"" },
-        .{ .native = "kind = \"both\"\nsrcs = [\"native/*.c\"]\n", .want = "util/mopm.toml: [native.s] is kind = \"both\"" },
+        .{ .native = "kind = \"shared\"\nsrcs = [\"native/*.c\"]\n", .want = "util/mopm.toml: [native.s] is kind = \"shared\"; a unit graph builds a member's native from srcs as a static archive only, and takes a shared library only when another rule builds it (provided = true)" },
+        .{ .native = "srcs = [\"native/*.c\"]\n", .want = "util/mopm.toml: [native.s] is kind = \"shared\"; a unit graph builds" },
+        .{ .native = "kind = \"shared\"\nmode = \"load\"\nsrcs = [\"native/*.c\"]\n", .want = "util/mopm.toml: [native.s] is kind = \"shared\"; a unit graph builds" },
+        .{ .native = "kind = \"both\"\nsrcs = [\"native/*.c\"]\n", .want = "util/mopm.toml: [native.s] is kind = \"both\"; a unit graph takes a member's native as a static archive or a provided shared library" },
         .{ .native = "kind = \"static\"\nmode = \"load\"\nsrcs = [\"native/*.c\"]\n", .want = "util/mopm.toml: [native.s] is mode = \"load\"" },
         .{ .native = "kind = \"static\"\n", .want = "util/mopm.toml: [native.s] has no srcs" },
         .{ .native = "kind = \"static\"\nsrcs = [\"native/*.cc\"]\n", .want = "util/mopm.toml: srcs \"native/*.cc\" of [native.s] matches no file" },

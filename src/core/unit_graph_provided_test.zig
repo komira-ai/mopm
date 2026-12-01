@@ -1,5 +1,5 @@
 //! Tests of a `provided` native in the unit graph (spec/unit-graph.md, "Provided natives"): a member's static
-//! archive that another build produces. The graph has a `native` unit for it with nothing to compile, the units that
+//! archive or shared library that another build produces. The graph has a `native` unit for it with nothing to compile, the units that
 //! link it list it as built, and the unit says `provided` so that nothing is compiled for it. In a file of their own so unit_graph.zig stays small; mopm_core.zig runs them.
 
 const std = @import("std");
@@ -8,6 +8,7 @@ const manifest = @import("manifest.zig");
 const lock = @import("lock.zig");
 const ug = @import("unit_graph.zig");
 const install_plan = @import("install_plan.zig");
+const metadata = @import("metadata.zig");
 
 const Graph = ug.Graph;
 
@@ -20,7 +21,7 @@ const toml_util_provided = toml_util_head ++
 const toml_util_srcs = toml_util_head ++ "\n[native.shim]\nkind = \"static\"\nsrcs = [\"native/*.c\"]\n";
 
 const lock_text =
-    \\{"lock_version": 3, "mojo": ["1.0.0"], "toolchain": {"1.0.0": {"linux-64": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"}}, "channels": ["https://conda.mopm.dev/"], "packages": [
+    \\{"lock_version": 3, "mojo": ["1.0.0"], "toolchain": {"1.0.0": {"linux-64": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", "linux-aarch64": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", "osx-arm64": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"}}, "channels": ["https://conda.mopm.dev/"], "packages": [
     \\  {"name": "example/util", "version": "0.3.0", "source": "path", "path": "util"}
     \\]}
     \\
@@ -38,10 +39,10 @@ fn put(dir: std.fs.Dir, path: []const u8, bytes: []const u8) !void {
     try dir.writeFile(path, bytes);
 }
 
-fn fakeToolchain() ug.Toolchain {
+fn fakeToolchain(subdir: []const u8) ug.Toolchain {
     return .{
         .mojo = "1.0.0",
-        .subdir = "linux-64",
+        .subdir = subdir,
         .cc_target = "x86_64-linux-gnu.2.34",
         .closure_sha256 = "c" ** 64,
         .zig = .{ .version = "0.12.0", .url = "https://example.invalid/zig.tar.xz", .sha256 = "f" ** 64, .size = 1 },
@@ -50,6 +51,11 @@ fn fakeToolchain() ug.Toolchain {
 }
 
 fn graphOf(a: Allocator, util_toml: []const u8, with_c: bool, why: *[]const u8) !Graph {
+    return graphOn(a, util_toml, with_c, "linux-64", why);
+}
+
+/// The graph of app, which depends on the path member util (`util_toml`), for `subdir`.
+fn graphOn(a: Allocator, util_toml: []const u8, with_c: bool, subdir: []const u8, why: *[]const u8) !Graph {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
     try put(tmp.dir, "src/app/__init__.mojo", "def run():\n    pass\n");
@@ -60,7 +66,7 @@ fn graphOf(a: Allocator, util_toml: []const u8, with_c: bool, why: *[]const u8) 
     var diag: manifest.Diagnostic = .{};
     const m = try manifest.parse(a, toml_app, &diag);
     const l = try lock.parse(a, lock_text, why);
-    return ug.build(a, .{ .dir = dir, .m = m, .members = &members, .l = l, .subdir = "linux-64", .mojo = "1.0.0", .toolchain = fakeToolchain() }, why);
+    return ug.build(a, .{ .dir = dir, .m = m, .members = &members, .l = l, .subdir = subdir, .mojo = "1.0.0", .toolchain = fakeToolchain(subdir) }, why);
 }
 
 fn sonames(a: Allocator, u: ug.Unit) ![]const u8 {
@@ -206,4 +212,117 @@ test "the link list of a unit is in the order of the allowed list, as the link p
     try std.testing.expectEqual(@as(usize, 2), u.link.len);
     try std.testing.expectEqualStrings("c++", u.link[0]);
     try std.testing.expectEqualStrings("m", u.link[1]);
+}
+
+/// util ships two shared libraries built elsewhere: sdk, which its programs link, and engine, which the package opens
+/// itself (mode = "load"); and a provided static archive beside them.
+const toml_util_shared = toml_util_head ++
+    "\n[native.sdk]\nkind = \"shared\"\nprovided = true\nexclusive = \"libsdk\"\n" ++
+    "\n[native.engine]\nkind = \"shared\"\nmode = \"load\"\nprovided = true\n" ++
+    "\n[native.glue]\nkind = \"static\"\nprovided = true\n";
+
+const id_sdk = "native:example/util/sdk";
+const id_engine = "native:example/util/engine";
+const id_glue = "native:example/util/glue";
+
+// Defect it catches: a member's shared library refused when the graph is made (so a package such as an SDK that ships
+// one library per platform cannot be planned), named lib<id>.a or the Linux name on a Mac, listed as a static archive
+// (so `mopm unit` refuses it, or links it as one), or listed without its mode (so a library the package opens itself
+// is handed to the linker).
+test "a provided shared native is a native unit named for the graph's platform, and the member's units list it as built, with its mode" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    for ([_][2][]const u8{ .{ "linux-64", "so" }, .{ "linux-aarch64", "so" }, .{ "osx-arm64", "dylib" } }) |p| {
+        var why: []const u8 = "";
+        const g = graphOn(a, toml_util_shared, false, p[0], &why) catch |e| {
+            std.debug.print("refused on {s}: {s}\n", .{ p[0], why });
+            return e;
+        };
+        const sdk_name = try std.fmt.allocPrint(a, "libsdk.{s}", .{p[1]});
+        const engine_name = try std.fmt.allocPrint(a, "libengine.{s}", .{p[1]});
+        for ([_][2][]const u8{ .{ id_sdk, sdk_name }, .{ id_engine, engine_name }, .{ id_glue, "libglue.a" } }) |want| {
+            const nu = g.units[g.find(want[0]) orelse return error.NoSuchUnit];
+            try std.testing.expectEqualStrings("native", nu.kind);
+            try std.testing.expectEqualStrings(want[1], nu.soname);
+            try std.testing.expect(nu.provided);
+            try std.testing.expectEqual(@as(usize, 0), nu.srcs.len);
+            try std.testing.expectEqual(@as(usize, 1), nu.outputs.len);
+            try std.testing.expectEqualStrings(want[1], nu.outputs[0]);
+        }
+        // util's library and app's, which depends on util, both list the three as built, in the sonames' order.
+        for ([_][]const u8{ id_util, id_app }) |id| {
+            const u = g.units[g.find(id) orelse return error.NoSuchUnit];
+            try std.testing.expectEqualStrings(try std.fmt.allocPrint(a, "{s} libglue.a {s}", .{ engine_name, sdk_name }), try sonames(a, u));
+            const engine = u.natives[0];
+            try std.testing.expectEqualStrings(id_engine, engine.built);
+            try std.testing.expectEqual(metadata.Kind.shared, engine.kind);
+            try std.testing.expectEqual(metadata.Mode.load, engine.mode);
+            try std.testing.expectEqualStrings("", engine.sha256);
+            const glue = u.natives[1];
+            try std.testing.expectEqualStrings(id_glue, glue.built);
+            try std.testing.expectEqual(metadata.Kind.static, glue.kind);
+            try std.testing.expectEqual(metadata.Mode.link, glue.mode);
+            const sdk = u.natives[2];
+            try std.testing.expectEqualStrings(id_sdk, sdk.built);
+            try std.testing.expectEqual(metadata.Kind.shared, sdk.kind);
+            try std.testing.expectEqual(metadata.Mode.link, sdk.mode);
+            try std.testing.expectEqualStrings("libsdk", sdk.exclusive);
+        }
+    }
+}
+
+// Defect it catches: a graph whose built shared entry a reader cannot tell from a static archive or a linked library,
+// or that does not read back as itself, so a build system's copy of the graph differs from mopm's.
+test "a graph with a provided shared native writes the entry without kind, with mode only when load, and reads back as itself" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    var why: []const u8 = "";
+    const g = try graphOn(a, toml_util_shared, false, "osx-arm64", &why);
+    const text = try ug.render(a, g);
+    try std.testing.expect(std.mem.indexOf(u8, text, "\"unit_graph\": 6,") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "\"soname\": \"libsdk.dylib\",\n      \"provided\": true,") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "{\"id\": \"engine\", \"soname\": \"libengine.dylib\", \"package\": \"example/util\", \"mode\": \"load\", \"built\": \"native:example/util/engine\"}") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "{\"id\": \"sdk\", \"soname\": \"libsdk.dylib\", \"package\": \"example/util\", \"exclusive\": \"libsdk\", \"built\": \"native:example/util/sdk\"}") != null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "{\"id\": \"glue\", \"soname\": \"libglue.a\", \"package\": \"example/util\", \"kind\": \"static\", \"built\": \"native:example/util/glue\"}") != null);
+    // A graph of static natives says no mode at all, as before.
+    try std.testing.expect(std.mem.indexOf(u8, try ug.render(a, try graphOf(a, toml_util_provided, false, &why)), "\"mode\"") == null);
+    const back = try ug.parse(a, text);
+    const u = back.units[back.find(id_app).?];
+    try std.testing.expectEqual(metadata.Mode.load, u.natives[0].mode);
+    try std.testing.expectEqual(metadata.Kind.shared, u.natives[0].kind);
+    try std.testing.expectEqualStrings(text, try ug.render(a, back));
+}
+
+// Defect it catches: a library switched between linked and loaded keeping the keys of the units that list it, so a
+// build system's cache serves a binary that does (or does not) name the library to the loader.
+test "switching a provided shared native between link and load moves the key of every unit that lists it" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    var why: []const u8 = "";
+    const loaded = try graphOn(a, toml_util_head ++ "\n[native.sdk]\nkind = \"shared\"\nmode = \"load\"\nprovided = true\n", false, "linux-64", &why);
+    const linked = try graphOn(a, toml_util_head ++ "\n[native.sdk]\nkind = \"shared\"\nmode = \"link\"\nprovided = true\n", false, "linux-64", &why);
+    for ([_][]const u8{ id_util, id_app }) |id| {
+        const k1 = loaded.units[loaded.find(id).?].key;
+        const k2 = linked.units[linked.find(id).?].key;
+        try std.testing.expect(k1.len > 0);
+        try std.testing.expect(!std.mem.eql(u8, k1, k2));
+    }
+}
+
+// Defect it catches: a provided shared native named after the platform mopm runs on rather than the graph's, so a graph
+// planned on Linux for a Mac names libsdk.so and the Mac build looks for a file nobody made.
+test "the native unit of a provided shared library names the graph's platform, and its key differs between platforms" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    var why: []const u8 = "";
+    const toml = toml_util_head ++ "\n[native.sdk]\nkind = \"shared\"\nprovided = true\n";
+    const linux = try graphOn(a, toml, false, "linux-64", &why);
+    const mac = try graphOn(a, toml, false, "osx-arm64", &why);
+    try std.testing.expectEqualStrings("libsdk.so", linux.units[linux.find(id_sdk).?].soname);
+    try std.testing.expectEqualStrings("libsdk.dylib", mac.units[mac.find(id_sdk).?].soname);
+    try std.testing.expect(!std.mem.eql(u8, linux.units[linux.find(id_sdk).?].key, mac.units[mac.find(id_sdk).?].key));
 }

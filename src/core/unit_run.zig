@@ -15,6 +15,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Sha256 = std.crypto.hash.sha2.Sha256;
 const unit_graph = @import("unit_graph.zig");
+const conda = @import("conda.zig");
 
 pub const Refused = error{Refused};
 
@@ -71,7 +72,12 @@ pub fn verify(arena: Allocator, g: unit_graph.Graph, idx: usize, d: Dirs, why: *
     }
 
     if (std.mem.eql(u8, u.kind, "native")) {
-        const what = if (u.provided) "the build system supplies the archive" else "the build system compiles its C sources into";
+        const what = if (!u.provided)
+            "the build system compiles its C sources into"
+        else if (std.mem.endsWith(u8, u.soname, ".a"))
+            "the build system supplies the archive"
+        else
+            "the build system supplies the shared library";
         return refuse(arena, why, "{s} is a native unit: {s} {s}; 'mopm unit build' builds Mojo units", .{ u.id, what, u.soname });
     }
 
@@ -115,8 +121,9 @@ pub fn verify(arena: Allocator, g: unit_graph.Graph, idx: usize, d: Dirs, why: *
     // The native libraries, each by sha256.
     for (u.natives) |n| {
         if (n.built.len > 0) {
-            // A product of this build, so no hash is known before it: the file must be there and be an archive.
-            try verifyBuilt(arena, u, n, d, why);
+            // A product of this build, so no hash is known before it: the file must be there and be an archive, or a
+            // shared library for the graph's platform.
+            try verifyBuilt(arena, u, n, d, g.toolchain.subdir, why);
             continue;
         }
         const bytes = readInput(arena, d.natives, n.soname) orelse {
@@ -130,18 +137,29 @@ pub fn verify(arena: Allocator, g: unit_graph.Graph, idx: usize, d: Dirs, why: *
 }
 
 /// The first bytes of a Unix archive (`ar`).
-const ar_magic = "!<arch>\n";
+const ar_magic = conda.ar_magic;
 
-/// A `built` native of unit `u`: `<soname>` in the natives directory, and an archive (it starts with `!<arch>\n`).
-fn verifyBuilt(arena: Allocator, u: unit_graph.Unit, n: unit_graph.NativeRef, d: Dirs, why: *[]const u8) !void {
+/// A `built` native of unit `u`: `<soname>` in the natives directory, and an archive (it starts with `!<arch>\n`), or,
+/// for a shared library, one of the platform of `subdir` (an ELF64 shared object for its machine, or an arm64 Mach-O
+/// dynamic library), as `mopm pack` would take it.
+fn verifyBuilt(arena: Allocator, u: unit_graph.Unit, n: unit_graph.NativeRef, d: Dirs, subdir: []const u8, why: *[]const u8) !void {
+    const shared = n.kind == .shared;
+    const what = if (shared) "shared library" else "archive";
     const full = try join(arena, d.natives, n.soname);
     const file = std.fs.cwd().openFile(full, .{}) catch {
-        return refuse(arena, why, "missing input: {s}, the archive of {s} (a native library of {s}) is not in {s}", .{ n.soname, n.built, u.id, d.natives });
+        return refuse(arena, why, "missing input: {s}, the {s} of {s} (a native library of {s}) is not in {s}", .{ n.soname, what, n.built, u.id, d.natives });
     };
     defer file.close();
-    var head: [ar_magic.len]u8 = undefined;
+    // The headers `isSharedFor` reads are 64 bytes (ELF) or 32 (Mach-O).
+    var head: [64]u8 = undefined;
     const got = file.readAll(&head) catch 0;
-    if (got != ar_magic.len or !std.mem.eql(u8, &head, ar_magic)) {
+    if (shared) {
+        if (!conda.isSharedFor(head[0..got], subdir)) {
+            return refuse(arena, why, "native library {s}, the shared library of {s} (a native library of {s}), is not a shared library for {s}: it is not {s}", .{ n.soname, n.built, u.id, subdir, conda.sharedFormOf(subdir) });
+        }
+        return;
+    }
+    if (got < ar_magic.len or !std.mem.eql(u8, head[0..ar_magic.len], ar_magic)) {
         return refuse(arena, why, "native library {s}, the archive of {s} (a native library of {s}), is not a static archive: it does not start with !<arch>", .{ n.soname, n.built, u.id });
     }
 }
@@ -216,6 +234,8 @@ pub fn argv(arena: Allocator, g: unit_graph.Graph, idx: usize, d: Dirs) !Plan {
         try a.append("-o");
         try a.append(product);
         for (u.natives) |n| {
+            // A library the package opens itself is put beside the binary (`stage`), not linked.
+            if (n.mode == .load) continue;
             try a.append("-Xlinker");
             try a.append(try join(arena, d.natives, n.soname));
         }
@@ -265,7 +285,8 @@ pub fn stage(arena: Allocator, g: unit_graph.Graph, idx: usize, d: Dirs) !void {
     }
     if (!isLib(u)) {
         for (u.natives) |n| {
-            // An archive is linked into the binary: there is nothing to load from beside it.
+            // An archive is linked into the binary: there is nothing to load from beside it. A shared library, linked
+            // or opened by the package itself, is loaded from here (`--runpath=$ORIGIN/lib`).
             if (n.kind == .static) continue;
             try copyInto(arena, try join(arena, d.natives, n.soname), try std.fmt.allocPrint(arena, "{s}/lib/{s}", .{ d.out, n.soname }));
         }
@@ -805,4 +826,103 @@ test "a built native must be in the natives directory and be an archive, but has
 
     // The native unit itself is the build system's to build.
     try expectRefusal(a, g, g.find(built_id).?, d, "native:example/p/shim is a native unit: the build system compiles its C sources into libshim.a");
+}
+
+/// The first bytes of a shared library of `subdir` (what `conda.isSharedFor` reads), then `tail`: an ELF64 shared object
+/// for the machine of a Linux subdir, or a 64-bit arm64 Mach-O dynamic library for osx-arm64.
+fn sharedBytes(a: Allocator, subdir: []const u8, tail: []const u8) ![]const u8 {
+    if (std.mem.eql(u8, subdir, "osx-arm64")) {
+        var h = [_]u8{0} ** 32;
+        std.mem.writeInt(u32, h[0..4], 0xfeedfacf, .little);
+        std.mem.writeInt(u32, h[4..8], 0x0100000c, .little);
+        std.mem.writeInt(u32, h[12..16], 6, .little);
+        return std.mem.concat(a, u8, &.{ &h, tail });
+    }
+    var h = [_]u8{0} ** 64;
+    @memcpy(h[0..4], "\x7fELF");
+    h[4] = 2;
+    h[5] = 1;
+    std.mem.writeInt(u16, h[16..18], 3, .little);
+    std.mem.writeInt(u16, h[18..20], if (std.mem.eql(u8, subdir, "linux-aarch64")) 183 else 62, .little);
+    return std.mem.concat(a, u8, &.{ &h, tail });
+}
+
+// Defects it catches: a member's provided shared library refused as "not a static archive"; one of another platform (an
+// x86_64 object in an arm64 build, a Linux object in a Mac one, an archive) taken on trust and failing in the linker or
+// the loader; a library the package opens itself handed to the linker (so a binary names a library its package meant
+// to open on its own); either one left out of `<out>/lib`, where the binary's run path finds it.
+test "a built shared native must be a shared library of the graph's platform; a linked one is a linker input, a loaded one is not, and both sit beside the binary" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    for ([_][2][]const u8{ .{ "linux-64", "so" }, .{ "linux-aarch64", "so" }, .{ "osx-arm64", "dylib" } }) |p| {
+        const subdir = p[0];
+        var tmp = std.testing.tmpDir(.{});
+        defer tmp.cleanup();
+        try writeInputs(tmp.dir);
+        const sdk = try std.fmt.allocPrint(a, "libsdk.{s}", .{p[1]});
+        const engine = try std.fmt.allocPrint(a, "libengine.{s}", .{p[1]});
+        const sdk_rel = try join(a, "natives", sdk);
+        const engine_rel = try join(a, "natives", engine);
+
+        var g = try fixtureGraph(a);
+        g.toolchain.subdir = subdir;
+        const tid = g.find("example/p@2.0.0#mojo1.0.0/test:tests/test_p.mojo").?;
+        const sdk_id = "native:example/p/sdk";
+        const engine_id = "native:example/p/engine";
+        const units = try a.alloc(unit_graph.Unit, g.units.len + 3);
+        @memcpy(units[0..g.units.len], g.units);
+        const glue_id = "native:example/p/glue";
+        units[g.units.len + 2] = .{ .id = glue_id, .package = "example/p", .import = "p", .version = "2.0.0", .kind = "native", .soname = "libglue.a", .provided = true, .outputs = &.{"libglue.a"} };
+        units[g.units.len] = .{ .id = sdk_id, .package = "example/p", .import = "p", .version = "2.0.0", .kind = "native", .soname = sdk, .provided = true, .outputs = try a.dupe([]const u8, &.{sdk}) };
+        units[g.units.len + 1] = .{ .id = engine_id, .package = "example/p", .import = "p", .version = "2.0.0", .kind = "native", .soname = engine, .provided = true, .outputs = try a.dupe([]const u8, &.{engine}) };
+        units[tid].natives = try a.dupe(unit_graph.NativeRef, &.{
+            .{ .id = "engine", .soname = engine, .package = "example/p", .mode = .load, .built = engine_id },
+            .{ .id = "n", .soname = "libn.so.1", .sha256 = try sha(a, native_bytes), .package = "example/d" },
+            .{ .id = "sdk", .soname = sdk, .package = "example/p", .built = sdk_id },
+        });
+        g.units = units;
+        const root = try tmp.dir.realpathAlloc(a, ".");
+        const d = try dirsIn(a, root);
+        const who = "(a native library of example/p@2.0.0#mojo1.0.0/test:tests/test_p.mojo)";
+        const other = if (std.mem.eql(u8, subdir, "linux-64")) "linux-aarch64" else "linux-64";
+
+        // Not there.
+        try tmp.dir.writeFile(sdk_rel, try sharedBytes(a, subdir, "sdk"));
+        try expectRefusal(a, g, tid, d, try std.fmt.allocPrint(a, "missing input: {s}, the shared library of {s} {s}", .{ engine, engine_id, who }));
+        // Not a shared library of this platform: another machine's, an archive, too short, nothing at all.
+        const not_shared = try std.fmt.allocPrint(a, "native library {s}, the shared library of {s} {s}, is not a shared library for {s}: it is not {s}", .{ engine, engine_id, who, subdir, conda.sharedFormOf(subdir) });
+        const short = try sharedBytes(a, subdir, "");
+        for ([_][]const u8{ try sharedBytes(a, other, "engine"), "!<arch>\nengine\n", short[0 .. short.len - 1], "" }) |bytes| {
+            try tmp.dir.writeFile(engine_rel, bytes);
+            try expectRefusal(a, g, tid, d, not_shared);
+        }
+        // A library of the platform, whatever else its bytes are: there is no hash to hold it to.
+        var why: []const u8 = "";
+        try tmp.dir.writeFile(engine_rel, try sharedBytes(a, subdir, "first build"));
+        try verify(a, g, tid, d, &why);
+        try tmp.dir.writeFile(engine_rel, try sharedBytes(a, subdir, "another build, other bytes"));
+        try verify(a, g, tid, d, &why);
+
+        // The linked library is a linker input in the unit's order; the loaded one is not.
+        const plan = try argv(a, g, tid, d);
+        var linked = std.ArrayList([]const u8).init(a);
+        for (plan.argv, 0..) |x, i| {
+            if (std.mem.eql(u8, x, "-Xlinker")) try linked.append(std.fs.path.basename(plan.argv[i + 1]));
+        }
+        try std.testing.expectEqual(@as(usize, 2), linked.items.len);
+        try std.testing.expectEqualStrings("libn.so.1", linked.items[0]);
+        try std.testing.expectEqualStrings(sdk, linked.items[1]);
+        try std.testing.expectEqualStrings("--runpath=$ORIGIN/lib", plan.argv[1]);
+        // Both are put beside the binary, where its run path finds them, byte for byte.
+        try stage(a, g, tid, d);
+        const out_engine = try tmp.dir.readFileAlloc(a, try join(a, "out/lib", engine), 1 << 20);
+        try std.testing.expectEqualStrings(try sharedBytes(a, subdir, "another build, other bytes"), out_engine);
+        const out_sdk = try tmp.dir.readFileAlloc(a, try join(a, "out/lib", sdk), 1 << 20);
+        try std.testing.expectEqualStrings(try sharedBytes(a, subdir, "sdk"), out_sdk);
+
+        // The native units themselves are the build system's to supply: a shared library, or an archive.
+        try expectRefusal(a, g, g.find(sdk_id).?, d, try std.fmt.allocPrint(a, "{s} is a native unit: the build system supplies the shared library {s}; 'mopm unit build' builds Mojo units", .{ sdk_id, sdk }));
+        try expectRefusal(a, g, g.find(glue_id).?, d, "native:example/p/glue is a native unit: the build system supplies the archive libglue.a; 'mopm unit build' builds Mojo units");
+    }
 }

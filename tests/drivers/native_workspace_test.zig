@@ -25,6 +25,9 @@
 //! refused by `mopm unit build` (exit 4); and in the fresh project, an environment whose `lib/libshim.a` is taken away
 //! cannot build the program.
 //!
+//! A second test (at the end of the file) runs a member's provided shared libraries, one linked and one loaded, through
+//! `mopm lock`, `mopm plan --unit-graph` and `mopm unit build`, with the stand-in compiler only.
+//!
 //! Two tiers run this file (BUCK): `native_workspace` (pull requests) stands in for the Mojo compiler
 //! (tests/drivers/fake_toolchain.zig) and for the toolchain closure (conda_pkg.zig `fakeToolchain`), so it checks the wiring (the graph, the C build, the link line, the
 //! packed archive, the lock and the install) and not the values the program prints; `native_workspace_mojo` (after the
@@ -756,4 +759,168 @@ fn runCxxProgram(c: *Ctx, what: []const u8, path: []const u8) !void {
     c.rep.check(try h.fmt(a, "{s}: runs in an empty environment and prints what the C++ code computes", .{what}), !r.signaled and r.code == 0 and h.contains(r.text, "cxx 42\n") and h.contains(r.text, "app 43\n"), try h.fmt(a, "exit {d}: {s}", .{ r.code, r.text }));
     const bytes = h.readFile(a, path) catch "";
     std.debug.print("INFO {s}: the binary names libc++.so as a needed library: {}\n", .{ what, h.contains(bytes, "libc++.so") });
+}
+
+// ------------------------------------------------------------------------------------------------------------------
+// A member's provided shared libraries through `mopm unit build`
+// ------------------------------------------------------------------------------------------------------------------
+//
+// The workspace `sdkapp` (a library and the program `demo`) depends on the path member `sdk`, which ships two shared
+// libraries another rule builds: `[native.sdk]` (`mode = "link"`: programs link it) and `[native.engine]` (`mode = "load"`:
+// the package opens it itself). `mopm lock`, `mopm plan --unit-graph`, then `mopm unit build` of both libraries and of
+// the program with the two files in `--natives`, as a build system supplies them. What can go red:
+// - each `mopm unit build` exits 0 (a mopm that takes every built native for an archive refuses both files);
+// - the compiler's command line for the program holds `<natives>/libsdk.<ext>` as a linker operand and does not name
+//   libengine at all, and no library's command line names a native (a loaded library given to the linker, or a linked one
+//   left out, fails here);
+// - `<out>/lib/` beside the program holds both files, byte for byte (the run path `$ORIGIN/lib` finds them there);
+// - controls, each exit 4: libengine missing from `--natives`, and an archive given as libsdk.<ext>.
+//
+// Only the stand-in tier runs it: the two files are a shared library's header and some bytes, which `mopm unit` checks
+// and the stand-in compiler takes, and which no real linker would.
+
+const sdk_ws_toml = "[package]\nname = \"example/sdkapp\"\nversion = \"1.0.0\"\nmojo = [\"1.0.0\"]\n\n[dependencies]\n\"example/sdk\" = { path = \"sdk\", version = \"^1.0.0\" }\n\n[targets]\nbins = [{ name = \"demo\", path = \"bin/demo.mojo\" }]\n";
+const sdk_member_toml = "[package]\nname = \"example/sdk\"\nversion = \"1.0.0\"\nmojo = [\"1.0.0\"]\n\n[native.sdk]\nkind = \"shared\"\nprovided = true\n\n[native.engine]\nkind = \"shared\"\nmode = \"load\"\nprovided = true\n";
+
+/// The first bytes of a shared library of `subdir` (what `mopm unit` checks), then `tail`.
+fn sharedHeader(a: Allocator, subdir: []const u8, tail: []const u8) ![]const u8 {
+    if (std.mem.eql(u8, subdir, "osx-arm64")) {
+        var hd = [_]u8{0} ** 32;
+        std.mem.writeInt(u32, hd[0..4], 0xfeedfacf, .little);
+        std.mem.writeInt(u32, hd[4..8], 0x0100000c, .little);
+        std.mem.writeInt(u32, hd[12..16], 6, .little);
+        return std.mem.concat(a, u8, &.{ &hd, tail });
+    }
+    var hd = [_]u8{0} ** 64;
+    @memcpy(hd[0..4], "\x7fELF");
+    hd[4] = 2;
+    hd[5] = 1;
+    std.mem.writeInt(u16, hd[16..18], 3, .little);
+    std.mem.writeInt(u16, hd[18..20], if (std.mem.eql(u8, subdir, "linux-aarch64")) 183 else 62, .little);
+    return std.mem.concat(a, u8, &.{ &hd, tail });
+}
+
+test "native_workspace: a member's provided shared libraries, one linked and one loaded, through mopm unit build" {
+    var arena_state = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    const a = arena_state.allocator();
+    const stand_in = std.process.getEnvVarOwned(a, "FAKE_TOOLCHAIN") catch {
+        std.debug.print("SKIP provided shared libraries through mopm unit build: it runs with the stand-in compiler only (its libraries are headers, which no real linker takes)\n", .{});
+        return;
+    };
+    var rep = h.Report{};
+    runShared(a, &rep, stand_in) catch |e| switch (e) {
+        error.Fatal => {},
+        else => return e,
+    };
+    try rep.finish();
+}
+
+fn runShared(a: Allocator, rep: *h.Report, stand_in: []const u8) !void {
+    const cwd = std.fs.cwd();
+    const work = try h.join(a, &.{ try h.toolPathAbs(a, "BUILDRULES_TEST_WORK"), "natshared" });
+    try cwd.makePath(work);
+    const standin_tc = try h.join(a, &.{ work, "standin_tc" });
+    try cwd.makePath(try h.join(a, &.{ standin_tc, "bin" }));
+    try cwd.makePath(try h.join(a, &.{ standin_tc, "lib" }));
+    try cwd.copyFile(stand_in, cwd, try h.join(a, &.{ standin_tc, "bin/mojo" }), .{});
+    var c = Ctx{ .a = a, .rep = rep, .m = try mojo_env.Mojo.initAt(a, standin_tc), .mopm = try h.toolPathAbs(a, "MOPM"), .stand_in = stand_in, .work = work };
+    const subdir = try hostSubdir();
+    const ext = if (std.mem.eql(u8, subdir, "osx-arm64")) "dylib" else "so";
+    const sdk_name = try h.fmt(a, "libsdk.{s}", .{ext});
+    const engine_name = try h.fmt(a, "libengine.{s}", .{ext});
+    const env = try c.env();
+
+    // The toolchain directory `mopm unit` runs: the `mojo_compile` shim, configured to run the stand-in and log its command lines.
+    const mojo_prefix = try h.join(a, &.{ work, "prefix" });
+    try c.laySkeleton(try h.join(a, &.{ mojo_prefix, "bin/mojo" }));
+    const tc = try h.join(a, &.{ work, "tc" });
+    const log = try h.join(a, &.{ work, "mojo_compile.log" });
+    try cwd.makePath(tc);
+    try cwd.copyFile(try h.toolPathAbs(a, "MOJO_COMPILE_SHIM"), cwd, try h.join(a, &.{ tc, "mojo_compile" }), .{});
+    {
+        const f = try cwd.openFile(try h.join(a, &.{ tc, "mojo_compile" }), .{});
+        defer f.close();
+        try f.chmod(0o755);
+    }
+    {
+        var conf = std.ArrayList(u8).init(a);
+        try conf.writer().print("mojo={s}/bin/mojo\nlog={s}\nenv.MODULAR_HOME={s}/share/max\n", .{ mojo_prefix, log, mojo_prefix });
+        var it = c.m.base.iterator();
+        while (it.next()) |e| {
+            if (std.mem.eql(u8, e.key_ptr.*, "MODULAR_HOME")) continue;
+            try conf.writer().print("env.{s}={s}\n", .{ e.key_ptr.*, e.value_ptr.* });
+        }
+        try h.writeFile(try h.join(a, &.{ tc, "mojo_compile.conf" }), conf.items);
+    }
+
+    // The workspace, locked and planned.
+    const ws = try h.join(a, &.{ work, "ws" });
+    try h.writeFile(try h.join(a, &.{ ws, "mopm.toml" }), sdk_ws_toml);
+    try h.writeFile(try h.join(a, &.{ ws, "src/sdkapp/__init__.mojo" }), "def run():\n    pass\n");
+    try h.writeFile(try h.join(a, &.{ ws, "bin/demo.mojo" }), "from sdkapp import run\n\n\ndef main():\n    run()\n");
+    try h.writeFile(try h.join(a, &.{ ws, "sdk/mopm.toml" }), sdk_member_toml);
+    try h.writeFile(try h.join(a, &.{ ws, "sdk/src/sdk/__init__.mojo" }), "def answer() -> Int:\n    return 4242\n");
+    var r = try c.mopmRun(&env, ws, &.{"lock"});
+    try c.must("mopm lock of the workspace with provided shared libraries", r);
+    const graph_path = try h.join(a, &.{ work, "graph.json" });
+    r = try c.mopmRun(&env, ws, &.{ "plan", "--unit-graph", "--locked", "--mojo", "1.0.0", "--subdir", subdir, "-o", graph_path });
+    try c.must("mopm plan --unit-graph of the workspace", r);
+    const graph = try h.parseJson(a, try h.readFile(a, graph_path));
+    const tcv = graph.object.get("toolchain") orelse return error.BadGraph;
+    try h.writeFile(try h.join(a, &.{ tc, "CLOSURE_SHA256" }), try h.fmt(a, "{s}\n", .{h.jsonString(tcv, "closure_sha256") orelse return error.BadGraph}));
+
+    // The two files, as the build system supplies them.
+    const natives = try h.join(a, &.{ work, "natives" });
+    const sdk_bytes = try sharedHeader(a, subdir, "the linked library\n");
+    const engine_bytes = try sharedHeader(a, subdir, "the loaded library\n");
+    try h.writeFile(try h.join(a, &.{ natives, sdk_name }), sdk_bytes);
+    try h.writeFile(try h.join(a, &.{ natives, engine_name }), engine_bytes);
+
+    // The libraries, then the program.
+    const deps = try h.join(a, &.{ work, "deps" });
+    const lib_out = try h.join(a, &.{ work, "lib_out" });
+    try cwd.makePath(deps);
+    for ([_][]const u8{ "sdk", "sdkapp" }) |name| {
+        const id = try h.fmt(a, "example/{s}@1.0.0#mojo1.0.0/lib", .{name});
+        r = try c.mopmRun(&env, ws, &.{ "unit", "build", "--unit", id, "--graph", graph_path, "--out", lib_out, "--toolchain", tc, "--src", ".", "--deps", deps, "--natives", natives, "--stage", try h.fmt(a, "{s}/stage_{s}", .{ work, name }) });
+        try c.must(try h.fmt(a, "mopm unit build: the library {s}", .{name}), r);
+        try cwd.copyFile(try h.join(a, &.{ lib_out, try h.fmt(a, "{s}.mojoc", .{name}) }), cwd, try h.join(a, &.{ deps, try h.fmt(a, "{s}.mojoc", .{name}) }), .{});
+    }
+    const bin_demo = "example/sdkapp@1.0.0#mojo1.0.0/bin:demo";
+    const bin_out = try h.join(a, &.{ work, "bin_out" });
+    r = try c.mopmRun(&env, ws, &.{ "unit", "build", "--unit", bin_demo, "--graph", graph_path, "--out", bin_out, "--toolchain", tc, "--src", ".", "--deps", deps, "--natives", natives, "--stage", try h.join(a, &.{ work, "stage_demo" }) });
+    try c.must("mopm unit build: the program demo, with both shared libraries in --natives", r);
+
+    const logged = try h.readFile(a, log);
+    var build_lines: usize = 0;
+    var links_sdk: usize = 0;
+    var names_engine: usize = 0;
+    var lib_names_native: usize = 0;
+    var lines = std.mem.splitScalar(u8, logged, '\n');
+    while (lines.next()) |l| {
+        if (h.contains(l, " build ")) {
+            build_lines += 1;
+            if (h.contains(l, try h.fmt(a, "-Xlinker {s}", .{try h.join(a, &.{ natives, sdk_name })})) or (h.contains(l, "-Xlinker ") and h.contains(l, try h.fmt(a, "/natives/{s}", .{sdk_name})))) links_sdk += 1;
+            if (h.contains(l, "libengine")) names_engine += 1;
+        } else if (h.contains(l, "/natives/")) {
+            lib_names_native += 1;
+        }
+    }
+    rep.check("the program's build holds the linked library as a linker operand", build_lines == 1 and links_sdk == 1, logged);
+    rep.check("the program's build does not name the library its package loads", names_engine == 0, logged);
+    rep.check("no library's command line names a native", lib_names_native == 0, logged);
+    rep.check("<out>/lib holds the linked library, byte for byte", std.mem.eql(u8, h.readFile(a, try h.join(a, &.{ bin_out, "lib", sdk_name })) catch "", sdk_bytes), "missing or other bytes");
+    rep.check("<out>/lib holds the loaded library, byte for byte", std.mem.eql(u8, h.readFile(a, try h.join(a, &.{ bin_out, "lib", engine_name })) catch "", engine_bytes), "missing or other bytes");
+    try c.runProgram("the program built by mopm unit build", try h.join(a, &.{ bin_out, "demo" }));
+
+    // Controls: each must be able to fail.
+    const no_engine = try h.join(a, &.{ work, "natives_no_engine" });
+    try h.writeFile(try h.join(a, &.{ no_engine, sdk_name }), sdk_bytes);
+    r = try c.mopmRun(&env, ws, &.{ "unit", "build", "--unit", bin_demo, "--graph", graph_path, "--out", try h.join(a, &.{ work, "out_a" }), "--toolchain", tc, "--src", ".", "--deps", deps, "--natives", no_engine, "--stage", try h.join(a, &.{ work, "stage_a" }) });
+    rep.check("control: the loaded library missing from --natives is refused (4), naming it", !r.signaled and r.code == 4 and h.contains(r.text, try h.fmt(a, "missing input: {s}, the shared library of native:example/sdk/engine", .{engine_name})), try h.fmt(a, "exit {d}: {s}", .{ r.code, r.text }));
+    const as_archive = try h.join(a, &.{ work, "natives_archive" });
+    try h.writeFile(try h.join(a, &.{ as_archive, sdk_name }), "!<arch>\nnot a shared library\n");
+    try h.writeFile(try h.join(a, &.{ as_archive, engine_name }), engine_bytes);
+    r = try c.mopmRun(&env, ws, &.{ "unit", "build", "--unit", bin_demo, "--graph", graph_path, "--out", try h.join(a, &.{ work, "out_b" }), "--toolchain", tc, "--src", ".", "--deps", deps, "--natives", as_archive, "--stage", try h.join(a, &.{ work, "stage_b" }) });
+    rep.check("control: an archive given as the linked library is refused (4): it is not a shared library of this platform", !r.signaled and r.code == 4 and h.contains(r.text, try h.fmt(a, "is not a shared library for {s}", .{subdir})), try h.fmt(a, "exit {d}: {s}", .{ r.code, r.text }));
 }

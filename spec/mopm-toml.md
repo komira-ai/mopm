@@ -141,10 +141,14 @@ A package's name is a full name, `<namespace>/<name>`, such as `komira-ai/json`.
   package that declares one has no `noarch` file. A static library can also give `srcs`,
   `hdrs`, `cflags`, `cflags_by_os`, `includes` and `soname`: the C sources a
   build system compiles into its archive (`unit-graph.md`, "Member natives").
-  `provided = true` (with `kind = "static"` and `mode = "link"`) says the
-  archive is built by something else and packed as `lib<id>.a`; mopm compiles
-  nothing for it, so `srcs`, `hdrs`, `cflags`, `cflags_by_os`, `includes`,
-  `build` and `outputs` are refused (`unit-graph.md`, "Provided natives").
+  `provided = true` says the library is built by something else: a static
+  archive (`kind = "static"`, `mode = "link"`), packed as `lib<id>.a` (or its
+  `soname`), or a shared library (`kind = "shared"`, `mode = "link"` or
+  `"load"`), packed as `lib<id>.so` on Linux and `lib<id>.dylib` on macOS, which
+  may not set `soname`. `kind` must be written out, and `kind = "both"` is
+  refused. mopm compiles nothing for it, so `srcs`, `hdrs`, `cflags`,
+  `cflags_by_os`, `includes`, `build` and `outputs` are refused (`unit-graph.md`,
+  "Provided natives").
   `link = ["c++"]` names the system libraries the final link of every consumer
   of the static archive adds, as `-l<name>`, once each, after all archives. The
   names are `c++`, `dl`, `m` and `pthread` (a closed list: the names of a

@@ -386,11 +386,13 @@ fn nativeFiles(arena: Allocator, m: manifest.Manifest, f: Flags) anyerror!Files 
             if (try conda.nativeProblem(arena, native, entry.subdir)) |why| {
                 return nativeBad(arena, "{s}: {s}", .{ nf.path, why });
             }
-            // A native the build system builds from `srcs`, or another rule provides, has the name the unit graph gave its archive; consumers' `needs` name it.
+            // A native the build system builds from `srcs`, or another rule provides, has the name the unit graph gave its
+            // file (`lib<id>.a` or its soname; a shared one `lib<id>.so` or `lib<id>.dylib`); consumers' `needs` name it.
             if (n.srcs.len > 0 or n.provided) {
-                const want = try n.archiveName(arena);
+                const want = try n.fileName(arena, metadata.Os.ofSubdir(entry.subdir));
                 if (!std.mem.eql(u8, want, native.soname)) {
-                    return nativeBad(arena, "{s}: native library '{s}' is built as {s} (its soname in {s}); the archive given is named {s}", .{ nf.path, n.id, want, f.manifest, native.soname });
+                    const what = if (n.kind == .shared) "shared library" else "archive";
+                    return nativeBad(arena, "{s}: native library '{s}' is built as {s} (its {s} in {s}); the {s} given is named {s}", .{ nf.path, n.id, want, if (n.kind == .shared) "file name" else "soname", f.manifest, what, native.soname });
                 }
             }
             // The first subdir fixes the name; a later one that differs would make a different `.mopm.json`. A shared
@@ -1100,6 +1102,48 @@ test "nativeFiles packs a shared library per subdir under its platform's name, a
             std.debug.print("said '{s}', want '{s}'\n", .{ found.bad, r.want });
             return e;
         };
+    }
+}
+
+// Behaviour: a provided shared library is packed under the name the unit graph gives it, lib<id>.so on Linux and
+// lib<id>.dylib on macOS; a library of the platform's form under another stem is refused, because the graph, the build
+// rule that supplies it and the staged artifacts all name it lib<id>.
+test "a provided shared native is packed under lib<id>.so or lib<id>.dylib, and a library named otherwise is refused" {
+    var st = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer st.deinit();
+    const a = st.allocator();
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile("libsdk.so", try sharedLibraryForTest(a, "linux-64", "sdk"));
+    try tmp.dir.writeFile("libsdk.dylib", try sharedLibraryForTest(a, "osx-arm64", "sdk"));
+    try tmp.dir.writeFile("libother.so", try sharedLibraryForTest(a, "linux-64", "other"));
+    try tmp.dir.writeFile("libother.dylib", try sharedLibraryForTest(a, "osx-arm64", "other"));
+    const root = try tmp.dir.realpathAlloc(a, ".");
+    var diag: manifest.Diagnostic = .{};
+    const head = "[package]\nname = \"example/demo\"\nversion = \"0.1.0\"\n\n[toolchain]\nmojo = \"1.0.0\"\n\n";
+    const m = try manifest.parse(a, head ++ "[native.sdk]\nkind = \"shared\"\nmode = \"load\"\nprovided = true\n", &diag);
+    const linux = Mojoc{ .subdir = "linux-64", .path = "x" };
+    const osx = Mojoc{ .subdir = "osx-arm64", .path = "x" };
+    const file = struct {
+        fn f(arena: Allocator, r: []const u8, subdir: []const u8, name: []const u8) NativeFile {
+            return .{ .id = "sdk", .subdir = subdir, .path = std.fs.path.join(arena, &.{ r, name }) catch unreachable };
+        }
+    }.f;
+
+    const got = try nativeOk(a, m, nativeFlags(&.{ linux, osx }, &.{ file(a, root, "linux-64", "libsdk.so"), file(a, root, "osx-arm64", "libsdk.dylib") }));
+    try std.testing.expectEqualStrings("libsdk.so", got.get("linux-64").?[0].soname);
+    try std.testing.expectEqualStrings("libsdk.dylib", got.get("osx-arm64").?[0].soname);
+    try std.testing.expectEqual(metadata.Mode.load, got.get("osx-arm64").?[0].mode);
+
+    for ([_][3][]const u8{
+        .{ "linux-64", "libother.so", "native library 'sdk' is built as libsdk.so (its file name in " },
+        .{ "osx-arm64", "libother.dylib", "native library 'sdk' is built as libsdk.dylib (its file name in " },
+    }) |r| {
+        const mo = Mojoc{ .subdir = r[0], .path = "x" };
+        const found = try nativeFiles(a, m, nativeFlags(&.{mo}, &.{file(a, root, r[0], r[1])}));
+        try std.testing.expect(found == .bad);
+        try std.testing.expect(std.mem.indexOf(u8, found.bad, r[2]) != null);
+        try std.testing.expect(std.mem.endsWith(u8, found.bad, try std.fmt.allocPrint(a, "the shared library given is named {s}", .{r[1]})));
     }
 }
 

@@ -124,7 +124,7 @@ pub const SharedNames = struct {
 };
 
 /// What a shared library of `subdir` is: the machine its code is for, and the form of the file, as a refusal says it.
-fn sharedFormOf(subdir: []const u8) []const u8 {
+pub fn sharedFormOf(subdir: []const u8) []const u8 {
     if (std.mem.eql(u8, subdir, "linux-64")) return "an ELF shared object for x86_64";
     if (std.mem.eql(u8, subdir, "linux-aarch64")) return "an ELF shared object for aarch64";
     return "a 64-bit Mach-O dynamic library for arm64";
@@ -132,7 +132,7 @@ fn sharedFormOf(subdir: []const u8) []const u8 {
 
 /// Whether `bytes` is a shared library for `subdir`: an ELF64, little-endian, `ET_DYN` file for the subdir's machine
 /// (x86_64 or aarch64), or, for osx-arm64, a 64-bit Mach-O (not a fat file) of type `MH_DYLIB` for arm64.
-fn isSharedFor(bytes: []const u8, subdir: []const u8) bool {
+pub fn isSharedFor(bytes: []const u8, subdir: []const u8) bool {
     if (metadata.Os.ofSubdir(subdir) == .macos) {
         if (bytes.len < 32) return false;
         const magic = std.mem.readInt(u32, bytes[0..4], .little);
