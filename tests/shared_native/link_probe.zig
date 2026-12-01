@@ -5,7 +5,7 @@
 
 const std = @import("std");
 
-extern "c" fn mopm_answer() c_int;
+extern fn mopm_answer() c_int;
 
 pub fn main() u8 {
     std.io.getStdOut().writer().print("answer {d}\n", .{mopm_answer()}) catch return 2;

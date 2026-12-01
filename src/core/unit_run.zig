@@ -870,8 +870,10 @@ test "a built shared native must be a shared library of the graph's platform; a 
         const tid = g.find("example/p@2.0.0#mojo1.0.0/test:tests/test_p.mojo").?;
         const sdk_id = "native:example/p/sdk";
         const engine_id = "native:example/p/engine";
-        const units = try a.alloc(unit_graph.Unit, g.units.len + 2);
+        const units = try a.alloc(unit_graph.Unit, g.units.len + 3);
         @memcpy(units[0..g.units.len], g.units);
+        const glue_id = "native:example/p/glue";
+        units[g.units.len + 2] = .{ .id = glue_id, .package = "example/p", .import = "p", .version = "2.0.0", .kind = "native", .soname = "libglue.a", .provided = true, .outputs = &.{"libglue.a"} };
         units[g.units.len] = .{ .id = sdk_id, .package = "example/p", .import = "p", .version = "2.0.0", .kind = "native", .soname = sdk, .provided = true, .outputs = try a.dupe([]const u8, &.{sdk}) };
         units[g.units.len + 1] = .{ .id = engine_id, .package = "example/p", .import = "p", .version = "2.0.0", .kind = "native", .soname = engine, .provided = true, .outputs = try a.dupe([]const u8, &.{engine}) };
         units[tid].natives = try a.dupe(unit_graph.NativeRef, &.{
@@ -919,7 +921,8 @@ test "a built shared native must be a shared library of the graph's platform; a 
         const out_sdk = try tmp.dir.readFileAlloc(a, try join(a, "out/lib", sdk), 1 << 20);
         try std.testing.expectEqualStrings(try sharedBytes(a, subdir, "sdk"), out_sdk);
 
-        // The native unit itself is the build system's to supply.
+        // The native units themselves are the build system's to supply: a shared library, or an archive.
         try expectRefusal(a, g, g.find(sdk_id).?, d, try std.fmt.allocPrint(a, "{s} is a native unit: the build system supplies the shared library {s}; 'mopm unit build' builds Mojo units", .{ sdk_id, sdk }));
+        try expectRefusal(a, g, g.find(glue_id).?, d, "native:example/p/glue is a native unit: the build system supplies the archive libglue.a; 'mopm unit build' builds Mojo units");
     }
 }

@@ -890,6 +890,7 @@ shared_native_build(
     name = "shared_native_lib_macos",
     src = "tests/shared_native/answer.zig",
     kind = "lib",
+    install_name = "@rpath/libanswer.dylib",
     lib_name = "answer",
     out = "libanswer.dylib",
     target = _MACOS,

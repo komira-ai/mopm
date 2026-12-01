@@ -4,7 +4,7 @@ buildrules' `zig_exe` makes neither a shared library nor a program with a run pa
 shared native library (tests/drivers/shared_native_test.zig) needs both. This rule runs the same launcher as `zig_test`
 (buildrules rules/zig/zig_launch.zig, mode `test`: scratch directory, no shell) with another zig command:
 
-  kind = "lib"   zig build-lib -dynamic: `lib<name>.so` (linux) or `lib<name>.dylib` (macOS); `out` names the file.
+  kind = "lib"   zig build-lib -dynamic: `lib<name>.so` (linux) or `lib<name>.dylib` (macOS, with `install_name`); `out` names the file.
   kind = "exe"   zig build-exe -lc with `-rpath <rpath>`: a program whose run path is the one a program in `<env>/bin` needs
                  to find a library in `<env>/lib` by its bare name. With `link`, the shared library that target makes is
                  an input of the link, so the program needs it when it starts.
@@ -18,6 +18,8 @@ def _impl(ctx):
     emit = cmd_args(out.as_output(), format = "-femit-bin={}")
     if ctx.attrs.kind == "lib":
         zig_args = ["build-lib", "-dynamic", "-OReleaseSafe", "-target", ctx.attrs.target, "--name", ctx.attrs.lib_name, ctx.attrs.src, emit]
+        if ctx.attrs.install_name:
+            zig_args += ["-install_name", ctx.attrs.install_name]
     elif ctx.attrs.kind == "exe":
         zig_args = ["build-exe", "-OReleaseSafe", "-target", ctx.attrs.target, "-lc", "-rpath", ctx.attrs.rpath, ctx.attrs.src, emit]
         if ctx.attrs.link:
@@ -48,6 +50,9 @@ shared_native_build = rule(
         "kind": attrs.string(),
         # `lib`: the library's name (`--name`); the file is lib<lib_name>.so or .dylib.
         "lib_name": attrs.string(default = ""),
+        # `lib` on macOS: the dylib's install name (`@rpath/lib<name>.dylib`), which a program linked against it records, so that
+        # dyld looks for it on that program's run path; std.Build gives every dynamic library the same.
+        "install_name": attrs.string(default = ""),
         # `exe`: a `lib` target of this rule whose library the program is linked against.
         "link": attrs.option(attrs.dep(), default = None),
         # The file name of the output (libanswer.so, libanswer.dylib, answer_probe).
