@@ -1,0 +1,25 @@
+{
+  "package": {
+    "name": "example/sdk",
+    "version": "1.0.0",
+    "description": null,
+    "license": null,
+    "repository": null,
+    "readme": null
+  },
+  "toolchain": {
+    "mojo": ["1.0.0"]
+  },
+  "dependencies": [],
+  "dev-dependencies": [],
+  "native-dependencies": [],
+  "native": [
+    {"id": "engine", "kind": "shared", "mode": "load", "build": null, "outputs": [], "provided": true},
+    {"id": "codec", "kind": "shared", "mode": "link", "build": null, "outputs": [], "provided": true, "needs": ["libz.so"], "exclusive": "libcodec"}
+  ],
+  "targets": {
+    "lib": null,
+    "bins": [],
+    "tests": []
+  }
+}

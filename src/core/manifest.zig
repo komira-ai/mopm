@@ -81,6 +81,7 @@ pub const NativeLib = struct {
     /// An exclusivity group: a closure may hold one owner per group. "" for none.
     exclusive: []const u8 = "",
     /// The archive's file name (`lib<name>.a`); "" for `lib<id>.a`. Meant for a native the build system builds (`srcs`).
+    /// A static archive's only: a shared library is `lib<id>.so` or `lib<id>.dylib` (`fileName`).
     soname: []const u8 = "",
     /// Globs, relative to the package, of the C sources and headers of a native the build system builds.
     srcs: []const []const u8 = &.{},
@@ -90,8 +91,9 @@ pub const NativeLib = struct {
     cflags_by_os: OsFlags = .{},
     /// Include directories, relative to the package; empty means the directories holding `hdrs` files.
     includes: []const []const u8 = &.{},
-    /// The static archive is built by something else (a build system's own rule) and packed as `lib<id>.a`: mopm
-    /// compiles nothing for it, so it has no `srcs`, `hdrs`, `cflags`, `cflags_by_os`, `includes`, `build` or `outputs`.
+    /// The library is built by something else (a build system's own rule): a static archive, packed as `lib<id>.a`
+    /// (or `soname`), or a shared library, `lib<id>.so` on Linux and `lib<id>.dylib` on macOS. mopm compiles nothing
+    /// for it, so it has no `srcs`, `hdrs`, `cflags`, `cflags_by_os`, `includes`, `build` or `outputs`.
     provided: bool = false,
     /// System libraries the final link of any consumer adds, as `-l<name>` after all archives (`native_link.allowed`).
     link: []const []const u8 = &.{},
@@ -100,6 +102,13 @@ pub const NativeLib = struct {
     pub fn archiveName(self: NativeLib, arena: Allocator) Allocator.Error![]const u8 {
         if (self.soname.len > 0) return self.soname;
         return std.fmt.allocPrint(arena, "lib{s}.a", .{self.id});
+    }
+
+    /// The library's file name on `os`: `lib<id>.so` (Linux) or `lib<id>.dylib` (macOS) for a shared library, else
+    /// the archive name. A build system gives the file of this name, and the unit graph names it.
+    pub fn fileName(self: NativeLib, arena: Allocator, os: metadata.Os) Allocator.Error![]const u8 {
+        if (self.kind != .shared) return self.archiveName(arena);
+        return std.fmt.allocPrint(arena, "lib{s}.{s}", .{ self.id, if (os == .macos) "dylib" else "so" });
     }
 };
 
@@ -458,16 +467,21 @@ const Checker = struct {
         return try out.toOwnedSlice();
     }
 
-    /// `provided = true` says the archive is built elsewhere: it must be a static archive that is linked, and it may
-    /// not name anything mopm would compile with.
+    /// `provided = true` says the library is built elsewhere: a static archive that is linked, or a shared library
+    /// (linked or loaded) named `lib<id>.so` and `lib<id>.dylib`, and it may not name anything mopm would compile with.
     fn providedProblem(c: *Checker, sub: Table, in: []const u8, lib: NativeLib) Error!void {
         const at = sub.get("provided").?.pos;
-        if (sub.get("kind") == null) return c.fail(at, "'provided' in {s} needs kind = \"static\"", .{in});
-        if (lib.kind != .static) return c.fail(at, "'provided' in {s} needs kind = \"static\", not \"{s}\"", .{ in, @tagName(lib.kind) });
-        if (lib.mode != .link) return c.fail(at, "'provided' in {s} needs mode = \"link\", not \"{s}\"", .{ in, @tagName(lib.mode) });
+        if (sub.get("kind") == null) return c.fail(at, "'provided' in {s} needs kind = \"static\" or kind = \"shared\"", .{in});
+        switch (lib.kind) {
+            .static => if (lib.mode != .link) return c.fail(at, "'provided' in {s} needs mode = \"link\", not \"{s}\"", .{ in, @tagName(lib.mode) }),
+            .shared => if (sub.get("soname")) |e| {
+                return c.fail(e.pos, "'soname' in {s} names a static archive; a provided shared library is lib{s}.so on Linux and lib{s}.dylib on macOS", .{ in, lib.id, lib.id });
+            },
+            .both => return c.fail(at, "'provided' in {s} needs kind = \"static\" or kind = \"shared\", not \"both\"", .{in}),
+        }
         for ([_][]const u8{ "srcs", "hdrs", "cflags", "cflags_by_os", "includes", "build", "outputs" }) |key| {
             if (sub.get(key)) |e| {
-                return c.fail(e.pos, "'{s}' in {s} contradicts provided = true: the archive is built elsewhere, and mopm compiles nothing for it", .{ key, in });
+                return c.fail(e.pos, "'{s}' in {s} contradicts provided = true: the library is built elsewhere, and mopm compiles nothing for it", .{ key, in });
             }
         }
     }

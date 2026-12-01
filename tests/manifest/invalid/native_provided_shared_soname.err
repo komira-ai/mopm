@@ -1,0 +1,1 @@
+8:1: 'soname' in [native.shim] names a static archive; a provided shared library is libshim.so on Linux and libshim.dylib on macOS

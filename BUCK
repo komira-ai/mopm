@@ -294,6 +294,18 @@ shared_native_build(
     **_TOOLS
 )
 
+# A program linked against the library (a package's provided shared native with mode = "link"): the loader must find it at start.
+shared_native_build(
+    name = "shared_native_link_probe",
+    src = "tests/shared_native/link_probe.zig",
+    kind = "exe",
+    link = ":shared_native_lib",
+    out = "answer_link_probe",
+    rpath = "$ORIGIN/../lib",
+    target = _GLIBC_FLOOR,
+    **_TOOLS
+)
+
 zig_test(  # buck-only: mopm pack, sync and build of a package's own shared library, against the fake registry
     name = "shared_native",
     src = "tests/drivers/shared_native_test.zig",
@@ -302,6 +314,7 @@ zig_test(  # buck-only: mopm pack, sync and build of a package's own shared libr
         "MOPM": ":mopm",
         "MOPM_FAKE_REGISTRY": ":mopm-fake-registry",
         "SHARED_NATIVE_LIB": ":shared_native_lib",
+        "SHARED_NATIVE_LINK_PROBE": ":shared_native_link_probe",
         "SHARED_NATIVE_PROBE": ":shared_native_probe",
     },
     **_TOOLS
@@ -895,6 +908,18 @@ shared_native_build(
     **_TOOLS
 )
 
+shared_native_build(
+    name = "shared_native_link_probe_macos",
+    src = "tests/shared_native/link_probe.zig",
+    kind = "exe",
+    link = ":shared_native_lib_macos",
+    out = "answer_link_probe",
+    rpath = "@executable_path/../lib",
+    target = _MACOS,
+    target_compatible_with = macos_gate(),
+    **_TOOLS
+)
+
 zig_test_bin(
     name = "shared_native_macos_bin",
     target = _MACOS,
@@ -910,6 +935,7 @@ host_run(
         "MOPM": ":mopm_macos",
         "MOPM_FAKE_REGISTRY": ":mopm-fake-registry_macos",
         "SHARED_NATIVE_LIB": ":shared_native_lib_macos",
+        "SHARED_NATIVE_LINK_PROBE": ":shared_native_link_probe_macos",
         "SHARED_NATIVE_PROBE": ":shared_native_probe_macos",
     },
     exec_compatible_with = MACOS_AARCH64,

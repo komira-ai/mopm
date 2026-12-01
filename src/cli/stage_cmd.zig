@@ -460,9 +460,7 @@ pub const native_dir_suffix = ".native";
 
 /// The name of the file of `n` that `mopm stage` reads from the artifacts of `subdir`.
 pub fn nativeFileName(arena: Allocator, n: manifest.NativeLib, subdir: []const u8) Allocator.Error![]const u8 {
-    if (n.kind != .shared) return n.archiveName(arena);
-    const ext = if (metadata.Os.ofSubdir(subdir) == .macos) "dylib" else "so";
-    return std.fmt.allocPrint(arena, "lib{s}.{s}", .{ n.id, ext });
+    return n.fileName(arena, metadata.Os.ofSubdir(subdir));
 }
 
 /// Packs `m` from the artifacts of every build in `builds`, or the reason it cannot be.

@@ -6,7 +6,8 @@ shared native library (tests/drivers/shared_native_test.zig) needs both. This ru
 
   kind = "lib"   zig build-lib -dynamic: `lib<name>.so` (linux) or `lib<name>.dylib` (macOS); `out` names the file.
   kind = "exe"   zig build-exe -lc with `-rpath <rpath>`: a program whose run path is the one a program in `<env>/bin` needs
-                 to find a library in `<env>/lib` by its bare name.
+                 to find a library in `<env>/lib` by its bare name. With `link`, the shared library that target makes is
+                 an input of the link, so the program needs it when it starts.
 
 `target` is zig's -target; the action runs on the linux execution platform whatever it says.
 """
@@ -19,6 +20,8 @@ def _impl(ctx):
         zig_args = ["build-lib", "-dynamic", "-OReleaseSafe", "-target", ctx.attrs.target, "--name", ctx.attrs.lib_name, ctx.attrs.src, emit]
     elif ctx.attrs.kind == "exe":
         zig_args = ["build-exe", "-OReleaseSafe", "-target", ctx.attrs.target, "-lc", "-rpath", ctx.attrs.rpath, ctx.attrs.src, emit]
+        if ctx.attrs.link:
+            zig_args.append(ctx.attrs.link[DefaultInfo].default_outputs[0])
     else:
         fail("kind is lib or exe, not " + ctx.attrs.kind)
     cmd = cmd_args(
@@ -45,6 +48,8 @@ shared_native_build = rule(
         "kind": attrs.string(),
         # `lib`: the library's name (`--name`); the file is lib<lib_name>.so or .dylib.
         "lib_name": attrs.string(default = ""),
+        # `exe`: a `lib` target of this rule whose library the program is linked against.
+        "link": attrs.option(attrs.dep(), default = None),
         # The file name of the output (libanswer.so, libanswer.dylib, answer_probe).
         "out": attrs.string(),
         # `exe`: the run path, as the linker is given it (`$ORIGIN/../lib`, `@executable_path/../lib`).
