@@ -131,32 +131,82 @@ The program is a type, not a function: a function generic over `RT` cannot be pa
 `app_entry` declares `trait Program` with that one method, and `run[P: Program](var p: P)` calls `p.run(rt)` with
 the runtime the setting picks.
 
-45 komira packages are already generic over `[RT: Runtime]`, so such a program's libraries need no change
-(measured: `git grep -l -E 'RT: *Runtime' -- src ':!*/tests/*' ':!*.md' | cut -d/ -f1-2 | sort -u | wc -l` at komira
-`1a69782`).
+komira's libraries are already generic over `[RT: Runtime]` (next section), so such a program's libraries need no
+change.
 
-### A library
+### A library stays runtime-neutral
 
-A library never sets the setting. mopm refuses `[build]` in a package that has no programs. When a program depends
-on a package that has its own programs and its own `[build]`, that `[build]` is ignored for this program's build: only
-the program being built decides. This is Cargo's rule for profiles (section 6).
+A library never sets the setting, and a library never reads it. Only an **entry** reads it: the code that the final
+build starts from. There are three kinds:
 
-A library may read the setting. It reads it as two compile-time values (section 2), inside a function body:
+- a program's `main`;
+- a shared library's entry (komira's `mojo_binary` `[shared]` sub-target and `mojo_shared_lib`, which build a `.so` or
+  `.dylib` with `--emit shared-lib`);
+- an entry library: a package whose job is to turn the setting into a concrete runtime and request entry. komira's
+  `app_entry` (section 2) is the one entry library this design needs.
 
-```mojo
-from std.sys.defines import is_defined, get_defined_string
+Every other library is generic over `[RT: Runtime]`. It branches on `RT.RUNTIME_MODEL` where a place changes what the
+code must do, as komira's libraries do today (`src/async_rt/runtime/runtime_trait.mojo:154-159`). 45 komira packages
+are already generic this way (measured: `git grep -l -E 'RT: *Runtime' -- src ':!*/tests/*' ':!*.md' | cut -d/ -f1-2 |
+sort -u | wc -l` at komira `1a69782`). Only an entry names a concrete runtime. So a library's `.mojoc` is
+runtime-neutral: it is the same for every setting, it is built and cached once, and one published file serves every
+place.
 
-def flush_before_freeze() -> Bool:
-    comptime if is_defined["MOPM_RUNS_ON"]():
-        return get_defined_string["MOPM_RUNS_ON"]() == "aws-lambda"
-    return False
-```
+How the setting is kept out of library builds:
 
-The rule for libraries: read the setting only where the place changes what the code must do, and have an answer when
-it is not set (a library is also built and tested with no setting). Most libraries should not read it at all. They
-stay generic over `[RT: Runtime]` and branch on `RT.RUNTIME_MODEL`, as komira's do today
-(`src/async_rt/runtime/runtime_trait.mojo:154-159`). The setting picks the runtime once, in the entry; the libraries
-see the runtime type.
+- **mopm** writes the defines only on the final build: `mojo build` of a program or a test (section 2). It never
+  writes them on `mojo precompile` (`constructLibrary`, `src/core/mojo_cmd.zig:164-171`), and a `lib` unit of the unit
+  graph never has the fields (section 4).
+- **komira's Buck2 rules** write them only on `mojo_binary`, its `[shared]` sub-target, `mojo_shared_lib` and
+  `mojo_test`. `mojo_library` gets no such attribute, and its `mojo precompile` takes no define today
+  (`tools/build/mojo/compile.bzl:79-93`).
+
+How a library that reads it is refused:
+
+- **mopm** refuses, when it plans, builds or packs a package, a library source that names `MOPM_RUNS_ON` or
+  `MOPM_HOST`, unless the package declares itself an entry library:
+
+  ```toml
+  [targets]
+  lib = { path = "src/app_entry", entry = true }
+  ```
+
+  The message names the file and line: `src/app_cache/pool.mojo:12: a library reads MOPM_RUNS_ON; only an entry reads
+  the build setting. Make this code generic over [RT: Runtime], or, if this package is an entry library, write
+  [targets] lib = { ..., entry = true }`. The check is a text search of the sources mopm already hashes, so it costs
+  no compile.
+- In an entry library, a read outside a function body (a line at the left margin, such as a module-level `comptime`)
+  is refused too, because such a read is fixed when the package is precompiled (section 2).
+- **komira's rules** run the same check on `mojo_library` sources at analysis, with the same message, and allow it
+  only on a target that sets `entry = True`.
+
+komira has code today that names a concrete runtime inside a library: 25 packages besides `async_rt` and the engine
+(`engine_runtime`, `sdk_exec`) name `BlockingRuntime[NoopSink]` or `PerCoreAsyncRuntime[NoopSink]` outside their
+tests, most as a client that builds a private runtime per call (measured at komira `1a69782`: `git grep -l -E
+'(BlockingRuntime|PerCoreAsyncRuntime)\[NoopSink\]' -- src ':!*/tests/*' ':!*.md' ':!src/async_rt'
+':!src/engine_runtime' ':!src/sdk_exec' | cut -d/ -f1-2 | sort -u | wc -l`; for example
+`src/http_client/http_transport.mojo:461`, `src/aws_core/aws_send.mojo:179`). They do not read the setting, so the check does not refuse them, and they keep
+working. Making them generic is komira's work beyond this design (open question 8).
+
+### What runtime-neutral costs
+
+A `.mojoc` holds no machine code (section 2). Every library a program uses is turned into machine code in that
+program's final build, for that program's runtime. So:
+
+- **The final build compiles more, and the precompile compiles less.** A library's code is compiled once per program,
+  in that program's build, not once when the library is built. This is how Mojo works today with or without this
+  design. The setting adds no work to it: one program has one runtime, so each generic library is instantiated once.
+- **A program that uses two runtimes pays twice for what both use.** A server on `PerCoreAsyncRuntime` that also calls
+  a client built on a private `BlockingRuntime` compiles the shared generic code for each.
+- **The alternative for cold paths is a runtime handle passed as a value.** Code that is not on a hot path (setup,
+  admin endpoints, error reporting) can take one non-generic handle instead of `[RT: Runtime]`: a value that carries
+  the few operations it needs, with the runtime erased behind it. komira already has this shape for dispatch
+  (`serve_one_iteration_dispatch_erased`, `src/http_server/server.mojo:1541`; `ErasedHandle`,
+  `src/async_rt/runtime/shared_erasure.mojo`). Such code is instantiated once, whatever the runtime, and it can be
+  compiled once into a shared library that programs link. It costs an indirect call per operation, so hot paths stay
+  generic.
+- Step 1 measures the size of this effect: the final build's time against the libraries' precompile time, for the
+  fixture program (section 7).
 
 ## 2. How the setting reaches the compiler
 
@@ -196,7 +246,7 @@ So:
 - mopm passes no define to `mojo precompile` of a library, as today (`src/core/mojo_cmd.zig:164-171`; komira's
   `mojo_precompile_cmd`, `tools/build/mojo/compile.bzl:79-93`, passes none either).
 - A library's `.mojoc` is the same for every setting. It is built once and cached once.
-- Only the program's compile (and a test's) changes with the setting.
+- Only the final build changes with the setting: the compile of a program, a test, or a shared library.
 
 **komira's notes disagree, and this design rests on one of them.** `tools/build/mojo/README.md:575-577` says a define
 read in a function body (`get_defined_string`) sees the program's value, in a package's code too. Against it,
@@ -454,10 +504,11 @@ Sources read: Cargo's [features](https://doc.rust-lang.org/cargo/reference/featu
   key it does not take (`docs/configuration.md:19`).
 - **The command line wins over the file.** Cargo: `--config` wins over environment variables, which win over config
   files (configuration); `--release` picks a profile. Here: `--runs-on` wins over `[build]`.
-- **Libraries read a value the build sets, and cannot set it.** "It is not possible to set a configuration option
-  from within the source code of the crate being compiled." (conditional compilation). `cfg!(target_os = ...)` is read
-  everywhere and set once. Here: `get_defined_string["MOPM_RUNS_ON"]()` is read in a function body and set once, by
-  the build.
+- **Code reads a value the build sets, and cannot set it.** "It is not possible to set a configuration option
+  from within the source code of the crate being compiled." (conditional compilation). Here the value is set once,
+  by the build, and read with `get_defined_string["MOPM_RUNS_ON"]()` in a function body. mopm is stricter than Cargo,
+  where any crate may read `cfg!(target_os = ...)`: only an entry reads the setting, so libraries stay
+  runtime-neutral (section 1).
 - **The values are declared up front.** check-cfg declares every expected name and value, so a typo is caught. Cargo
   warns (`unexpected_cfgs`). mopm refuses: a wrong place builds a program that cannot start, and the place is a closed
   list mopm owns.
@@ -496,6 +547,8 @@ until step 1 lands.
     `BlockingRuntime`. Every runtime and entry that exists then is compiled in.
 - **Numbers.** For each build, on `linux-64`, at the shipped optimization level (`3`):
   - the size in bytes of the program file, and of its stripped copy;
+  - the time of the libraries' `mojo precompile` actions, summed, against the program's `mojo build` (section 1,
+    "What runtime-neutral costs");
   - the time of the program's `mojo build` action, cold (the libraries' `.mojoc` cached, the program's compile not),
     the median of five runs, from the build system's action log.
 - **Reported with:** the commands, the komira commit, and which numbers are measured and which inferred.
@@ -530,8 +583,12 @@ Each step is one pull request. Each names the tests that fail before its change 
 
 - `src/core/manifest.zig`: the `build` table, its two keys, the checks of section 1. `docs/configuration.md` gains the
   table and its rows. `mopm new --bin` is unchanged.
+- Also `entry = true` on `[targets] lib`, and the check that refuses a library source naming `MOPM_RUNS_ON` or
+  `MOPM_HOST` (section 1, "A library stays runtime-neutral").
 - Tests that fail first: `tests/manifest/valid/build_*.toml` (today refused: `unknown key 'build' in mopm.toml`); one
-  `tests/manifest/invalid/build_*.toml` with its `.err` per row of the refusal table.
+  `tests/manifest/invalid/build_*.toml` with its `.err` per row of the refusal table; a library that reads
+  `MOPM_RUNS_ON` is refused with the file and line; the same library with `entry = true` is accepted; an entry
+  library with a module-level read is refused.
 - Holds: every existing manifest fixture parses as before.
 
 ### 4. mopm: the flags, the defines, `mopm build|run|test`
@@ -563,10 +620,13 @@ Each step is one pull request. Each names the tests that fail before its change 
 
 ### 7. komira: the Buck2 rules
 
-- `tools/build/mojo`: the `runs_on` and `host` attributes, `-c mopm.runs_on` and `-c mopm.host`, the check, the
-  defines; the copy of `spec/build-settings.md`.
-- Tests that fail first: an analysis test per row of the table; negative fixtures for the refused rows, outside the
-  pull-request query.
+- `tools/build/mojo`: the `runs_on` and `host` attributes on `mojo_binary` (and its `[shared]`), `mojo_shared_lib`
+  and `mojo_test`; `-c mopm.runs_on` and `-c mopm.host`; the check, the defines; `entry` on `mojo_library` and the
+  source check; the copy of `spec/build-settings.md`.
+- Tests that fail first: an analysis test per row of the table; the `[shared]` and `mojo_shared_lib` commands carry
+  the defines; a `mojo_library` that reads `MOPM_RUNS_ON` without `entry = True` fails analysis with the message;
+  negative fixtures for the refused rows, outside the pull-request query.
+- Holds: no `mojo precompile` command carries a define.
 - Holds: the action keys of every target that sets neither attribute.
 
 ### 8. komira: `AwsServerlessEntry` and a Lambda Runtime API client
@@ -631,3 +691,4 @@ Tests across versions (step 3 and step 5):
 5. Should a published program's intended place be in its package metadata, for `mopm run` to default to?
 6. Which other places come next (another cloud's container service, a Kubernetes pod), and which runtime does each get?
 7. Should a Mac build a Lambda or Cloud Run program for Linux (a cross-compile), instead of refusing it?
+8. Should komira's clients that build a private runtime per call become generic over `[RT: Runtime]`, or take a runtime handle?
