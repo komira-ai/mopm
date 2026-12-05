@@ -1,5 +1,5 @@
 import { generateKeyPairSync, randomBytes, sign, type KeyObject } from 'node:crypto';
-import { IdentityTokenError, IdentityTokenVerifier, IDENTITY_JWKS_PATH, IDENTITY_TOKEN_MAX_LIFETIME_S } from '../src/auth/identity-token';
+import { IdentityTokenError, IdentityTokenVerifier } from '../src/auth/identity-token';
 import type { FetchLike } from '../src/auth';
 import { TestClock } from './auth-helpers';
 
@@ -24,8 +24,8 @@ function ecKey(kid: string): EcKey {
 
 const b64u = (v: unknown) => Buffer.from(typeof v === 'string' ? v : JSON.stringify(v)).toString('base64url');
 
-/** An ES256 token signed by `key`: the header is `{alg: ES256, typ: JWT, kid}` with `header` over it. */
-function es256(key: EcKey, claims: Record<string, unknown>, header: Record<string, unknown> = {}): string {
+/** An ES256 token signed by `key`: the header is `{alg: ES256, typ: JWT, kid}` with `header` over it. A string payload is used as is. */
+function es256(key: EcKey, claims: Record<string, unknown> | string, header: Record<string, unknown> = {}): string {
   const h = b64u({ alg: 'ES256', typ: 'JWT', kid: key.kid, ...header });
   const p = b64u(claims);
   const sig = sign('sha256', Buffer.from(`${h}.${p}`), { key: key.privateKey, dsaEncoding: 'ieee-p1363' }).toString('base64url');
@@ -98,8 +98,6 @@ describe('identity token: accepted', () => {
       { url: KEY_SET_URL, method: 'GET', headers: { accept: 'application/json' } },
     ]);
     expect(calls[0]!.signal).toBeInstanceOf(AbortSignal);
-    expect(IDENTITY_JWKS_PATH).toBe('/.well-known/identity-jwks.json');
-    expect(IDENTITY_TOKEN_MAX_LIFETIME_S).toBe(300);
   });
 
   test('a token checked one second before exp is accepted', async () => {
@@ -143,7 +141,7 @@ describe('identity token: accepted', () => {
     const verifier = new IdentityTokenVerifier({ settings: { issuerUrl: ISSUER, appId: APP_ID }, fetchFn, now: clock.now });
     await verifier.verify(es256(key, claims(clock)));
     keys = [];
-    await expectInvalid(verifier.verify(es256(key, claims(clock))), 'the key id k1 is not in the key set');
+    await expectInvalid(verifier.verify(es256(key, claims(clock))), 'the key id is not in the key set');
   });
 });
 
@@ -174,7 +172,7 @@ describe('identity token: the header', () => {
 
   test('a kid the key set does not hold is refused', async () => {
     const { clock, verifier } = setup({ body: { keys: [ecKey('k2').jwk] } });
-    await expectInvalid(verifier.verify(es256(key, claims(clock))), 'the key id k1 is not in the key set');
+    await expectInvalid(verifier.verify(es256(key, claims(clock))), 'the key id is not in the key set');
   });
 });
 
@@ -204,14 +202,14 @@ describe('identity token: the claims', () => {
   test('an iss other than central_issuer_url is refused', async () => {
     const { clock, verifier } = setup();
     for (const iss of ['https://login.example.org', `${ISSUER}/`, 'https://LOGIN.example.com', undefined]) {
-      await expectInvalid(verifier.verify(es256(key, claims(clock, { iss }))), 'iss is not the stage\'s issuer');
+      await expectInvalid(verifier.verify(es256(key, claims(clock, { iss }))), "iss is not the stage's issuer");
     }
   });
 
   test('an aud other than central_app_id is refused, a list holding it included', async () => {
     const { clock, verifier } = setup();
     for (const aud of ['mopm-gamma', 'mopm', '', [APP_ID], [APP_ID, 'other'], undefined]) {
-      await expectInvalid(verifier.verify(es256(key, claims(clock, { aud }))), 'aud is not the stage\'s app id');
+      await expectInvalid(verifier.verify(es256(key, claims(clock, { aud }))), "aud is not the stage's app id");
     }
   });
 
@@ -253,6 +251,18 @@ describe('identity token: the claims', () => {
     for (const iat of [undefined, String(clock.seconds), null]) {
       await expectInvalid(verifier.verify(es256(key, claims(clock, { iat }))), 'iat is missing or not a number');
     }
+  });
+
+  test('an exp or iat too large for a number (JSON 1e999, read as Infinity) is refused, so a token cannot be made to never expire', async () => {
+    const { clock, verifier } = setup();
+    const payload = (exp: string, iat: string) =>
+      `{"iss":"${ISSUER}","aud":"${APP_ID}","sub":"u_0123456789","sub_kind":"user","iat":${iat},"exp":${exp}}`;
+    await expectInvalid(verifier.verify(es256(key, payload('1e999', '1e999'))), 'exp is missing or not a number');
+    await expectInvalid(verifier.verify(es256(key, payload(String(clock.seconds + 300), '-1e999'))), 'iat is missing or not a number');
+    await expect(verifier.verify(es256(key, payload(String(clock.seconds + 300), String(clock.seconds))))).resolves.toEqual({
+      iss: ISSUER,
+      sub: 'u_0123456789',
+    });
   });
 });
 
