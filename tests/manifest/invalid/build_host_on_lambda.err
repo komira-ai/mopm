@@ -1,0 +1,1 @@
+10:1: [build] host is only for runs-on = "machine"; a Lambda function does not own its host (remove host)

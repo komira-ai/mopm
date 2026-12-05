@@ -60,6 +60,7 @@ const manifest = core.manifest;
 const conda = core.conda;
 const metadata = core.metadata;
 const bins_mod = core.bins;
+const setting_reads = core.setting_reads;
 const source_digest = core.source_digest;
 const registry = core.registry;
 const semver = core.semver;
@@ -502,6 +503,10 @@ pub fn packMember(arena: Allocator, members: []const Member, m: Member, builds: 
         .digest => |d| source_sha256 = try arena.dupe(u8, &d),
         .no_library => |lib| note = try source_digest.noLibraryNote(arena, m.m, lib),
         .bad => |reason| return bad(T, arena, "{s}: {s}", .{ m.name, reason }),
+    }
+    // Only an entry reads the build setting (src/core/setting_reads.zig): a library source that reads it is not staged.
+    if (try setting_reads.checkLibrary(arena, m.dir, try source_digest.libraryDir(arena, m.m), m.m.targets.lib_entry)) |refusal| {
+        return bad(T, arena, "{s}: {s}", .{ m.name, refusal });
     }
 
     const one = Packer{ .m = m, .deps = deps, .native_deps = native_deps, .bins = bins, .source_sha256 = source_sha256, .paths = paths.items };
