@@ -145,6 +145,10 @@ buildrules' accepts 1 to 6 (`cli/src/mojo_lock.zig:325`, `rules/mojo/system_libs
 7 graph with the message it has: `<file> is unit graph format 7; this mopm reads 6`, and buildrules' `a newer
 format needs a newer buildrules: update buildrules`.
 
+The build-settings design (`build-settings.md`) also adds a format for a graph whose program units carry a build
+setting. The two are independent: whichever lands first takes 7 and the other 8, and the second to land updates the
+number in the other document.
+
 ### Where generation runs: the build, staged by `mopm unit build`
 
     mopm unit build --unit <id> --graph <file> ... --generated <generate id>=<dir>
