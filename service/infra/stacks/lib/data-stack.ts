@@ -51,6 +51,10 @@ export const TABLES: TableDef[] = [
   // The members of an organization namespace, managed in mopm: one row per (namespace, member), the member being the
   // account's GitHub numeric id as a string. The index lists the organization namespaces an account is in.
   { id: 'namespace_members', pk: 'namespace', sk: 'member', gsi: { name: 'by_member', pk: 'member', sk: 'namespace' } },
+  // A login-service person linked to a GitHub account (docs/design/central-login-and-notifications.md, section 3.3): keyed by
+  // `<iss>#<sub>`, with the account's GitHub id and when it was linked; the account's `users` row holds the same link as `login`
+  // (service/api/src/auth/dynamo-auth-store.ts). An operator's removal marks the row removed and it stays as the record.
+  { id: 'login_links', pk: 'login' },
   { id: 'audit', pk: 'name', sk: 'ts_seq', appendOnly: true },
   { id: 'reserved_names', pk: 'name' },
   // Publish pipeline. `publishes` holds publish records, the per-version commit lock and the rate counters (told apart by

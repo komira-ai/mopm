@@ -7,6 +7,11 @@
 //!   created a moment ago may be missing from a list for a short time.
 //! * `remove_trusted_publisher` is a real delete and so needs a role the table policy exempts; no route in
 //!   the Lambda registers or removes publishers yet.
+//! * The `users` row may hold the account's login link (`login`, and once an operator removed it,
+//!   `login_removed_at` and `login_removed_by`; docs/design/central-login-and-notifications.md, section 3.3),
+//!   which the TypeScript adapter writes. `upsert_user` reads the row strongly consistent, carries the link
+//!   over, and writes only while the link is still the one it read: a sign-in that races a link or a removal
+//!   fails rather than undo it, and the person signs in again.
 //!
 //! DynamoDB's time to live reads a NUMBER of epoch seconds from the table's TTL attribute, here
 //! `expires_at`. The records carry ISO strings, so the item keeps both: `expires_at` (seconds, for
@@ -17,6 +22,7 @@ use std::sync::Arc;
 
 use aws_sdk_dynamodb::error::SdkError;
 use aws_sdk_dynamodb::operation::update_item::UpdateItemError;
+use aws_sdk_dynamodb::types::AttributeValue;
 use aws_sdk_dynamodb::Client;
 use mopm_ports::auth::AuthStore;
 use mopm_ports::env::{iso_millis, Clock};
@@ -51,6 +57,35 @@ pub struct DynamoAuthStore {
     client: Client,
     tables: AuthTables,
     clock: Arc<dyn Clock>,
+}
+
+/// The attributes of the account's login link on its `users` row.
+const USER_LINK_ATTRIBUTES: [&str; 3] = ["login", "login_removed_at", "login_removed_by"];
+
+/// The condition that the link of a `users` row is still what `read` had: none, a live `login`, or a removed
+/// one (`sameUserLink` of the TypeScript adapter): the expression, its names and its values (none: `None`).
+fn same_user_link(
+    read: Option<&Item>,
+) -> (
+    &'static str,
+    std::collections::HashMap<String, String>,
+    Option<Item>,
+) {
+    let login = read.and_then(|i| i.get("login"));
+    let removed = read.and_then(|i| i.get("login_removed_at"));
+    match (login, removed) {
+        (None, _) => ("attribute_not_exists(#l)", names([("#l", "login")]), None),
+        (Some(l), None) => (
+            "#l = :l AND attribute_not_exists(#r)",
+            names([("#l", "login"), ("#r", "login_removed_at")]),
+            Some(values([(":l", l.clone())])),
+        ),
+        (Some(l), Some(r)) => (
+            "#l = :l AND #r = :r",
+            names([("#l", "login"), ("#r", "login_removed_at")]),
+            Some(values([(":l", l.clone()), (":r", r.clone())])),
+        ),
+    }
 }
 
 fn update_condition_failed(e: &SdkError<UpdateItemError>) -> bool {
@@ -138,6 +173,17 @@ impl DynamoAuthStore {
     }
 }
 
+/// The record of a `users` row: the string key gives way to the number kept beside it; other attributes (the
+/// login link, the `orgs` of an older row) are not part of the record.
+fn user_record(item: Item) -> PortResult<UserRecord> {
+    let mut m = from_item(item)?;
+    m.remove("github_id");
+    if let Some(id) = m.remove("github_id_num") {
+        m.insert("github_id".into(), id);
+    }
+    record(m)
+}
+
 impl AuthStore for DynamoAuthStore {
     async fn upsert_user(
         &self,
@@ -146,21 +192,49 @@ impl AuthStore for DynamoAuthStore {
         now: &str,
         two_factor: Option<bool>,
     ) -> PortResult<UserRecord> {
-        let old = self.get_user(github_id).await?;
+        let old = self
+            .client
+            .get_item()
+            .table_name(&self.tables.users)
+            .set_key(Some(values([("github_id", s(github_id.to_string()))])))
+            .consistent_read(true)
+            .send()
+            .await
+            .map_err(|e| fault("get user", e))?
+            .item;
+        let created_at = old
+            .clone()
+            .map(user_record)
+            .transpose()?
+            .map_or_else(|| now.to_string(), |u| u.created_at);
         let rec = UserRecord {
             github_id,
             handle: handle.to_string(),
-            created_at: old.map_or_else(|| now.to_string(), |u| u.created_at),
+            created_at,
             last_login_at: now.to_string(),
             two_factor,
         };
         let mut m = object(&rec)?;
         m.insert("github_id".into(), Value::String(github_id.to_string()));
         m.insert("github_id_num".into(), Value::from(github_id));
+        let mut item = to_item(m)?;
+        let link: Vec<(String, AttributeValue)> = old
+            .iter()
+            .flat_map(|i| {
+                USER_LINK_ATTRIBUTES
+                    .iter()
+                    .filter_map(|k| i.get(*k).map(|v| (k.to_string(), v.clone())))
+            })
+            .collect();
+        item.extend(link);
+        let (condition, cond_names, cond_values) = same_user_link(old.as_ref());
         self.client
             .put_item()
             .table_name(&self.tables.users)
-            .set_item(Some(to_item(m)?))
+            .set_item(Some(item))
+            .condition_expression(condition)
+            .set_expression_attribute_names(Some(cond_names))
+            .set_expression_attribute_values(cond_values)
             .send()
             .await
             .map_err(|e| fault("put user", e))?;
@@ -176,13 +250,7 @@ impl AuthStore for DynamoAuthStore {
             .send()
             .await
             .map_err(|e| fault("get user", e))?;
-        let Some(item) = r.item else { return Ok(None) };
-        let mut m = from_item(item)?;
-        m.remove("github_id");
-        if let Some(id) = m.remove("github_id_num") {
-            m.insert("github_id".into(), id);
-        }
-        Ok(Some(record(m)?))
+        r.item.map(user_record).transpose()
     }
 
     async fn put_token(&self, rec: &TokenRecord) -> PortResult<()> {

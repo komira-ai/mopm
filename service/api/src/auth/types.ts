@@ -98,9 +98,34 @@ export interface TrustedPublisher {
   added_at: string;
 }
 
+/**
+ * A person of the login service linked to a GitHub account (docs/design/central-login-and-notifications.md, section 3.3). The
+ * person is `<iss>#<sub>` of a verified identity token; the account is mopm's own key, GitHub's numeric id.
+ */
+export interface LoginLink {
+  /** `<iss>#<sub>`. */
+  login: string;
+  github_id: number;
+  linked_at: string;
+}
+
+/**
+ * What a link answers, by the table of section 3.3:
+ * - `linked`: the person and the account were both free; the link is written.
+ * - `same`: the two are already linked to each other; nothing is written.
+ * - `github_linked_elsewhere`: the account is linked to another person; nothing is written.
+ * - `person_linked`: the person is linked to another account (`github_id`); nothing is written. When both hold, this one is
+ *   answered: the person's own link is what a sign-in looks up.
+ */
+export type LinkOutcome =
+  | { outcome: 'linked' }
+  | { outcome: 'same' }
+  | { outcome: 'github_linked_elsewhere' }
+  | { outcome: 'person_linked'; github_id: number };
+
 /** Persistence for the auth layer. The memory adapter defines the rules; the DynamoDB adapter keeps them (test/auth-store.test.ts runs one suite over both). */
 export interface AuthStore {
-  /** Insert or update by github_id, keeping created_at; returns the stored row. */
+  /** Insert or update by github_id, keeping created_at and the row's link (`login`, live or removed); returns the stored row. */
   upsertUser(github_id: number, handle: string, now: string, two_factor?: boolean): Promise<UserRecord>;
   getUser(github_id: number): Promise<UserRecord | undefined>;
 
@@ -129,4 +154,19 @@ export interface AuthStore {
    * Used rows are never deleted by this port.
    */
   claimOnce(key: string, expires_at: string): Promise<boolean>;
+
+  /** The live link of a person; a removed one is absent. */
+  getLoginLink(login: string): Promise<LoginLink | undefined>;
+  /**
+   * Link a person to an account whose `users` row exists (the caller upserts the user first; an account without one is an
+   * error). The link row and the user's `login` are written together, only while neither has a live link; a removed link
+   * counts as absent. Of two links of one person or of one account at once, one is written and the other answers by the
+   * rows it then finds.
+   */
+  linkLogin(login: string, github_id: number, at: string): Promise<LinkOutcome>;
+  /**
+   * An operator's removal: marks the person's link row and the user's `login` removed, when and by whom, together. Nothing is
+   * deleted: the rows stay as the record, and both count as absent from then on. `not_linked` when the person has no live link.
+   */
+  removeLoginLink(login: string, removed_by: string, at: string): Promise<'removed' | 'not_linked'>;
 }

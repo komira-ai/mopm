@@ -1,6 +1,8 @@
-import { GetCommand, PutCommand, QueryCommand, UpdateCommand, DeleteCommand } from '@aws-sdk/lib-dynamodb';
+import { GetCommand, PutCommand, QueryCommand, TransactWriteCommand, UpdateCommand, DeleteCommand } from '@aws-sdk/lib-dynamodb';
 import type { DocClient } from '../dynamo-store';
-import type { AuthStore, DeviceLoginRecord, TokenRecord, TrustedPublisher, UserRecord } from './types';
+import { transactionLost } from './dynamo-namespace-store';
+import { decideLink, noUserRow } from './login-links';
+import type { AuthStore, DeviceLoginRecord, LinkOutcome, LoginLink, TokenRecord, TrustedPublisher, UserRecord } from './types';
 
 /** Table names (service/infra/stacks/lib/config.ts: `mopm-<stage>-<table>`). */
 export interface AuthTables {
@@ -10,6 +12,7 @@ export interface AuthTables {
   trusted_publishers: string;
   namespaces: string;
   namespace_members: string;
+  login_links: string;
 }
 
 export const authTablesFor = (stage: string): AuthTables => ({
@@ -19,6 +22,7 @@ export const authTablesFor = (stage: string): AuthTables => ({
   trusted_publishers: `mopm-${stage}-trusted_publishers`,
   namespaces: `mopm-${stage}-namespaces`,
   namespace_members: `mopm-${stage}-namespace_members`,
+  login_links: `mopm-${stage}-login_links`,
 });
 
 /** The tokens table's index by account (service/infra/stacks/lib/data-stack.ts): partition github_id, sort id. */
@@ -38,6 +42,34 @@ const strip = (i: Item, ...drop: string[]) => {
 // records carry ISO strings, so the item keeps both: `expires_at` (seconds, for DynamoDB) and `expires_at_iso`
 // (what the record said, millisecond exact). TTL deletion is lazy cleanup, typically within two days of expiry; the
 // code decides expiry on every read from the record, so a row that is expired but not yet removed behaves as expired.
+
+// The link of an account (docs/design/central-login-and-notifications.md, section 3.3) is on its `users` row: `login`
+// (`<iss>#<sub>`), and once an operator removed it, `login_removed_at` and `login_removed_by`. A removed one counts as absent.
+const USER_LINK_ATTRIBUTES = ['login', 'login_removed_at', 'login_removed_by'] as const;
+const liveLogin = (user: Item | undefined): string | undefined => (user?.login !== undefined && user.login_removed_at === undefined ? user.login : undefined);
+
+/**
+ * The condition that the link of a `users` row is still what `read` had: none, a live `login`, or a removed one. Every write of
+ * the row carries it, so a write never drops or revives a link another request wrote after its read; that write then fails.
+ */
+function sameUserLink(read: Item | undefined): { expr: string; names: Record<string, string>; values: Record<string, unknown> } {
+  if (read?.login === undefined) return { expr: 'attribute_not_exists(#l)', names: { '#l': 'login' }, values: {} };
+  const names = { '#l': 'login', '#r': 'login_removed_at' };
+  if (read.login_removed_at === undefined) return { expr: '#l = :l AND attribute_not_exists(#r)', names, values: { ':l': read.login } };
+  return { expr: '#l = :l AND #r = :r', names, values: { ':l': read.login, ':r': read.login_removed_at } };
+}
+/** `sameUserLink`, and the row's `last_login_at` too, so a link or removal never writes back a sign-in it did not read. */
+function sameUserRow(read: Item): { ConditionExpression: string; ExpressionAttributeNames: Record<string, string>; ExpressionAttributeValues: Record<string, unknown> } {
+  const c = sameUserLink(read);
+  return {
+    ConditionExpression: `${c.expr} AND #t = :t`,
+    ExpressionAttributeNames: { ...c.names, '#t': 'last_login_at' },
+    ExpressionAttributeValues: { ...c.values, ':t': read.last_login_at },
+  };
+}
+
+/** A link or a removal that loses its transaction to another write is read and decided again this many times more. */
+const LINK_RETRIES = 3;
 
 const tokenToItem = (r: TokenRecord): Item => {
   const { hash, github_id, expires_at, ...rest } = r;
@@ -64,6 +96,12 @@ const tokenFromItem = (i: Item): TokenRecord => {
  *   ago may be missing from a list for a short time.
  * - removeTrustedPublisher is a real delete and so needs a role the table policy exempts; no route in the Lambda
  *   registers or removes publishers yet.
+ * - The login link is a row of `login_links` (keyed by `login`, `<iss>#<sub>`) and the `login` of the account's `users` row.
+ *   A link or a removal reads both strongly consistent, decides with the memory adapter's rules, and writes both in one
+ *   TransactWriteItems of PutItems, each conditional on its row being what was read; one that loses is read and decided
+ *   again, up to LINK_RETRIES more times. A removal writes the rows back marked removed, so nothing is deleted. Every
+ *   upsertUser carries the row's link over and is conditional on it being the link it read: a sign-in that races a link or a
+ *   removal fails (ConditionalCheckFailedException) rather than undo it, and the person signs in again.
  */
 export class DynamoAuthStore implements AuthStore {
   constructor(
@@ -72,11 +110,20 @@ export class DynamoAuthStore implements AuthStore {
   ) {}
 
   async upsertUser(github_id: number, handle: string, now: string, two_factor?: boolean): Promise<UserRecord> {
-    const old = await this.getUser(github_id);
+    const old = await this.userItem(github_id);
     const rec: UserRecord = { github_id, handle, created_at: old?.created_at ?? now, last_login_at: now };
     if (two_factor !== undefined) rec.two_factor = two_factor;
+    const link: Item = {};
+    for (const k of USER_LINK_ATTRIBUTES) if (old?.[k] !== undefined) link[k] = old[k];
+    const c = sameUserLink(old);
     await this.doc.send(
-      new PutCommand({ TableName: this.tables.users, Item: { ...rec, github_id: String(github_id), github_id_num: github_id } }),
+      new PutCommand({
+        TableName: this.tables.users,
+        Item: { ...rec, github_id: String(github_id), github_id_num: github_id, ...link },
+        ConditionExpression: c.expr,
+        ExpressionAttributeNames: c.names,
+        ...(Object.keys(c.values).length ? { ExpressionAttributeValues: c.values } : {}),
+      }),
     );
     return rec;
   }
@@ -84,8 +131,95 @@ export class DynamoAuthStore implements AuthStore {
   async getUser(github_id: number): Promise<UserRecord | undefined> {
     const r = await this.doc.send(new GetCommand({ TableName: this.tables.users, Key: { github_id: String(github_id) } }));
     if (!r.Item) return undefined;
-    // A row written when logins still recorded `orgs` keeps that attribute; it is not read.
-    return { ...strip(r.Item, 'github_id_num', 'orgs'), github_id: r.Item.github_id_num } as UserRecord;
+    // A row written when logins still recorded `orgs` keeps that attribute; it is not read. The link is not part of the record.
+    return { ...strip(r.Item, 'github_id_num', 'orgs', ...USER_LINK_ATTRIBUTES), github_id: r.Item.github_id_num } as UserRecord;
+  }
+
+  /** The `users` row as stored, read strongly consistent: what a write of the row is conditional on. */
+  private async userItem(github_id: number): Promise<Item | undefined> {
+    const r = await this.doc.send(new GetCommand({ TableName: this.tables.users, Key: { github_id: String(github_id) }, ConsistentRead: true }));
+    return r.Item;
+  }
+
+  /** The `login_links` row of a person as stored, removed or not, read strongly consistent. */
+  private async linkItem(login: string): Promise<Item | undefined> {
+    const r = await this.doc.send(new GetCommand({ TableName: this.tables.login_links, Key: { login }, ConsistentRead: true }));
+    return r.Item;
+  }
+
+  async getLoginLink(login: string): Promise<LoginLink | undefined> {
+    const row = await this.linkItem(login);
+    if (!row || row.removed_at !== undefined) return undefined;
+    return { login: row.login, github_id: row.github_id, linked_at: row.linked_at };
+  }
+
+  async linkLogin(login: string, github_id: number, at: string): Promise<LinkOutcome> {
+    for (let attempt = 0; ; attempt++) {
+      const person = await this.linkItem(login);
+      const user = await this.userItem(github_id);
+      const live = person && person.removed_at === undefined ? person : undefined;
+      const outcome = decideLink(live?.github_id, liveLogin(user), github_id);
+      if (outcome.outcome !== 'linked') return outcome;
+      if (!user) throw noUserRow(github_id);
+      const { login_removed_at: _a, login_removed_by: _b, ...kept } = user;
+      try {
+        await this.doc.send(
+          new TransactWriteCommand({
+            TransactItems: [
+              {
+                Put: {
+                  TableName: this.tables.login_links,
+                  Item: { login, github_id, linked_at: at },
+                  // The person's row is absent, or the removed row that was read.
+                  ...(person
+                    ? {
+                        ConditionExpression: '#a = :a AND #r = :r',
+                        ExpressionAttributeNames: { '#a': 'linked_at', '#r': 'removed_at' },
+                        ExpressionAttributeValues: { ':a': person.linked_at, ':r': person.removed_at },
+                      }
+                    : { ConditionExpression: 'attribute_not_exists(#k)', ExpressionAttributeNames: { '#k': 'login' } }),
+                },
+              },
+              { Put: { TableName: this.tables.users, Item: { ...kept, login }, ...sameUserRow(user) } },
+            ],
+          }),
+        );
+        return outcome;
+      } catch (err) {
+        if (!transactionLost(err) || attempt >= LINK_RETRIES) throw err;
+      }
+    }
+  }
+
+  async removeLoginLink(login: string, removed_by: string, at: string): Promise<'removed' | 'not_linked'> {
+    for (let attempt = 0; ; attempt++) {
+      const row = await this.linkItem(login);
+      if (!row || row.removed_at !== undefined) return 'not_linked';
+      const user = await this.userItem(row.github_id);
+      if (liveLogin(user) !== login)
+        throw new Error(`the login_links row of ${login} names account ${row.github_id}, whose users row does not hold it as its live login`);
+      try {
+        await this.doc.send(
+          new TransactWriteCommand({
+            TransactItems: [
+              {
+                Put: {
+                  TableName: this.tables.login_links,
+                  Item: { ...row, removed_at: at, removed_by },
+                  ConditionExpression: '#a = :a AND attribute_not_exists(#r)',
+                  ExpressionAttributeNames: { '#a': 'linked_at', '#r': 'removed_at' },
+                  ExpressionAttributeValues: { ':a': row.linked_at },
+                },
+              },
+              { Put: { TableName: this.tables.users, Item: { ...user, login_removed_at: at, login_removed_by: removed_by }, ...sameUserRow(user!) } },
+            ],
+          }),
+        );
+        return 'removed';
+      } catch (err) {
+        if (!transactionLost(err) || attempt >= LINK_RETRIES) throw err;
+      }
+    }
   }
 
   async putToken(rec: TokenRecord): Promise<void> {

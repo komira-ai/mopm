@@ -2,6 +2,7 @@ export * from './errors';
 export * from './types';
 export * from './memory-auth-store';
 export * from './dynamo-auth-store';
+export * from './login-links';
 export * from './owned-packages';
 export * from './github';
 export * from './tokens';

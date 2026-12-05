@@ -52,7 +52,7 @@ fn clock() -> Arc<FixedClock> {
     Arc::new(FixedClock::at_millis(1_760_356_800_000))
 }
 
-fn auth_rig(cfg: FakeConfig) -> (DynamoAuthStore, FakeDynamo) {
+pub(crate) fn auth_rig(cfg: FakeConfig) -> (DynamoAuthStore, FakeDynamo) {
     let fake = FakeDynamo::start(cfg);
     (
         DynamoAuthStore::new(
@@ -554,7 +554,7 @@ async fn a_user_row_has_the_string_key_and_the_number() {
     );
 }
 
-fn lambda_grants() -> FakeConfig {
+pub(crate) fn lambda_grants() -> FakeConfig {
     FakeConfig::registry("t").with_grants("mopm-t-", Grants::parse(LAMBDA_GRANTS).unwrap())
 }
 
