@@ -237,13 +237,15 @@ describe.each(STAGES)('the Rust switch (rustZipDir) on %s', (stage) => {
     expect(keys).not.toContain('POST /api/v2/auth/web/logout');
   });
 
-  test('present: every resource of the stack without it is there and unchanged; what is added is only the writer, the web-login, web-session and tutorial-sandbox functions, and the E2B secret with its policy', () => {
+  test('present: every resource of the stack without it is there and unchanged; what is added is only the writer, the notifier, web-login, web-session and tutorial-sandbox functions, the E2B secret with its policy, and what the notifier has besides (its queue, alarm, subscription and key secret)', () => {
     const a = Template.fromStack(off.api).toJSON().Resources as Record<string, any>;
     const b = Template.fromStack(on.api).toJSON().Resources as Record<string, any>;
     for (const [id, r] of Object.entries(a)) expect(b[id]).toEqual(r);
     const added = Object.keys(b).filter((id) => !(id in a)).map((id) => b[id].Type).sort();
-    // Three Rust functions (an integration, a role, a log group and an invoke permission each; five routes) and the writer
-    // (a function, its role and log group, the custom resource), and the E2B secret with its policy.
+    // The three Rust functions with routes (an integration, a role, a log group and an invoke permission each; five routes), the
+    // notifier (a role, a log group, an invoke permission for the topic, its async invoke config, the subscription, its dead-letter queue
+    // with the TLS policy and alarm, and the key secret with its policy), the writer (a function, its role and log group, the custom
+    // resource), and the E2B secret with its policy.
     expect(added).toEqual([
       'AWS::ApiGatewayV2::Integration',
       'AWS::ApiGatewayV2::Integration',
@@ -253,6 +255,8 @@ describe.each(STAGES)('the Rust switch (rustZipDir) on %s', (stage) => {
       'AWS::ApiGatewayV2::Route',
       'AWS::ApiGatewayV2::Route',
       'AWS::ApiGatewayV2::Route',
+      'AWS::CloudWatch::Alarm',
+      'AWS::IAM::Policy',
       'AWS::IAM::Policy',
       'AWS::IAM::Policy',
       'AWS::IAM::Policy',
@@ -261,6 +265,9 @@ describe.each(STAGES)('the Rust switch (rustZipDir) on %s', (stage) => {
       'AWS::IAM::Role',
       'AWS::IAM::Role',
       'AWS::IAM::Role',
+      'AWS::IAM::Role',
+      'AWS::Lambda::EventInvokeConfig',
+      'AWS::Lambda::Function',
       'AWS::Lambda::Function',
       'AWS::Lambda::Function',
       'AWS::Lambda::Function',
@@ -268,17 +275,24 @@ describe.each(STAGES)('the Rust switch (rustZipDir) on %s', (stage) => {
       'AWS::Lambda::Permission',
       'AWS::Lambda::Permission',
       'AWS::Lambda::Permission',
+      'AWS::Lambda::Permission',
       'AWS::Logs::LogGroup',
       'AWS::Logs::LogGroup',
       'AWS::Logs::LogGroup',
       'AWS::Logs::LogGroup',
+      'AWS::Logs::LogGroup',
+      'AWS::SNS::Subscription',
+      'AWS::SQS::Queue',
+      'AWS::SQS::QueuePolicy',
       'AWS::SecretsManager::ResourcePolicy',
+      'AWS::SecretsManager::ResourcePolicy',
+      'AWS::SecretsManager::Secret',
       'AWS::SecretsManager::Secret',
       'Custom::AWS',
     ]);
     const fns = Object.values(b).filter((r) => r.Type === 'AWS::Lambda::Function');
     const rust = fns.filter((r) => r.Properties.Runtime === 'provided.al2023').map((r) => r.Properties.FunctionName).sort();
-    expect(rust).toEqual([`mopm-${stage}-tutorial-sandbox`, `mopm-${stage}-web-login`, `mopm-${stage}-web-session`]);
+    expect(rust).toEqual([`mopm-${stage}-notifier`, `mopm-${stage}-tutorial-sandbox`, `mopm-${stage}-web-login`, `mopm-${stage}-web-session`]);
   });
 
   test('the other stacks do not change with it', () => {

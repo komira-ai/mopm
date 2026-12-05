@@ -6,6 +6,7 @@ import * as integrations from 'aws-cdk-lib/aws-apigatewayv2-integrations';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as logs from 'aws-cdk-lib/aws-logs';
+import * as sqs from 'aws-cdk-lib/aws-sqs';
 import { Construct } from 'constructs';
 import { StageConfig, tableName } from './config';
 import { removalPolicyFor } from './common';
@@ -17,6 +18,27 @@ export interface RustTableGrant {
   table: string;
   actions: string[];
   indexes?: string[];
+}
+
+/**
+ * What a Rust function may do on the items of one table whose partition key matches a pattern (`dynamodb:LeadingKeys`,
+ * `ForAllValues:StringLike`): the actions, on the table only. It has its own `sid`, so the grant is named in the role.
+ */
+export interface RustKeyedGrant {
+  sid: string;
+  /** The table's id in TABLES (lib/data-stack.ts), without the stage prefix. */
+  table: string;
+  actions: string[];
+  /** Partition key patterns (`*` matches any run of characters), e.g. `alarm_episode#*`. */
+  leadingKeys: string[];
+}
+
+/** How a function with no route is invoked: asynchronously, by a service (SNS). What happens to a message that fails. */
+export interface RustAsyncInvoke {
+  /** Where Lambda sets an event aside after the retries; the function may also send to it itself (its role may send, and get the URL). */
+  deadLetterQueue: sqs.IQueue;
+  /** How many times Lambda retries a failed asynchronous invoke (0 to 2). */
+  retryAttempts: number;
 }
 
 /** One HTTP API route to the function. */
@@ -31,9 +53,16 @@ export interface RustFunctionProps {
   name: string;
   /** The directory of the functions' zips (lambda_zip's output, one `<name>.zip` each). */
   zipDir: string;
-  api: apigw.HttpApi;
-  routes: RustRoute[];
+  /** The stage's HTTP API and the function's routes on it: both, or neither (a function an event invokes has no route). */
+  api?: apigw.HttpApi;
+  routes?: RustRoute[];
   tables: RustTableGrant[];
+  /** Grants limited to items by partition key (RustKeyedGrant), after `tables`. */
+  keyedTables?: RustKeyedGrant[];
+  /** The dead-letter queue and retries of an asynchronous invoke. Only a function with no route sets it. */
+  asyncInvoke?: RustAsyncInvoke;
+  /** The timeout in seconds. Only a function with no route sets it: a routed function keeps RUST_FUNCTION_TIMEOUT_SECONDS, under the gateway's wait. */
+  timeoutSeconds?: number;
   /** Names of the Secrets Manager secrets the function reads (GetSecretValue on each, nothing else). */
   secrets: string[];
 }
@@ -53,9 +82,10 @@ const pascal = (s: string) => s.replace(/(^|[_-])(\w)/g, (_m, _u, ch: string) =>
 
 /**
  * A Rust Lambda of the registry (docs/design/tutorial-sign-in.md, section 5): custom runtime `provided.al2023` on x86_64,
- * handler `bootstrap`, code from its zip, behind the stage's HTTP API on the routes it is given.
+ * handler `bootstrap`, code from its zip, behind the stage's HTTP API on the routes it is given (a function an event invokes is given
+ * no api and no routes).
  *
- * Its role is its own and holds only: the table grants and secrets passed in, GetItem of the `stage_settings` item of the
+ * Its role is its own and holds only: the table grants, the dead-letter send and secrets passed in, GetItem of the `stage_settings` item of the
  * config table (every function reads it at cold start), and writing to its own log group. No managed policy.
  */
 export class RustFunction extends Construct {
@@ -68,8 +98,14 @@ export class RustFunction extends Construct {
     if (!NAME.test(props.name)) {
       throw new Error(`a Rust function name is lower-case words joined by '-'; got '${props.name}'`);
     }
-    if (props.routes.length === 0) {
+    if ((props.api === undefined) !== (props.routes === undefined)) {
+      throw new Error(`the Rust function '${props.name}' is given an api without routes, or routes without an api`);
+    }
+    if (props.routes?.length === 0) {
       throw new Error(`the Rust function '${props.name}' has no route`);
+    }
+    if (props.api !== undefined && (props.asyncInvoke !== undefined || props.timeoutSeconds !== undefined)) {
+      throw new Error(`the Rust function '${props.name}' has routes, so it takes no asyncInvoke and no timeoutSeconds`);
     }
     const zip = path.join(props.zipDir, `${props.name}.zip`);
     if (!fs.existsSync(zip)) {
@@ -101,6 +137,25 @@ export class RustFunction extends Construct {
         }),
       );
     }
+    for (const g of props.keyedTables ?? []) {
+      this.role.addToPolicy(
+        new iam.PolicyStatement({
+          sid: g.sid,
+          actions: g.actions,
+          resources: [tableArn(g.table)],
+          conditions: { 'ForAllValues:StringLike': { 'dynamodb:LeadingKeys': g.leadingKeys } },
+        }),
+      );
+    }
+    if (props.asyncInvoke !== undefined) {
+      this.role.addToPolicy(
+        new iam.PolicyStatement({
+          sid: 'SendToDeadLetterQueue',
+          actions: ['sqs:GetQueueUrl', 'sqs:SendMessage'],
+          resources: [props.asyncInvoke.deadLetterQueue.queueArn],
+        }),
+      );
+    }
     if (props.secrets.length > 0) {
       // Secrets Manager appends six random characters to the name in the ARN: six `?`, which cannot match a longer name.
       this.role.addToPolicy(
@@ -123,11 +178,19 @@ export class RustFunction extends Construct {
       role: this.role,
       logGroup,
       memorySize: RUST_FUNCTION_MEMORY_MB,
-      timeout: Duration.seconds(RUST_FUNCTION_TIMEOUT_SECONDS),
+      timeout: Duration.seconds(props.timeoutSeconds ?? RUST_FUNCTION_TIMEOUT_SECONDS),
+      ...(props.asyncInvoke ? { retryAttempts: props.asyncInvoke.retryAttempts } : {}),
     });
+    if (props.asyncInvoke !== undefined) {
+      // Set on the resource, not with the construct's `deadLetterQueue`: that adds a statement of its own to the role, and the role
+      // above holds exactly the statements named here.
+      (this.fn.node.defaultChild as lambda.CfnFunction).deadLetterConfig = { targetArn: props.asyncInvoke.deadLetterQueue.queueArn };
+    }
 
-    // One invoke permission for the API, not one per route (as the TypeScript handler's integration).
-    const integration = new integrations.HttpLambdaIntegration(`${id}Integration`, this.fn, { scopePermissionToRoute: false });
-    for (const r of props.routes) props.api.addRoutes({ path: r.path, methods: [r.method], integration });
+    if (props.api !== undefined) {
+      // One invoke permission for the API, not one per route (as the TypeScript handler's integration).
+      const integration = new integrations.HttpLambdaIntegration(`${id}Integration`, this.fn, { scopePermissionToRoute: false });
+      for (const r of props.routes as RustRoute[]) props.api.addRoutes({ path: r.path, methods: [r.method], integration });
+    }
   }
 }

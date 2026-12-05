@@ -1,0 +1,49 @@
+[package]
+name = "fn_notifier"
+description = "The alarm notifier Lambda: publishes the stage's alarm transitions to the notification service (see README.md)."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+autobins = false
+autotests = false
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+# The Lambda's executable: `bootstrap` in the deployment package.
+name = "fn_notifier"
+path = "src/main.rs"
+
+[[test]]
+# The runtime entry against a fake Lambda runtime API and a fake DynamoDB on loopback, on a stage without `central`.
+name = "runtime_test"
+path = "tests/runtime_test.rs"
+
+[[test]]
+# The executable forwards to the library: a malformed function name exits with a failure.
+name = "main_test"
+path = "tests/main_test.rs"
+
+[dependencies]
+mopm_aws.workspace = true
+mopm_ports.workspace = true
+mopm_web.workspace = true
+aws-config.workspace = true
+aws-lc-rs.workspace = true
+aws-sdk-dynamodb.workspace = true
+aws-sdk-secretsmanager.workspace = true
+aws-sdk-sqs.workspace = true
+base64.workspace = true
+jiff.workspace = true
+lambda_runtime.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+mopm_testing.workspace = true

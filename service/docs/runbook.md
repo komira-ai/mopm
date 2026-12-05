@@ -142,7 +142,7 @@ publish `published`. See "The sparse index writer" below.
   or `on`, stops each of them from starting, naming the attribute. Change a value in `service/config/<stage>.json`
   and deploy; a hand `put-item` lasts only until a deploy changes a value. It is written only when the API stack is given the
   Rust functions' zips, which every deploy of `promote.yml` does (`rustZipDir`).
-- **Rust function zips.** `promote.yml`'s first job builds the zips of `web-login`, `web-session` and `tutorial-sandbox` once and
+- **Rust function zips.** `promote.yml`'s first job builds the zips of `notifier`, `web-login`, `web-session` and `tutorial-sandbox` once and
   uploads them as the artifact `function-zips` (seven days). Each deploy checks the zips against their `sums` before `cdk deploy`
   and, after it, each function's `CodeSha256` (read through the stage's CDK lookup role) against `sums`. A failure of either
   check names the zip or the function; the stage then may run other bytes than the stage before it, so do not re-run the stage
@@ -226,6 +226,22 @@ publish `published`. See "The sparse index writer" below.
   `mopm-<stage>-index-dlq.fifo`, and the alarm `mopm-<stage>-{validate,index}-dlq-depth` fires. The Lambda logs say why. The publish stays
   `validating` or `indexing`. After fixing the cause, redrive the message from the console or CLI (`start-message-move-task`); both
   handlers are idempotent. A defect in the validator's own code is never reported to the publisher as a rejection.
+- **The alarms' topic and the notifier.** Each alarm of the publish stack (the native mirror's, the dead-letter queues' and the group alarms)
+  tells one SNS topic, `mopm-<stage>-alarms`, when it goes to `ALARM` and when it returns to `OK`. The Lambda `mopm-<stage>-notifier`
+  takes those messages (docs/design/central-login-and-notifications.md, section 4.1); it is deployed on every stage, and on a stage with
+  no `central` block it takes each message and publishes nothing. The alarms themselves are unchanged in CloudWatch whatever the
+  notifier does. A message it could not handle (a 5xx, a connection failure or no reply in 10 seconds is retried by Lambda twice; any
+  other 4xx from the central services is sent to the queue at once) lands in `mopm-<stage>-notifier-dlq`, and the alarm
+  `mopm-<stage>-notifier-dlq-depth` fires. **That alarm has no action**: an outage of the notification path cannot be reported through
+  itself, so watch it in the console. What to do: read the notifier's log line for the message (it names the alarm and the status code;
+  a missing grant is a 404 from the service-token route, a kind the record lacks is a 422), fix the cause (the `central` block of the
+  stage, the grant at the central service, or the key), then send each message again: read it (`aws sqs receive-message`; in both cases the body is
+  the SNS event with that one record), and either invoke the function with the body as its payload (`aws lambda invoke`) or publish
+  only the record's `Sns.Message`, the alarm's JSON, to `mopm-<stage>-alarms` (`aws sns publish`), then delete it from the queue. Nothing moves the messages back by itself: the queue is not the dead-letter queue of another queue, so `start-message-move-task`
+  has no destination to give. A repeat is harmless, since one
+  dedupe key makes one notification. The secret `mopm/<stage>/app-credential-key` is created empty with the stack; an operator writes
+  the ES256 private key into it (`aws secretsmanager put-secret-value`) before the stage's `central` block is added, and only the
+  notifier's role may read it.
 - **Quarantine** objects are deleted by the validator after the verdict; the bucket's lifecycle rule expires `quarantine/` after a day
   regardless. An upload that was never committed simply expires (its version stays a reservation that the next begin can use).
 - **Limits** (defaults in `service/api/src/publish/config.ts`; the API Lambda reads `MOPM_RATE_PER_ACCOUNT_DAY` and

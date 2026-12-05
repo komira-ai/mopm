@@ -75,7 +75,7 @@ test('codeSha256 is the base64 of the sha256 bytes (the vector of "abc")', () =>
 });
 
 describe('checkZips', () => {
-  test('a directory whose sums list exactly the three zips, each matching, has no problem', () => {
+  test('a directory whose sums list exactly one zip per function, each matching, has no problem', () => {
     expect(checkZips(zipDir(), read)).toEqual([]);
   });
 
@@ -95,14 +95,14 @@ describe('checkZips', () => {
     expect(checkZips(dir, read)).toEqual([`cannot use ${path.join(dir, 'sums')}: sums: 'web-login.zip' is listed twice`]);
   });
 
-  test('a listed file that is not one of the three zips is reported', () => {
+  test('a listed file that is not the zip of a function is reported', () => {
     const dir = zipDir();
     fs.appendFileSync(path.join(dir, 'sums'), `${'c'.repeat(64)}  extra.zip\n`);
-    expect(checkZips(dir, read)).toEqual(['sums lists extra.zip, which is not one of web-login.zip, web-session.zip, tutorial-sandbox.zip']);
+    expect(checkZips(dir, read)).toEqual(['sums lists extra.zip, which is not one of notifier.zip, web-login.zip, web-session.zip, tutorial-sandbox.zip']);
   });
 
   test('a function the sums do not list is reported', () => {
-    const lines = ['web-login', 'web-session'].map((n) => `${sha(`bytes-of-${n}`)}  ${n}.zip`);
+    const lines = ['notifier', 'web-login', 'web-session'].map((n) => `${sha(`bytes-of-${n}`)}  ${n}.zip`);
     expect(checkZips(zipDir({ sums: `${lines.join('\n')}\n` }), read)).toEqual(['sums does not list tutorial-sandbox.zip']);
   });
 
@@ -237,7 +237,7 @@ describe('main', () => {
   test('check-zips prints one ok line per function and returns 0', () => {
     expect(run(['check-zips', '--zip-dir', zipDir()])).toEqual({
       code: 0,
-      out: ['zip ok: web-login', 'zip ok: web-session', 'zip ok: tutorial-sandbox'],
+      out: ['zip ok: notifier', 'zip ok: web-login', 'zip ok: web-session', 'zip ok: tutorial-sandbox'],
       err: [],
     });
   });
@@ -259,11 +259,12 @@ describe('main', () => {
     const r = run(['check-deployed', '--region', 'us-east-1', '--zip-dir', zipDir(), '--account', ACCOUNT, '--stage', 'beta'], aws);
     expect(r).toEqual({
       code: 0,
-      out: ['deployed ok: web-login', 'deployed ok: web-session', 'deployed ok: tutorial-sandbox'],
+      out: ['deployed ok: notifier', 'deployed ok: web-login', 'deployed ok: web-session', 'deployed ok: tutorial-sandbox'],
       err: [],
     });
     expect(calls.map((c) => c.args[c.args.indexOf('--function-name') + 1] ?? c.args[0])).toEqual([
       'sts',
+      'mopm-beta-notifier',
       'mopm-beta-web-login',
       'mopm-beta-web-session',
       'mopm-beta-tutorial-sandbox',

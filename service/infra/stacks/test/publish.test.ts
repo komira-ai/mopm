@@ -165,6 +165,34 @@ describe.each(STAGES)('PublishStack %s', (stage) => {
     t.resourceCountIs('AWS::CloudWatch::Alarm', 3 + GROUP_ALARMS.length + 1); // + the mirror job's (below)
   });
 
+  test('one standard topic mopm-<stage>-alarms exists, and each of the eight alarms tells it on ALARM and on OK, and nothing else', () => {
+    t.resourceCountIs('AWS::SNS::Topic', 1);
+    t.hasResourceProperties('AWS::SNS::Topic', { TopicName: `mopm-${stage}-alarms` });
+    const topics = t.findResources('AWS::SNS::Topic') as Record<string, any>;
+    const [topicId, topic] = Object.entries(topics)[0]!;
+    expect(topic.Properties.FifoTopic).toBeUndefined();
+    const alarms = Object.values(t.findResources('AWS::CloudWatch::Alarm')) as any[];
+    expect(alarms.map((a) => a.Properties.AlarmName).sort()).toEqual(
+      [
+        'native-mirror-failed',
+        'validate-dlq-depth',
+        'index-dlq-depth',
+        'group-dlq-depth',
+        ...GROUP_ALARMS.map((a) => a.name),
+      ]
+        .map((n) => `mopm-${stage}-${n}`)
+        .sort(),
+    );
+    expect(alarms).toHaveLength(8);
+    for (const a of alarms) {
+      expect([a.Properties.AlarmName, a.Properties.AlarmActions]).toEqual([a.Properties.AlarmName, [{ Ref: topicId }]]);
+      expect([a.Properties.AlarmName, a.Properties.OKActions]).toEqual([a.Properties.AlarmName, [{ Ref: topicId }]]);
+      expect(a.Properties.InsufficientDataActions).toBeUndefined();
+    }
+    // No subscription here: the notifier (API stack) subscribes by the topic's name.
+    t.resourceCountIs('AWS::SNS::Subscription', 0);
+  });
+
   test('four alarms watch the group metrics, in the namespace the handlers write them to; a metric nobody has written yet does not breach', () => {
     // The namespace is the one the handlers' embedded-metric-format lines name (service/api/src/metrics.ts).
     const metrics = fs.readFileSync(path.resolve(__dirname, '../../../api/src/metrics.ts'), 'utf8');

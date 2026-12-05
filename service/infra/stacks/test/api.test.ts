@@ -643,9 +643,10 @@ test('no stage allows another stage\'s origin (the three origin lists are pairwi
 describe.each(STAGES)('the Rust switch (%s)', (stage) => {
   const rustFunctions = (t: Template) => t.findResources('AWS::Lambda::Function', { Properties: { Runtime: 'provided.al2023' } });
 
-  test('with rustZipDir the API stack has exactly the three Rust functions, named for the stage', () => {
+  test('with rustZipDir the API stack has exactly the Rust functions, named for the stage', () => {
     const t = Template.fromStack(build(stage, { rustZipDir: RUST_ZIP_STUB_DIR }).api);
     expect(Object.values(rustFunctions(t)).map((r: any) => r.Properties.FunctionName).sort()).toEqual([
+      `mopm-${stage}-notifier`,
       `mopm-${stage}-tutorial-sandbox`,
       `mopm-${stage}-web-login`,
       `mopm-${stage}-web-session`,
