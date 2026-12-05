@@ -13,9 +13,9 @@
 //! library's `.mojoc` is the one `mopm build` makes, with no define.
 //!
 //! What it checks:
-//!   1. The library's own precompile with no define succeeds: `mopm build` of `reach` prints and runs a
-//!      `mojo precompile` with no `-D` and writes `target/build/reach.mojoc`, though `generic_read` holds two
-//!      `comptime assert`s that fail without the define.
+//!   1. The library's own precompile with no define succeeds: `mopm build` of `reach` prints (after its
+//!      `MODULAR_HOME=` word) and runs one `mojo precompile` with no `-D` and writes `target/build/reach.mojoc`,
+//!      though `generic_read` holds two `comptime assert`s that fail without the define.
 //!   2. `-D REACH_X=a` and then `-D REACH_X=b`, against the same `.mojoc`: the function-body read prints the program's
 //!      value (`a`, then `b`), the generic function takes the arm of that value, and the module-level read prints the
 //!      precompile's answer (`unset`) both times.
@@ -118,8 +118,10 @@ fn run(a: Allocator, rep: *h.Report) !void {
 
     // 1. The library's own precompile, as mopm runs it: no define.
     var r = try h.run(a, &.{ mopm, "build", "--print-cmd", "--prefix", prefix }, &env, .{ .cwd = reach });
+    // The printed line is the environment words (MODULAR_HOME=...) and then the argv.
     const want_cmd = try h.fmt(a, "{s}/bin/mojo precompile src/reach -o target/build/reach.mojoc\n", .{env_real});
-    rep.same("precompile: mopm build of the library runs one mojo precompile, with no -D", want_cmd, r.text);
+    const one_line = std.mem.indexOfScalar(u8, r.text, '\n') == r.text.len -| 1;
+    rep.check("precompile: mopm build of the library prints one command, mojo precompile of src/reach, with no -D", !r.signaled and r.code == 0 and one_line and std.mem.endsWith(u8, r.text, want_cmd) and !h.contains(r.text, " -D "), r.text);
     r = try h.run(a, &.{ mopm, "build", "--prefix", prefix }, &env, .{ .cwd = reach });
     rep.check("precompile: the library's precompile with no define succeeds (the comptime asserts of generic_read do not fail it)", !r.signaled and r.code == 0, try h.fmt(a, "exit {d}: {s}", .{ r.code, r.text }));
     const mojoc = try h.join(a, &.{ reach, "target/build/reach.mojoc" });

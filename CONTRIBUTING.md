@@ -92,10 +92,10 @@ Two builds describe the same program, and both stay.
   the program's value, a module-level `comptime` read keeps the precompile's answer, and a generic function's
   `comptime assert`s fail the program's build, not the library's precompile.
   The same drivers run natively on the GitHub runners (Linux x86_64, Linux
-  aarch64, macOS arm64) from `ci.yml`: `zig build test-autolink`,
-  `test-discovery`, `test-supervisor`, `test-flaky`, `test-native-workspace`, `test-build-targets` and `test-define-reach`
-  (`test-e2e` runs them all) with `-Dmojo-env=tests/mojo_env/.mopm/env`, the environment `mopm sync --locked` makes in `tests/mojo_env` (mojo
-  1.0.0, no pixi), and the system C compiler.
+  aarch64, macOS arm64) from `ci.yml`: `zig build test-autolink`, `test-discovery`, `test-supervisor`, `test-flaky`,
+  `test-native-workspace`, `test-build-targets` and `test-define-reach` (`test-e2e` runs them all) with
+  `-Dmojo-env=tests/mojo_env/.mopm/env`, the environment `mopm sync --locked` makes in `tests/mojo_env` (mojo 1.0.0, no
+  pixi), and the system C compiler.
   The pinned compiler closure has no lldb, so `mojo repl` cannot run there and
   the REPL checks print `SKIP` (they run if the toolchain gains
   `bin/mojo-lldb`), so the REPL is not exercised in CI until then.
