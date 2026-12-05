@@ -13,6 +13,8 @@ mod dynamo_specifics;
 #[cfg(test)]
 mod dynamo_tests;
 #[cfg(test)]
+mod dynamo_user_link_tests;
+#[cfg(test)]
 mod dynamo_web_login_tests;
 #[cfg(test)]
 mod services_tests;
