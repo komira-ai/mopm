@@ -232,7 +232,7 @@ each program and each test. Their place on the command line is fixed too:
 
 With no setting, mopm writes nothing, so a package without `[build]` has the same commands, byte for byte, as today.
 
-### Every package sees it, from one compile (to be proven by step 2)
+### Every package sees it, from one compile (shown by step 2)
 
 Every package of the program's build must see the same setting. In Mojo that should take one place, not one per
 package. A `.mojoc` holds no machine code. Its compile-time parameters are settled in the `mojo build` that generates
@@ -255,12 +255,18 @@ compiled, and `src/simd_ops/src/simd_ops/fast_copy.mojo:89-92` says `is_defined`
 `.mojoc` is always false. komira's fixtures test `ASSERT` through `debug_assert` only, not `is_defined` or
 `get_defined_string` in a library.
 
-This design assumes the README: a read inside a function body sees the program's value, and a module-level read does
-not. So the rule is: read `MOPM_RUNS_ON` and `MOPM_HOST` inside a function body, never in a module-level `comptime`.
-Step 2 of the order of work tests exactly that, before anything is built on it. If the test shows a library cannot
-see a define given at the program's compile, the fallback is the one place that always sees it: the program's own
-file. The entry then becomes a generic function that the program's `main` calls with the runtime and entry types it
-names from the setting; mopm, the flag and the build paths stay as written here.
+Step 2 of the order of work settled it with the real Mojo 1.0.0, on Linux x86_64, Linux arm64 and macOS arm64
+(`tests/e2e/define_reach`, `tests/drivers/define_reach_test.zig`). A library is precompiled with no define. A program
+built against its `.mojoc` alone, with `-D REACH_X=a` and then `-D REACH_X=b`, sees the program's value in every read:
+in a function body (`get_defined_string`), in a module-level `comptime MODULE_READ = get_defined_string[...]()` that a
+function body returns, and in a generic function's `is_defined` assert and `comptime if`. So the README holds, and
+komira's two notes do not hold for these spellings. The rule stays the narrower one all the same: read `MOPM_RUNS_ON`
+and `MOPM_HOST` inside a function body, never in a module-level `comptime`. The module-level spellings of komira's
+notes (a typed `comptime X: Bool = is_defined[...]()`) were not part of the test.
+
+Had a read not seen the program's value, the fallback was the one place that always sees it: the program's own file,
+with the entry a generic function that the program's `main` calls with the runtime and entry types it names from the
+setting. It is not needed.
 
 ### komira's entry reads it
 
@@ -273,7 +279,7 @@ is elaborated, so only that code is generated:
 def serve[R: RequestDispatcher](var router: R) raises:
     comptime assert is_defined["MOPM_RUNS_ON"](), (
         "serve() needs the build setting: set [build] runs-on in mopm.toml, or pass --runs-on")
-    comptime runs_on = get_defined_string["MOPM_RUNS_ON"]()
+    comptime runs_on = get_defined_string["MOPM_RUNS_ON", ""]()   # the default: see below
     comptime if runs_on == "aws-lambda":
         var api = lambda_runtime_api_or_exit()    # the start check; the value is the Runtime API address
         AwsServerlessEntry(api).serve(router^)
@@ -287,10 +293,11 @@ def serve[R: RequestDispatcher](var router: R) raises:
 ```
 
 (A sketch. The spelling follows the Mojo of the day; komira uses `comptime if` and `comptime assert` today, for
-example `src/agg/agg_fn_agg.mojo:192`.) Two things in it are not yet known to work in a precompiled library: the
-`comptime if` on a string from `get_defined_string`, and whether Mojo checks the `comptime assert` lines when
-`app_entry` itself is precompiled with no define. Step 2's fixture covers both. If precompile checks them early, the
-checks move behind a condition that depends on `R`, or to mopm only.
+example `src/agg/agg_fn_agg.mojo:192`.) Step 2's fixture shows, in a precompiled library: the `comptime if` on a
+string from `get_defined_string` works; the library's precompile with no define does not check the `comptime assert`
+lines; the program's build does, and a value with no arm fails it with the last arm's message. The read after the
+assert needs a default (`""`). Without one, a build with no define fails with Mojo's own `define 'MOPM_RUNS_ON' does not
+exist, please provide it via -D`, and the assert's message is not shown.
 
 The checks happen twice, on purpose:
 

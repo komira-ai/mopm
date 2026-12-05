@@ -23,7 +23,9 @@ def module_read() -> String:
 def generic_read[T: AnyType]() -> String:
     """The define, read in a generic function that refuses a build without it and any value but `a` or `b`."""
     comptime assert is_defined["REACH_X"](), "generic_read() needs the define REACH_X: build the program with -D REACH_X=a or -D REACH_X=b"
-    comptime value = get_defined_string["REACH_X"]()
+    # The default is never used when the assert holds. Without it, a build with no define fails in
+    # get_defined_string with Mojo's own message, and the assert's message above is not shown.
+    comptime value = get_defined_string["REACH_X", ""]()
     comptime if value == "a":
         return "generic: a"
     elif value == "b":

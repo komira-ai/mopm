@@ -88,9 +88,9 @@ Two builds describe the same program, and both stay.
   dependency of a path dependency. With a stand-in compiler that logs its command lines it checks what mopm asked the compiler for
   (a pull request); `//:build_targets_mojo` is the same file with the real Mojo 1.0.0 and checks the program's output (beta tier).
   `//:define_reach_mojo` (beta tier only) shows where a `-D` given to a program's `mojo build` takes effect in a library
-  precompiled to a `.mojoc` with no define (fixture `tests/e2e/define_reach`, real Mojo 1.0.0): a read in a function body sees
-  the program's value, a module-level `comptime` read keeps the precompile's answer, and a generic function's
-  `comptime assert`s fail the program's build, not the library's precompile.
+  precompiled to a `.mojoc` with no define (fixture `tests/e2e/define_reach`, real Mojo 1.0.0): a read in a function body and
+  a module-level `comptime` read both see the program's value, and a generic function's `comptime assert`s fail the
+  program's build, not the library's precompile.
   The same drivers run natively on the GitHub runners (Linux x86_64, Linux
   aarch64, macOS arm64) from `ci.yml`: `zig build test-autolink`, `test-discovery`, `test-supervisor`, `test-flaky`,
   `test-native-workspace`, `test-build-targets` and `test-define-reach` (`test-e2e` runs them all) with

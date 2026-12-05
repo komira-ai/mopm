@@ -17,8 +17,8 @@
 //!      `MODULAR_HOME=` word) and runs one `mojo precompile` with no `-D` and writes `target/build/reach.mojoc`,
 //!      though `generic_read` holds two `comptime assert`s that fail without the define.
 //!   2. `-D REACH_X=a` and then `-D REACH_X=b`, against the same `.mojoc`: the function-body read prints the program's
-//!      value (`a`, then `b`), the generic function takes the arm of that value, and the module-level read prints the
-//!      precompile's answer (`unset`) both times.
+//!      value (`a`, then `b`), the module-level read prints it too (not the precompile's `unset`), and the generic
+//!      function takes the arm of that value. So no read is settled when the library is precompiled.
 //!   3. No define: the program's build fails with the message of the `is_defined` assert, and writes no program.
 //!   4. `-D REACH_X=c`, a value with no arm: the build fails with the message of the last arm's `comptime assert
 //!      False`, and writes no program.
@@ -69,7 +69,7 @@ const Ctx = struct {
         var empty = std.process.EnvMap.init(a);
         const r = try h.run(a, &.{b.out}, &empty, .{ .capture = .stdout });
         c.rep.check(try h.fmt(a, "-D REACH_X={s}: the program exits 0", .{value}), !r.signaled and r.code == 0, try h.fmt(a, "exit {d}: {s}", .{ r.code, r.text }));
-        c.rep.same(try h.fmt(a, "-D REACH_X={s}: the body read and the generic arm print {s}, the module-level read prints the precompile's answer (unset)", .{ value, value }), want, r.text);
+        c.rep.same(try h.fmt(a, "-D REACH_X={s}: the body read, the module-level read and the generic arm all print the program's value {s}", .{ value, value }), want, r.text);
     }
 
     /// Without a define (`null`) or with one no arm takes, the program's build fails with `message` and writes nothing.
@@ -138,8 +138,8 @@ fn run(a: Allocator, rep: *h.Report) !void {
     var c = Ctx{ .a = a, .rep = rep, .m = &m, .prefix = prefix, .imports = imports, .main = try h.join(a, &.{ root, "prog/main.mojo" }), .out_dir = out_dir };
 
     // 2. The program's value, a then b, against the same .mojoc.
-    try c.builtWith("a", "body: a\nmodule: unset\ngeneric: a\n");
-    try c.builtWith("b", "body: b\nmodule: unset\ngeneric: b\n");
+    try c.builtWith("a", "body: a\nmodule: a\ngeneric: a\n");
+    try c.builtWith("b", "body: b\nmodule: b\ngeneric: b\n");
 
     // 3. and 4. The two asserts of generic_read, where the program is built.
     try c.refused(null, "none", "no define", needs_define);
