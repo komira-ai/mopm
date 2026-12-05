@@ -1,6 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import { STAGES, assertStage, edgeOriginSecretName, isDisposable, oauthSecretName, parseCentralConfig, parseTutorialConfig, readCentralConfig, readTutorialConfig, stageConfig } from '../lib/config';
+import { CentralConfig, STAGES, assertStage, edgeOriginSecretName, isDisposable, oauthSecretName, parseCentralConfig, parseTutorialConfig, readCentralConfig, readTutorialConfig, stageConfig } from '../lib/config';
 
 // service/config/<stage>.json is what the e2e workflow reads to find the API host. It must say exactly what the
 // stacks deploy, or e2e would test a host the deploy never created.
@@ -106,7 +106,7 @@ describe('the configuration file key check', () => {
 describe('the central block', () => {
   const base = { stage: 'beta', siteDomain: 'beta.mopm.dev', condaDomain: 'conda.beta.mopm.dev', apiDomain: 'api.beta.mopm.dev', hostedZoneName: 'beta.mopm.dev', disposable: true };
   const F = 'service/config/beta.json';
-  const full = {
+  const full: CentralConfig = {
     issuerUrl: 'https://login.example.com',
     notificationsUrl: 'https://notify.example.com/v1',
     appId: 'app_mopm-beta',
