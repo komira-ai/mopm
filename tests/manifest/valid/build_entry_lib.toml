@@ -1,0 +1,10 @@
+[package]
+name = "example/hello"
+version = "0.1.0"
+
+[targets]
+lib = { path = "src/hello", entry = true }
+bins = [{ name = "hello", path = "src/main.mojo" }]
+
+[build]
+runs-on = "cloud-run"

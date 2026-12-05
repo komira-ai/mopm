@@ -160,6 +160,14 @@ A package's name is a full name, `<namespace>/<name>`, such as `komira-ai/json`.
   `src/<import name>`. Mojo imports a package by its directory's name, so a
   `lib` path whose last component is not the import name is refused, naming
   both.
+- `entry` (in `[targets] lib`): a boolean, default false. `entry = true` declares
+  an entry library, the one kind of library whose sources may read the build
+  setting (`MOPM_RUNS_ON`, `MOPM_HOST`), and only inside a function body
+  (`../docs/design/build-settings.md`, section 1).
+- `[build]`: where the package's programs run. `runs-on` is `"aws-lambda"`,
+  `"cloud-run"` or `"machine"`; `host` (`"shared"` or `"owned"`) is required
+  with `"machine"` and refused with any other place. Only a package with
+  programs (`[targets] bins`) may have the table.
 
 ## Other tools' settings: `[package.metadata]`
 

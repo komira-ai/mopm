@@ -5,7 +5,8 @@
 //!
 //! `writeJson` prints the checked manifest in one fixed shape (`mopm metadata`):
 //! every section is present, absent optional values are null, and entries keep
-//! the order of the file (`metadata`, under `package`, only when the file has `[package.metadata]`).
+//! the order of the file (`metadata`, under `package`, only when the file has `[package.metadata]`; `build` only when
+//! the file has `[build]`; `entry`, under `targets.lib`, only when it is true).
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -122,8 +123,46 @@ pub const Bin = struct { name: []const u8, path: []const u8 };
 
 pub const Targets = struct {
     lib: ?[]const u8 = null,
+    /// `[targets] lib = { ..., entry = true }`: the library is an entry library, which turns the build setting into a
+    /// concrete runtime and request entry, so its sources may read `MOPM_RUNS_ON` and `MOPM_HOST` inside a function body
+    /// (src/core/setting_reads.zig; docs/design/build-settings.md, section 1).
+    lib_entry: bool = false,
     bins: []const Bin = &.{},
     tests: []const []const u8 = &.{},
+};
+
+/// `[build] runs-on`: where a program runs (docs/design/build-settings.md, section 1).
+pub const RunsOn = enum {
+    aws_lambda,
+    cloud_run,
+    machine,
+
+    /// The value as `mopm.toml` writes it.
+    pub fn spelling(r: RunsOn) []const u8 {
+        return switch (r) {
+            .aws_lambda => "aws-lambda",
+            .cloud_run => "cloud-run",
+            .machine => "machine",
+        };
+    }
+
+    /// The place `text` spells, or null.
+    pub fn fromSpelling(text: []const u8) ?RunsOn {
+        for ([_]RunsOn{ .aws_lambda, .cloud_run, .machine }) |r| {
+            if (std.mem.eql(u8, r.spelling(), text)) return r;
+        }
+        return null;
+    }
+};
+
+/// `[build] host`, with `runs-on = "machine"` only: whether the program shares the machine with other programs or owns it.
+pub const Host = enum { shared, owned };
+
+/// `[build]`: where the package's programs run. Checked when the file is read: a known place, `host` exactly when the
+/// place is `machine`, and only in a package with programs (`[targets] bins`), since a library never sets it.
+pub const Build = struct {
+    runs_on: RunsOn,
+    host: ?Host = null,
 };
 
 pub const Manifest = struct {
@@ -139,6 +178,8 @@ pub const Manifest = struct {
     native_dependencies: []const NativeDep = &.{},
     native: []const NativeLib = &.{},
     targets: Targets = .{},
+    /// `[build]`; null when the file has none.
+    build: ?Build = null,
     /// What mopm says about the file without refusing it, one line each (the callers print them): a dependency key
     /// whose import name is a module of the Mojo standard library.
     warnings: []const []const u8 = &.{},
@@ -232,7 +273,7 @@ const Checker = struct {
 
     fn manifest(c: *Checker, root: Table) Error!Manifest {
         try c.onlyKeys(root, "mopm.toml", &.{
-            "package", "toolchain", "dependencies", "dev-dependencies", "native-dependencies", "native", "targets",
+            "package", "toolchain", "build", "dependencies", "dev-dependencies", "native-dependencies", "native", "targets",
         });
         const pkg = root.get("package") orelse return c.fail(.{ .line = 1, .col = 1 }, "missing the [package] table", .{});
         const pkg_table = try c.table(pkg, "mopm.toml");
@@ -249,6 +290,8 @@ const Checker = struct {
         if (root.get("native-dependencies")) |e| m.native_dependencies = try c.nativeDeps(try c.table(e, "mopm.toml"));
         if (root.get("native")) |e| m.native = try c.nativeLibs(try c.table(e, "mopm.toml"));
         if (root.get("targets")) |e| m.targets = try c.targets(try c.table(e, "mopm.toml"), m.package.name);
+        // After [targets]: whether the package has programs decides whether it may say where they run.
+        if (root.get("build")) |e| m.build = try c.build(try c.table(e, "mopm.toml"), m.targets.bins.len > 0);
         m.warnings = c.warnings.items;
         return m;
     }
@@ -504,7 +547,7 @@ const Checker = struct {
         var out = Targets{};
         if (t.get("lib")) |e| {
             const lib = try c.table(e, where);
-            try c.onlyKeys(lib, "[targets] lib", &.{"path"});
+            try c.onlyKeys(lib, "[targets] lib", &.{ "path", "entry" });
             const path = lib.get("path") orelse return c.fail(e.pos, "'lib' in [targets] needs a 'path'", .{});
             const lib_path = try c.str(path, "[targets] lib");
             // Mojo imports a package by its directory's name, so that is the import name the closure check uses.
@@ -513,6 +556,7 @@ const Checker = struct {
                 return c.fail(path.pos, "'lib' in [targets]: the path '{s}' ends in '{s}', not in the import name '{s}'; Mojo imports a package by its directory's name, so name the directory {s}", .{ lib_path, last, import_name, import_name });
             }
             out.lib = lib_path;
+            out.lib_entry = try c.optBool(lib, "entry", "[targets] lib", false);
         }
         if (t.get("bins")) |e| {
             const items = switch (e.value) {
@@ -535,7 +579,41 @@ const Checker = struct {
         if (t.get("tests")) |e| out.tests = try c.strings(e, where);
         return out;
     }
+
+    /// `[build]` (`t`), with the refusals of docs/design/build-settings.md, section 1. `has_programs`: `[targets] bins`
+    /// names at least one program.
+    fn build(c: *Checker, t: Table, has_programs: bool) Error!Build {
+        const where = "[build]";
+        try c.onlyKeys(t, where, &.{ "runs-on", "host" });
+        if (!has_programs) return c.fail(t.pos, "[build] is for a package with programs; a library reads the setting and never sets it", .{});
+        const runs_on_e = t.get("runs-on") orelse return c.fail(t.pos, "[build] is missing 'runs-on'", .{});
+        const runs_on_text = try c.str(runs_on_e, where);
+        const runs_on = RunsOn.fromSpelling(runs_on_text) orelse {
+            return c.fail(runs_on_e.pos, "[build] runs-on = {s} is not a place mopm knows; use \"aws-lambda\", \"cloud-run\" or \"machine\"", .{try quoted(c.arena, runs_on_text)});
+        };
+        const host_e = t.get("host") orelse {
+            if (runs_on == .machine) return c.fail(runs_on_e.pos, "[build] runs-on = \"machine\" needs host = \"shared\" or host = \"owned\"", .{});
+            return .{ .runs_on = runs_on };
+        };
+        const host_text = try c.str(host_e, where);
+        switch (runs_on) {
+            .aws_lambda => return c.fail(host_e.pos, "[build] host is only for runs-on = \"machine\"; a Lambda function does not own its host (remove host)", .{}),
+            .cloud_run => return c.fail(host_e.pos, "[build] host is only for runs-on = \"machine\"; a Cloud Run service does not own its host (remove host)", .{}),
+            .machine => {},
+        }
+        const host = std.meta.stringToEnum(Host, host_text) orelse {
+            return c.fail(host_e.pos, "[build] host = {s} is not a host mopm knows; use \"shared\" or \"owned\"", .{try quoted(c.arena, host_text)});
+        };
+        return .{ .runs_on = runs_on, .host = host };
+    }
 };
+
+/// `s` as a TOML basic string, for a message that shows a value as it is written.
+fn quoted(arena: Allocator, s: []const u8) Allocator.Error![]const u8 {
+    var out = std.ArrayList(u8).init(arena);
+    try tomlStr(out.writer(), s);
+    return out.items;
+}
 
 /// The message for the dependency `e` whose key has no namespace: the entry as it would be written with one.
 fn bareDep(arena: Allocator, e: Entry) Allocator.Error![]const u8 {
@@ -649,6 +727,8 @@ pub fn writeJson(m: Manifest, w: anytype) !void {
     if (m.targets.lib) |path| {
         try w.writeAll("{\"path\": ");
         try jsonStr(w, path);
+        // Left out when false, so that the output for a manifest that never used it is what it was.
+        if (m.targets.lib_entry) try w.writeAll(", \"entry\": true");
         try w.writeAll("}");
     } else try w.writeAll("null");
     try w.writeAll(",\n    \"bins\": [");
@@ -662,7 +742,16 @@ pub fn writeJson(m: Manifest, w: anytype) !void {
     }
     try w.writeAll("],\n    \"tests\": ");
     try jsonStrList(w, m.targets.tests);
-    try w.writeAll("\n  }\n}\n");
+    try w.writeAll("\n  }");
+    // Only when the file has [build], so that the output for a manifest without it is what it was.
+    if (m.build) |b| {
+        try w.writeAll(",\n  \"build\": {\"runs-on\": ");
+        try jsonStr(w, b.runs_on.spelling());
+        try w.writeAll(", \"host\": ");
+        try jsonOpt(w, if (b.host) |h| @tagName(h) else null);
+        try w.writeAll("}");
+    }
+    try w.writeAll("\n}\n");
 }
 
 fn writeDep(w: anytype, d: Dep) !void {

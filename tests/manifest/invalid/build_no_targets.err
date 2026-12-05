@@ -1,0 +1,1 @@
+5:1: [build] is for a package with programs; a library reads the setting and never sets it

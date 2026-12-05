@@ -37,6 +37,7 @@ Any key other than these is refused, including `workspace`, `tool` and `profile`
 |---|---|---|---|---|
 | `package` | table | none, required | see `[package]` | `[package]` |
 | `toolchain` | table | none | see `[toolchain]`; not together with `[package] mojo` | `[toolchain]` |
+| `build` | table | none | see `[build]`; only in a package with programs | `[build]` |
 | `dependencies` | table | empty | see Dependencies | `[dependencies]` |
 | `dev-dependencies` | table | empty | see Dependencies | `[dev-dependencies]` |
 | `native-dependencies` | table | empty | see Native dependencies | `[native-dependencies]` |
@@ -145,7 +146,7 @@ A native library that the package builds and ships. The id is a lowercase identi
 
 | key | type | default | allowed | example |
 |---|---|---|---|---|
-| `lib` | table | `src/<name>` (the import name), when that directory exists | a table with one key, `path` (below), whose last component is the import name: Mojo imports a package by its directory's name | `lib = { path = "src/http_client" }` |
+| `lib` | table | `src/<name>` (the import name), when that directory exists | a table with the keys below, whose `path`'s last component is the import name: Mojo imports a package by its directory's name | `lib = { path = "src/http_client" }` |
 | `bins` | array of tables | empty | tables with `name` and `path` (below) | `bins = [{ name = "fetch", path = "src/fetch.mojo" }]` |
 | `tests` | array of strings | empty | any strings | `tests = ["tests"]` |
 
@@ -155,12 +156,48 @@ The keys of `lib` and of each entry of `bins`:
 |---|---|---|---|---|
 | `path` | string | none, required | the package directory (`lib`) or the Mojo file with the `main` (`bins`), relative to the manifest; for `mopm plan`, below the root project | `path = "src/main.mojo"` |
 | `name` | string | none, required (`bins` only) | the file name of the program that unit makes | `name = "fetch"` |
+| `entry` | boolean | `false` | `lib` only. `true` declares an entry library, which turns the build setting into a concrete runtime and request entry: its sources may read `MOPM_RUNS_ON` and `MOPM_HOST` inside a function body (see `[build]`) | `lib = { path = "src/app_entry", entry = true }` |
 
 ### Programs in a published package
 
 A package can publish programs, for example benchmarks users run on their own machine. List each one in `[targets] bins`, with a `name` of lower case letters, digits and underscores and the `path` of the `.mojo` file with the `main`. `mopm pack`, `mopm publish` and `mopm stage` put that file in the package of every subdir, at `lib/mojo/<package>.bins/<name>.mojo`, and refuse a name the registry would refuse, a name listed twice, a path outside the package directory or not ending in `.mojo`, and a file that is missing or empty. What is published is source, never an executable (the registry refuses one): the program is built by the Mojo of the machine that runs it, so it is the same program everywhere and its numbers are that machine's.
 
 `mopm sync` installs the file with the rest of the package. `mopm run --bin <package>:<program>` runs it with the environment's packages importable, as `mopm run <file.mojo>` would run a file; it refuses a package that is not installed and a program the package does not ship (and says which it ships). A program is one file: it imports the package's library and its dependencies, not other files of its source tree. Arguments for the program go after `--` and reach it verbatim, even ones that look like options (`mopm run --bin benchy:agg_state_bench -- --iters 1000`); with no `--` the program gets none. `mopm run` builds with mojo's own default optimisation level unless you choose one: `--opt-level <0-3>` passes `--optimization-level <n>` to `mojo run`, so a benchmark that must be optimised and reproducible names it (`--opt-level 3`). The choice is a flag of the run, not a key of `[targets]` or an environment variable.
+
+### `[build]`
+
+Where the package's programs run ([the build settings design](design/build-settings.md)). Only a package with programs (`[targets] bins`) may have the table: a library reads the setting and never sets it. mopm checks it when it reads the file, and `mopm metadata` prints it under `build` (only when the file has the table). No command compiles with it yet: `mopm build`, `run` and `test` do not pass it to the compiler.
+
+| key | type | default | allowed | example |
+|---|---|---|---|---|
+| `runs-on` | string | none, required when the table is there | `"aws-lambda"`, `"cloud-run"` or `"machine"`: where the program runs | `runs-on = "cloud-run"` |
+| `host` | string | none | `"shared"` or `"owned"`, whether the program shares the machine with other programs or owns it; required with `runs-on = "machine"`, refused with any other place | `host = "owned"` |
+
+```toml
+[build]
+runs-on = "machine"
+host = "owned"          # a database server on its own machine: one worker per core
+```
+
+What is refused, with the message after `mopm.toml:<line>:<column>:`:
+
+| input | message |
+|---|---|
+| `runs-on = "lambda"` | `[build] runs-on = "lambda" is not a place mopm knows; use "aws-lambda", "cloud-run" or "machine"` |
+| `runs-on = "aws-lambda"` and `host = "owned"` | `[build] host is only for runs-on = "machine"; a Lambda function does not own its host (remove host)` |
+| `runs-on = "cloud-run"` and a `host` | `[build] host is only for runs-on = "machine"; a Cloud Run service does not own its host (remove host)` |
+| `runs-on = "machine"`, no `host` | `[build] runs-on = "machine" needs host = "shared" or host = "owned"` |
+| `host = "dedicated"` | `[build] host = "dedicated" is not a host mopm knows; use "shared" or "owned"` |
+| no `runs-on` | `[build] is missing 'runs-on'` |
+| `[build]` in a package with no programs (`[targets] bins` empty) | `[build] is for a package with programs; a library reads the setting and never sets it` |
+| an unknown key in `[build]` | `unknown key '<key>' in [build]` |
+
+Only an entry reads the setting, so a library's `.mojoc` is the same for every setting. `mopm plan`, `mopm build` (with no program), `mopm pack`, `mopm publish` and `mopm stage` refuse a library source that names `MOPM_RUNS_ON` or `MOPM_HOST`, unless `[targets] lib` says `entry = true`; in an entry library they refuse such a line at the left margin (a module-level `comptime`), because the setting is read inside a function body. The sources are the `.mojo` files below the library directory that are not tests and not under a name starting with `.`; a name counts where it stands alone (`MOPM_HOSTNAME` is not `MOPM_HOST`), and a line whose first character other than a space or a tab is `#` is a comment. The check is a text search and compiles nothing. The messages name the file, relative to the package (to the workspace for `mopm plan`), and the line:
+
+```
+src/app_cache/pool.mojo:12: a library reads MOPM_RUNS_ON; only an entry reads the build setting. Make this code generic over [RT: Runtime], or, if this package is an entry library, write [targets] lib = { ..., entry = true }
+src/app_entry/serve.mojo:3: an entry library reads MOPM_HOST outside a function body; read the build setting inside the function that uses it
+```
 
 ### What reads each key
 
@@ -173,18 +210,22 @@ Accepted does not mean used. This table says, for every table and key, which com
 | `package.readme` | `publish`, which sends the file's text; `--readme <file>` overrides it |
 | `package.publish` | `pack`, `publish` and `stage`, which refuse a package with `publish = false` (`stage` with no names leaves it out); no other command reads it, so `lock`, `sync`, `build`, `test` and `plan` treat the package like any other |
 | `package.mojo`, `toolchain.mojo` | `lock`, `update`, `add`, `remove`, `sync`, `plan` |
+| `build.runs-on`, `build.host` | metadata only |
 | `package.metadata` | metadata only |
 | `dependencies` | `lock`, `update`, `tree`, `sync`, `plan`; `pack` writes them as the package's conda dependencies |
 | `dev-dependencies` | `lock`, `tree`, `plan`; not packed |
 | `native-dependencies` | `pack`, `publish` and `stage` write each one with `mode = "load"` as a conda dependency (see Native dependencies) and refuse one with `mode = "link"` or `kind = "static"` |
 | `native` | `pack`, `publish` and `stage` pack a library with `kind = "static"` and `mode = "link"`, or with `kind = "shared"` and `mode = "link"` or `"load"` (`needs` and `exclusive` go into the package's metadata), and refuse `kind = "both"` and a static library with `mode = "load"`; `metadata` shows it |
 | `targets.lib` | `plan`, which makes a unit of it |
+| `targets.lib.entry` | `plan`, `build`, `pack`, `publish` and `stage`, which refuse a library source that reads the build setting unless it is `true` (see `[build]`) |
 | `targets.bins` | `build` and `plan` (a unit of each program); `pack`, `publish` and `stage` ship each program's source in the package, and `mopm run --bin <package>:<program>` runs it from an installed package (see Programs in a published package) |
 | `targets.tests` | metadata only: `mopm test` and `mopm plan` find the tests by their path |
 
 ### What pack and publish refuse
 
 `mopm pack` and `mopm publish` read the manifest first and refuse, before any request: a version that is not exactly `MAJOR.MINOR.PATCH` ("digits, no leading zeros, no pre-release or build part"), a path dependency with no version or one whose package is outside its version, a requirement with a pre-release, a `[native-dependencies]` entry that is not `mode = "load"` and `kind = "shared"`, a `[native.<id>]` of `kind = "both"`, a static one with `mode = "load"` or a shared one that sets `soname`, a native library without a file for a subdir it packs (or any native library in a `noarch` file), a static archive that does not begin with `!<arch>` or is not named `lib<name>.a`, a shared library that is not the subdir's form (an ELF64 shared object for the subdir's machine, or a thin arm64 Mach-O dynamic library) or not named `lib<stem>.so` (Linux) or `lib<stem>.dylib` (`osx-arm64`) with one stem in every subdir, a compiler that is not digits and dots, and an empty `.mojoc` file. `mopm publish` also refuses a readme over 64 KiB or not UTF-8, a package file over 100 MB, and more than 20 files for one version. The registry has its own limits, which [getting started](getting-started.md) lists.
+
+They also refuse a library source that reads the build setting, unless the library is an entry library (see `[build]`).
 
 ## mopm.lock
 

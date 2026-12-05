@@ -117,3 +117,22 @@ test "a library directory with something that is not a source is refused before 
     try fx.tmp.dir.symLink("/dev/null", "pkg/src/demo/null.mojo", .{});
     try std.testing.expect((try publish_cmd.prepare(a, .pack, try fx.flags(a, "1.0.0"))) == null);
 }
+
+test "a library source that reads the build setting is not packed; with entry = true it is, and a module-level read still is not" {
+    var st = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer st.deinit();
+    const a = st.allocator();
+    var fx = try Fx.init(a);
+    defer fx.tmp.cleanup();
+    try setup(fx);
+    try fx.put("pkg/src/demo/pool.mojo", "def size() -> Int:\n    comptime r = get_defined_string[\"MOPM_RUNS_ON\", \"\"]()\n    return 1\n");
+    try std.testing.expect((try publish_cmd.prepare(a, .pack, try fx.flags(a, "1.0.0"))) == null);
+
+    try fx.put("pkg/mopm.toml", manifest_text ++ "\n[targets]\nlib = { path = \"src/demo\", entry = true }\n");
+    const prep = (try publish_cmd.prepare(a, .pack, try fx.flags(a, "1.0.0"))).?;
+    try std.testing.expectEqual(@as(usize, 1), prep.packs.len);
+    try std.testing.expect(prep.m.targets.lib_entry);
+
+    try fx.put("pkg/src/demo/setting.mojo", "comptime HOST = get_defined_string[\"MOPM_HOST\", \"\"]()\n");
+    try std.testing.expect((try publish_cmd.prepare(a, .pack, try fx.flags(a, "1.0.0"))) == null);
+}

@@ -33,6 +33,7 @@ pub const credentials = @import("credentials.zig");
 pub const ci_oidc = @import("ci_oidc.zig");
 pub const conda = @import("conda.zig");
 pub const bins = @import("bins.zig");
+pub const setting_reads = @import("setting_reads.zig");
 pub const source_digest = @import("source_digest.zig");
 pub const resolve = @import("resolve.zig");
 pub const lock = @import("lock.zig");
@@ -89,6 +90,7 @@ test {
     _ = @import("conda_names_test.zig");
     _ = @import("conda_shared_test.zig");
     _ = @import("bins.zig");
+    _ = @import("setting_reads.zig");
     _ = @import("source_digest.zig");
     _ = @import("resolve.zig");
     _ = @import("lock.zig");
@@ -117,6 +119,7 @@ test {
     _ = @import("unit_graph_versions_test.zig");
     _ = @import("unit_graph_loads_test.zig");
     _ = @import("unit_graph_provided_test.zig");
+    _ = @import("unit_graph_setting_test.zig");
     _ = @import("unit_graph_imports_test.zig");
     _ = @import("unit_graph_names_test.zig");
     _ = @import("install_plan_loads_test.zig");

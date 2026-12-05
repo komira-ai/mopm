@@ -391,6 +391,26 @@ test "a member with no artifact, an empty one, a version that is not one, or a r
     for ([_][]const u8{ "p1", "p2", "p3", "p4", "p5", "p6" }) |o| try std.testing.expect(!fx.exists(o));
 }
 
+test "a member whose library reads the build setting is refused, naming the source and line; with entry = true it is staged" {
+    var st = arenaTest();
+    defer st.deinit();
+    const a = st.allocator();
+    var fx = try Fx.init(a);
+    defer fx.deinit();
+    var stub = newStub(a);
+    try fx.member("pkg_a", "1.0.0", "");
+    try fx.put("ws/src/pkg_a/src/pkg_a/pool.mojo", "def size() -> Int:\n    comptime r = get_defined_string[\"MOPM_RUNS_ON\", \"\"]()\n    return 1\n");
+    var r = try runStage(fx, &stub, "s1", &.{});
+    try std.testing.expectEqual(@as(u8, 1), r.code);
+    try expectContainsText(r.err, "example/pkg_a: src/pkg_a/pool.mojo:2: a library reads MOPM_RUNS_ON; only an entry reads the build setting. Make this code generic over [RT: Runtime], or, if this package is an entry library, write [targets] lib = { ..., entry = true }");
+    try std.testing.expect(!fx.exists("s1"));
+
+    try fx.put("ws/src/pkg_a/mopm.toml", "[package]\nname = \"example/pkg_a\"\nversion = \"1.0.0\"\nmojo = [\"1.0.0\"]\n\n[targets]\nlib = { path = \"src/pkg_a\", entry = true }\n");
+    r = try runStage(fx, &stub, "s2", &.{});
+    try std.testing.expectEqual(@as(u8, 0), r.code);
+    try std.testing.expect(contains(r.out, "staged 1 members"));
+}
+
 // ------------------------------------------------------------------- full names
 
 test "a member is named on the command line by its full name or its import name" {

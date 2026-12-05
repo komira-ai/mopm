@@ -46,6 +46,7 @@ const manifest = core.manifest;
 const conda = core.conda;
 const metadata = core.metadata;
 const bins_mod = core.bins;
+const setting_reads = core.setting_reads;
 const source_digest = core.source_digest;
 const registry = core.registry;
 const credentials = core.credentials;
@@ -295,6 +296,11 @@ pub fn prepare(arena: Allocator, cmd: Cmd, f: Flags) anyerror!?Prepared {
             err("{s}: {s}\n", .{ f.manifest, reason });
             return null;
         },
+    }
+    // Only an entry reads the build setting (src/core/setting_reads.zig): a library source that reads it is not packed.
+    if (try setting_reads.checkLibrary(arena, std.fs.path.dirname(f.manifest) orelse ".", try source_digest.libraryDir(arena, m), m.targets.lib_entry)) |refusal| {
+        err("{s}: {s}\n", .{ f.manifest, refusal });
+        return null;
     }
 
     var packs = std.ArrayList(conda.Packed).init(arena);

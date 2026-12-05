@@ -1,5 +1,6 @@
 //! The previous release (v0.0.108, the last before names moved into namespaces) and this code, each way, for every row of the
-//! table in docs/design/namespaces.md, section 11: in one process, with no socket and no child process.
+//! table in docs/design/namespaces.md, section 11, and for `[build]` in mopm.toml (docs/design/build-settings.md,
+//! "Compatibility"): in one process, with no socket and no child process.
 //!
 //! The previous release is its own code, byte for byte: the readers of its core (manifest, lock, metadata, index config and
 //! resolver, staged set, unit graph, CI token exchange) and its fake registry, vendored under tests/compat/v0.0.108 and built as
@@ -345,6 +346,38 @@ test "the previous release refuses a namespaced mopm.toml with its name rule, na
     try std.testing.expectError(error.Invalid, prev.manifest.parse(a, dep, &dep_diag));
     try std.testing.expectEqualStrings("dependency name 'komira-ai/json' may contain only lowercase letters, digits and '_'", dep_diag.message);
     try std.testing.expectEqual(@as(u32, 9), dep_diag.pos.line);
+}
+
+test "the previous release refuses a mopm.toml with [build] by its unknown key; this release reads it" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    try verifySnapshot(a);
+
+    const text =
+        \\[package]
+        \\name = "example/hello"
+        \\version = "0.1.0"
+        \\
+        \\[targets]
+        \\bins = [{ name = "hello", path = "src/main.mojo" }]
+        \\
+        \\[build]
+        \\runs-on = "machine"
+        \\host = "owned"
+        \\
+    ;
+    var now_diag = core.manifest.Diagnostic{};
+    const m = try core.manifest.parse(a, text, &now_diag);
+    try std.testing.expectEqual(core.manifest.RunsOn.machine, m.build.?.runs_on);
+    try std.testing.expectEqual(core.manifest.Host.owned, m.build.?.host.?);
+
+    // The previous release checks the top-level keys first, so it stops at the table, before the namespaced name: it never
+    // builds a program without its setting.
+    var diag = prev.manifest.Diagnostic{};
+    try std.testing.expectError(error.Invalid, prev.manifest.parse(a, text, &diag));
+    try std.testing.expectEqualStrings("unknown key 'build' in mopm.toml", diag.message);
+    try std.testing.expectEqual(@as(u32, 8), diag.pos.line);
 }
 
 test "the previous release refuses every lock of version 3 with its 'Update mopm.' message" {
