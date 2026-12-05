@@ -1,5 +1,5 @@
-# Builds the Rust Lambda zips (web-login, web-session, tutorial-sandbox) once for a promotion, on the build farm, and uploads them as one
-# artifact named function-zips: the three zips and `sums` (a sha256 line per zip). promote.yml calls this before its first deploy; every
+# Builds the Rust Lambda zips (notifier, web-login, web-session, tutorial-sandbox) once for a promotion, on the build farm, and uploads them as one
+# artifact named function-zips: the zips and `sums` (a sha256 line per zip). promote.yml calls this before its first deploy; every
 # stage's deploy downloads that artifact and checks each deployed function's CodeSha256 against the sums, so beta, gamma and prod run
 # the same bytes.
 #
@@ -47,7 +47,7 @@ jobs:
           farm-instance: ${{ vars.FARM_INSTANCE }}
           farm-properties: ${{ vars.FARM_LINUX_X86_64_PROPERTIES }}
           tls: ${{ vars.FARM_TLS || 'false' }}
-      # The target's one output is a directory: web-login.zip, web-session.zip, tutorial-sandbox.zip and sums. --remote-only makes buck2
+      # The target's one output is a directory: notifier.zip, web-login.zip, web-session.zip, tutorial-sandbox.zip and sums. --remote-only makes buck2
       # reject any action that cannot run on the farm, so nothing runs on the runner; with no worker property set (no farm) the platform
       # does not load and the build fails.
       - name: buck2 build the function zips

@@ -262,6 +262,25 @@ export const REQUIRED: Record<string, Needs> = {
     ((r.Properties.Queues ?? []) as Json[]).flatMap((q) =>
       each(['sqs:SetQueueAttributes', 'sqs:GetQueueAttributes'], `arn:aws:sqs:${REGION}:${c.account}:${physical(c, logicalId(q), 'QueueName')}`),
     ),
+  // The alarms' topic (publish stack) and the notifier's subscription to it (API stack, by the topic's ARN). The policy's
+  // NameScopedServices allows sns:* on mopm-<stage>-* topics; the Lambda permission for the topic is an AWS::Lambda::Permission, mapped above.
+  'AWS::SNS::Topic': (_r, id, c) =>
+    each(
+      ['sns:CreateTopic', 'sns:DeleteTopic', 'sns:GetTopicAttributes', 'sns:SetTopicAttributes', 'sns:TagResource', 'sns:UntagResource', 'sns:ListTagsForResource'],
+      `arn:aws:sns:${REGION}:${c.account}:${physical(c, id, 'TopicName')}`,
+    ),
+  'AWS::SNS::TopicPolicy': (r, _id, c) =>
+    ((r.Properties.Topics ?? []) as Json[]).flatMap((tp) =>
+      each(['sns:SetTopicAttributes', 'sns:GetTopicAttributes'], `arn:aws:sns:${REGION}:${c.account}:${physical(c, logicalId(tp), 'TopicName')}`),
+    ),
+  'AWS::SNS::Subscription': (r, _id, c) =>
+    each(['sns:Subscribe', 'sns:Unsubscribe', 'sns:GetSubscriptionAttributes', 'sns:SetSubscriptionAttributes'], flat(r.Properties.TopicArn)),
+  // The notifier's retries and dead-letter handling of its asynchronous invokes; the function's own ARN (the policy's lambda:* covers its versions and aliases).
+  'AWS::Lambda::EventInvokeConfig': (r, _id, c) =>
+    each(
+      ['lambda:PutFunctionEventInvokeConfig', 'lambda:UpdateFunctionEventInvokeConfig', 'lambda:GetFunctionEventInvokeConfig', 'lambda:DeleteFunctionEventInvokeConfig'],
+      functionArn(c, r.Properties.FunctionName),
+    ),
   'AWS::Lambda::EventSourceMapping': (r, _id, c) => [
     ...each(
       ['lambda:CreateEventSourceMapping', 'lambda:UpdateEventSourceMapping', 'lambda:DeleteEventSourceMapping', 'lambda:GetEventSourceMapping'],
@@ -361,7 +380,7 @@ describe.each(STAGES)('cfn-exec policy covers the %s stacks', (stage) => {
   });
 
   test('the test sees the resource types that broke the first deploy', () => {
-    for (const t of ['AWS::Route53::RecordSet', 'AWS::CertificateManager::Certificate', 'AWS::Lambda::Function', 'AWS::IAM::Role', 'Custom::CDKBucketDeployment', 'AWS::SQS::Queue', 'AWS::Lambda::EventSourceMapping', 'AWS::CloudWatch::Alarm', 'AWS::CloudFront::Function']) {
+    for (const t of ['AWS::Route53::RecordSet', 'AWS::CertificateManager::Certificate', 'AWS::Lambda::Function', 'AWS::IAM::Role', 'Custom::CDKBucketDeployment', 'AWS::SQS::Queue', 'AWS::Lambda::EventSourceMapping', 'AWS::CloudWatch::Alarm', 'AWS::CloudFront::Function', 'AWS::SNS::Topic']) {
       expect(report.types).toContain(t);
     }
     expect(report.needCount).toBeGreaterThan(150);

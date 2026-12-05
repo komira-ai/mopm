@@ -1,15 +1,17 @@
 import * as fs from 'fs';
 import { Duration, Stack, StackProps } from 'aws-cdk-lib';
 import * as cloudwatch from 'aws-cdk-lib/aws-cloudwatch';
+import * as cloudwatchActions from 'aws-cdk-lib/aws-cloudwatch-actions';
 import * as events from 'aws-cdk-lib/aws-events';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as logs from 'aws-cdk-lib/aws-logs';
+import * as sns from 'aws-cdk-lib/aws-sns';
 import * as sqs from 'aws-cdk-lib/aws-sqs';
 import { Construct } from 'constructs';
 import { DEFAULT_HANDLER_DIR } from './api-stack';
 import { ChannelStack } from './channel-stack';
-import { CHANNEL_SUBDIRS, NATIVE_MIRROR_KEY, StageConfig, channelBucketName, groupDlqName, groupQueueName, indexDlqName, indexQueueName, tableName, validateDlqName, validateQueueName } from './config';
+import { CHANNEL_SUBDIRS, NATIVE_MIRROR_KEY, StageConfig, alarmsTopicName, channelBucketName, groupDlqName, groupQueueName, indexDlqName, indexQueueName, tableName, validateDlqName, validateQueueName } from './config';
 import { assertRegion, removalPolicyFor } from './common';
 
 export interface PublishStackProps extends StackProps {
@@ -70,6 +72,8 @@ export class PublishStack extends Stack {
   readonly groupValidator: lambda.Function;
   readonly sweeper: lambda.Function;
   readonly nativeMirror: lambda.Function;
+  /** Every alarm of this stack sends to it, on `ALARM` and on `OK`. The notifier (ApiStack) subscribes by its name. */
+  readonly alarmsTopic: sns.Topic;
 
   constructor(scope: Construct, id: string, props: PublishStackProps) {
     super(scope, id, props);
@@ -443,6 +447,17 @@ export class PublishStack extends Stack {
         comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
         treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
       });
+    }
+
+    // --- the alarms' topic (docs/design/central-login-and-notifications.md, section 4.1) ------------------
+    // One standard topic, created on every stage whatever the `central` block says. Each alarm of this stack, the eight above, tells it
+    // on `ALARM` and on `OK`; the notifier function in the API stack takes the messages. The alarms are found, not listed, so one
+    // added later is wired too. The notifier's own dead-letter alarm is in the API stack and has no action.
+    this.alarmsTopic = new sns.Topic(this, 'AlarmsTopic', { topicName: alarmsTopicName(c.stage) });
+    const action = new cloudwatchActions.SnsAction(this.alarmsTopic);
+    for (const alarm of this.node.findAll().filter((n): n is cloudwatch.Alarm => n instanceof cloudwatch.Alarm)) {
+      alarm.addAlarmAction(action);
+      alarm.addOkAction(action);
     }
   }
 }

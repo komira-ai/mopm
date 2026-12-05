@@ -1,0 +1,3 @@
+{
+  "config": { "actions": ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem"] }
+}

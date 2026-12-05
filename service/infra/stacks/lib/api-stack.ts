@@ -4,14 +4,17 @@ import { ArnFormat, Duration, Stack, StackProps } from 'aws-cdk-lib';
 import * as apigw from 'aws-cdk-lib/aws-apigatewayv2';
 import * as integrations from 'aws-cdk-lib/aws-apigatewayv2-integrations';
 import * as acm from 'aws-cdk-lib/aws-certificatemanager';
+import * as cloudwatch from 'aws-cdk-lib/aws-cloudwatch';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as logs from 'aws-cdk-lib/aws-logs';
 import * as route53 from 'aws-cdk-lib/aws-route53';
 import * as targets from 'aws-cdk-lib/aws-route53-targets';
 import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
+import * as sns from 'aws-cdk-lib/aws-sns';
+import * as sqs from 'aws-cdk-lib/aws-sqs';
 import { Construct } from 'constructs';
-import { StageConfig, channelBucketName, e2bSecretName, edgeOriginSecretName, groupQueueName, indexQueueName, oauthSecretName, tableName, validateQueueName } from './config';
+import { StageConfig, alarmsTopicName, appCredentialKeySecretName, channelBucketName, e2bSecretName, edgeOriginSecretName, groupQueueName, indexQueueName, notifierDlqName, oauthSecretName, tableName, validateQueueName } from './config';
 import { assertRegion, lookupZone, removalPolicyFor } from './common';
 import { RustFunction, RustRoute, RustTableGrant } from './rust-function';
 import { StageSettingsWriter } from './stage-settings';
@@ -527,6 +530,8 @@ export class ApiStack extends Stack {
    *   reads the OAuth app secret besides the TypeScript handler's device login.
    * - `web-session` (`<zipDir>/web-session.zip`) on GET /api/v2/auth/web/session and POST /api/v2/auth/web/logout.
    * - `tutorial-sandbox`, the tutorial's sandboxes (POST /api/v2/tutorial/sandbox), with the E2B secret only it may read.
+   * - `notifier`, which takes the messages of the alarms' topic (docs/design/central-login-and-notifications.md, section 4.1). It has
+   *   no route; see addNotifier.
    */
   private addRustFunctions(c: StageConfig, zipDir: string, require2fa: boolean): void {
     if (!fs.existsSync(zipDir)) {
@@ -600,5 +605,86 @@ export class ApiStack extends Stack {
         ],
       },
     });
+
+    this.addNotifier(c, zipDir);
+  }
+
+  /**
+   * The notifier (docs/design/central-login-and-notifications.md, section 4.1): a Rust function with no route that takes the
+   * messages of the stage's alarms topic (`mopm-<stage>-alarms`, made by the publish stack, named here and not exported).
+   * It is deployed on every stage; on one with no `central` block it takes each message and publishes nothing.
+   * - Its dead-letter queue holds what SNS could not get handled after Lambda's retries, and what the function sets aside itself
+   *   (a 4xx that a retry cannot fix). The alarm on it has no action: an outage of the notification path cannot be reported through itself.
+   * - The app credential key secret is created empty, as the E2B secret is, and only the notifier's role may read it.
+   */
+  private addNotifier(c: StageConfig, zipDir: string): void {
+    const dlq = new sqs.Queue(this, 'NotifierDlq', {
+      queueName: notifierDlqName(c.stage),
+      encryption: sqs.QueueEncryption.SQS_MANAGED,
+      enforceSSL: true,
+      retentionPeriod: Duration.days(14),
+    });
+    new cloudwatch.Alarm(this, 'NotifierDlqAlarm', {
+      alarmName: `mopm-${c.stage}-notifier-dlq-depth`,
+      alarmDescription:
+        'A notification of an alarm could not be sent and is in the notifier\'s dead-letter queue. This alarm has no action. Read the notifier\'s log line for the message, then redrive or delete it (service/docs/runbook.md).',
+      metric: dlq.metricApproximateNumberOfMessagesVisible({ period: Duration.minutes(1), statistic: 'Maximum' }),
+      threshold: 1,
+      evaluationPeriods: 1,
+      comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
+      treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
+    });
+
+    // L1, as the E2B secret is: the L2 Secret generates a value when given none.
+    const key = new secretsmanager.CfnSecret(this, 'AppCredentialKeySecret', {
+      name: appCredentialKeySecretName(c.stage),
+      description: `The ES256 private key the mopm ${c.stage} notifier signs its app credential with; written by the operator, never generated`,
+    });
+    key.applyRemovalPolicy(removalPolicyFor(c));
+
+    const notifier = new RustFunction(this, 'Notifier', {
+      config: c,
+      name: 'notifier',
+      zipDir,
+      tables: [],
+      // The grants of service/lambda/fn_notifier/tests/fixtures/role_grants.json (the config read of stage_settings is RustFunction's own).
+      keyedTables: [
+        {
+          sid: 'AlarmEpisodes',
+          table: 'config',
+          actions: ['dynamodb:GetItem', 'dynamodb:PutItem', 'dynamodb:UpdateItem'],
+          leadingKeys: ['alarm_episode#*'],
+        },
+      ],
+      asyncInvoke: { deadLetterQueue: dlq, retryAttempts: 2 },
+      // Up to four HTTPS calls of 10 seconds each per message (a service token and a publish, each sent again once).
+      timeoutSeconds: 60,
+      secrets: [appCredentialKeySecretName(c.stage)],
+    });
+
+    // Only the notifier's role reads the key (as the E2B secret's policy).
+    new secretsmanager.CfnResourcePolicy(this, 'AppCredentialKeySecretPolicy', {
+      secretId: key.ref,
+      blockPublicPolicy: true,
+      resourcePolicy: {
+        Version: '2012-10-17',
+        Statement: [
+          {
+            Sid: 'OnlyTheNotifierReads',
+            Effect: 'Deny',
+            Principal: { AWS: '*' },
+            Action: 'secretsmanager:GetSecretValue',
+            Resource: '*',
+            Condition: { ArnNotEquals: { 'aws:PrincipalArn': notifier.role.roleArn } },
+          },
+        ],
+      },
+    });
+
+    // The topic is the publish stack's, which this stack depends on; it is named by ARN so that no cross-stack export is made. The
+    // subscription and the invoke permission are declared by hand (the L2 subscription would add a policy statement and a hashed id).
+    const topicArn = Stack.of(this).formatArn({ service: 'sns', resource: alarmsTopicName(c.stage) });
+    new sns.CfnSubscription(this, 'NotifierSubscription', { topicArn, protocol: 'lambda', endpoint: notifier.fn.functionArn });
+    notifier.fn.addPermission('AllowAlarmsTopic', { principal: new iam.ServicePrincipal('sns.amazonaws.com'), sourceArn: topicArn });
   }
 }
