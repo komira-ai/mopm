@@ -16,7 +16,7 @@ import { STAGES, type Stage } from '../delete-global-names/tool';
  *   person's `login_links` row and `login_removed_at` and `login_removed_by` on the account's `users` row, in one
  *   transaction. Nothing is deleted: both rows stay as the record of the old link, and both count as absent from then on.
  *
- * Nothing here reads the environment: every setting is a flag (the AWS credentials are the SDK's standard variables).
+ * Nothing here reads the environment: every setting is a flag (the AWS credentials and region are the SDK's standard variables).
  */
 
 export interface RemoveLinkArgs {
@@ -25,12 +25,11 @@ export interface RemoveLinkArgs {
   login: string;
   /** Who removes it, written as `removed_by`. */
   by: string;
-  region?: string;
   /** The digest of the dry run to apply. Absent: a dry run. */
   apply?: string;
 }
 
-const USAGE = 'usage: remove-login-link --stage=<beta|gamma|prod> --login=<iss>#<sub> --by=<operator> [--region=<region>] [--apply=<digest>]';
+const USAGE = 'usage: remove-login-link --stage=<beta|gamma|prod> --login=<iss>#<sub> --by=<operator> [--apply=<digest>]';
 const DIGEST = /^[0-9a-f]{64}$/;
 /** `<iss>#<sub>`: an issuer and a subject, both non-empty. The issuer is a URL and never holds `#`. */
 const LOGIN = /^[^#]+#.+$/;
@@ -44,7 +43,7 @@ export function parseRemoveLinkArgs(argv: readonly string[]): RemoveLinkArgs {
     if (flags.has(m[1]!)) throw new Error(`${USAGE}\n--${m[1]} is given twice`);
     flags.set(m[1]!, m[2]!);
   }
-  const known = new Set(['stage', 'login', 'by', 'region', 'apply']);
+  const known = new Set(['stage', 'login', 'by', 'apply']);
   for (const k of flags.keys()) if (!known.has(k)) throw new Error(`${USAGE}\nunknown flag --${k}`);
   const stage = flags.get('stage') as Stage | undefined;
   if (!stage || !STAGES.includes(stage)) throw new Error(`${USAGE}\n--stage is beta, gamma or prod`);
@@ -53,8 +52,7 @@ export function parseRemoveLinkArgs(argv: readonly string[]): RemoveLinkArgs {
   if (!LOGIN.test(login)) throw new Error(`${USAGE}\n--login is <iss>#<sub>, both non-empty`);
   const apply = flags.get('apply');
   if (apply !== undefined && !DIGEST.test(apply)) throw new Error(`${USAGE}\n--apply takes the 64 hex digits of a dry run's digest`);
-  const region = flags.get('region');
-  return { stage, login, by: flags.get('by')!, ...(region ? { region } : {}), ...(apply ? { apply } : {}) };
+  return { stage, login, by: flags.get('by')!, ...(apply ? { apply } : {}) };
 }
 
 export interface RemoveLinkDeps {

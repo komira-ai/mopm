@@ -29,7 +29,7 @@ describe('the flags', () => {
   const ok = ['--stage=beta', `--login=${P}`, '--by=operator-a'];
   test('are parsed: a dry run unless --apply names a digest', () => {
     expect(parseRemoveLinkArgs(ok)).toEqual(ARGS);
-    expect(parseRemoveLinkArgs([...ok, '--region=eu-west-1', `--apply=${'a'.repeat(64)}`])).toEqual({ ...ARGS, region: 'eu-west-1', apply: 'a'.repeat(64) });
+    expect(parseRemoveLinkArgs([...ok, `--apply=${'a'.repeat(64)}`])).toEqual({ ...ARGS, apply: 'a'.repeat(64) });
   });
 
   test('every mistake is an error that says what is wrong', () => {
@@ -45,6 +45,7 @@ describe('the flags', () => {
       [[...ok, '--apply'], 'not a flag with a value: --apply'],
       [[...ok, '--apply=abc'], '--apply takes the 64 hex digits'],
       [[...ok, '--force=1'], 'unknown flag --force'],
+      [[...ok, '--region=eu-west-1'], 'unknown flag --region'],
       [[...ok, '--stage=prod'], '--stage is given twice'],
     ] as Array<[string[], string]>) {
       expect(() => parseRemoveLinkArgs(argv)).toThrow(why);
@@ -198,11 +199,11 @@ describe('main', () => {
   test('realDeps builds the stage adapter from the flags without calling anything, and prints JSON lines', () => {
     const log = jest.spyOn(console, 'log').mockImplementation(() => undefined);
     try {
-      const d = realDeps({ ...ARGS, region: 'eu-west-1' });
+      const d = realDeps(ARGS);
       expect(Object.keys(d).sort()).toEqual(['links', 'out']);
       d.out({ kind: 'x' });
       expect(log).toHaveBeenCalledWith('{"kind":"x"}');
-      expect(realDeps(ARGS).links).toBeInstanceOf(DynamoAuthStore);
+      expect(d.links).toBeInstanceOf(DynamoAuthStore);
     } finally {
       log.mockRestore();
     }

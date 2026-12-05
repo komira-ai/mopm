@@ -547,10 +547,11 @@ A login-service person is linked to one GitHub account, and a GitHub account to 
 `login` of the account's `users` row (docs/design/central-login-and-notifications.md, section 3.3). A person cannot remove their
 link. When one has to move (the person lost their login-service account, or links the wrong GitHub account), an operator removes it
 with `service/api/src/ops/remove-login-link/`, built by `npm run build` in `service/api` to `dist/ops/remove-login-link/bin.js`
-(staged and run as the deletion tool above is). Every setting is a flag; the AWS credentials are the SDK's standard variables.
+(staged and run as the deletion tool above is). Every setting is a flag; the AWS credentials and region are the SDK's standard
+variables.
 
 ```text
-node dist/ops/remove-login-link/bin.js --stage=<beta|gamma|prod> --login=<iss>#<sub> --by=<who removes it> [--region=<region>] [--apply=<digest>]
+node dist/ops/remove-login-link/bin.js --stage=<beta|gamma|prod> --login=<iss>#<sub> --by=<who removes it> [--apply=<digest>]
 ```
 
 - **Without `--apply` it is a dry run and changes nothing.** It prints the person's live link (`link`: the GitHub id and when it was

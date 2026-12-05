@@ -1,21 +1,17 @@
-import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
-import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { authTablesFor, DynamoAuthStore } from '../../auth/dynamo-auth-store';
+import { documentClient } from '../../publish/wiring';
 import { parseRemoveLinkArgs, runRemoveLink, type RemoveLinkArgs, type RemoveLinkDeps } from './tool';
 
 /**
  * The entry point of the command that removes a login link (see tool.ts), bundled to dist/ops/remove-login-link/bin.js. It
- * builds the stage's auth store from the flags and the AWS credentials of the environment, and nothing else: the behaviour is
- * in tool.ts, which is what the tests run.
+ * builds the stage's auth store from the flags and the AWS credentials and region of the environment (the SDK's standard
+ * variables), and nothing else: the behaviour is in tool.ts, which is what the tests run.
  */
 
 /** The adapter for a stage. */
 export function realDeps(args: RemoveLinkArgs): RemoveLinkDeps {
-  const doc = DynamoDBDocumentClient.from(new DynamoDBClient(args.region ? { region: args.region } : {}), {
-    marshallOptions: { removeUndefinedValues: true },
-  });
   return {
-    links: new DynamoAuthStore(doc, authTablesFor(args.stage)),
+    links: new DynamoAuthStore(documentClient(), authTablesFor(args.stage)),
     out: (line) => console.log(JSON.stringify(line)),
   };
 }
