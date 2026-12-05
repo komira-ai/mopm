@@ -118,6 +118,7 @@ describe('the apply', () => {
   test('with another digest refuses with status 2 and writes nothing', async () => {
     const { doc, lines, deps } = await rig();
     const before = doc.dump('login_links');
+    doc.commands.length = 0;
     expect(await runRemoveLink({ ...ARGS, apply: 'f'.repeat(64) }, deps)).toBe(2);
     expect(lines.at(-1)).toEqual({ kind: 'refused', reason: 'the listing changed since the dry run: run it again and read it' });
     expect(doc.dump('login_links')).toEqual(before);

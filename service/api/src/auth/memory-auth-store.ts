@@ -1,4 +1,5 @@
-import type { AuthStore, DeviceLoginRecord, TokenRecord, TrustedPublisher, UserRecord } from './types';
+import { decideLink, noUserRow } from './login-links';
+import type { AuthStore, DeviceLoginRecord, LinkOutcome, LoginLink, TokenRecord, TrustedPublisher, UserRecord } from './types';
 
 const copy = <T>(v: T): T => structuredClone(v);
 
@@ -7,6 +8,10 @@ export class MemoryAuthStore implements AuthStore {
   private tokens = new Map<string, TokenRecord>(); // by id
   private logins = new Map<string, DeviceLoginRecord>();
   private trusted = new Map<string, TrustedPublisher[]>();
+  /** The `login_links` rows by person, removed ones included. */
+  private links = new Map<string, LoginLink & { removed_at?: string; removed_by?: string }>();
+  /** The `login` of each account's `users` row, kept apart from the record so a sign-in's upsert keeps it. */
+  private accountLogins = new Map<number, { login: string; removed_at?: string; removed_by?: string }>();
 
   async upsertUser(github_id: number, handle: string, now: string, two_factor?: boolean) {
     const old = this.users.get(github_id);
@@ -82,6 +87,35 @@ export class MemoryAuthStore implements AuthStore {
     if (this.claimed.has(key)) return false;
     this.claimed.add(key);
     return true;
+  }
+
+  private liveLink(login: string) {
+    const l = this.links.get(login);
+    return l && l.removed_at === undefined ? l : undefined;
+  }
+  private liveAccountLogin(github_id: number) {
+    const a = this.accountLogins.get(github_id);
+    return a && a.removed_at === undefined ? a.login : undefined;
+  }
+  async getLoginLink(login: string) {
+    const l = this.liveLink(login);
+    return l && { login: l.login, github_id: l.github_id, linked_at: l.linked_at };
+  }
+  async linkLogin(login: string, github_id: number, at: string): Promise<LinkOutcome> {
+    const outcome = decideLink(this.liveLink(login)?.github_id, this.liveAccountLogin(github_id), github_id);
+    if (outcome.outcome !== 'linked') return outcome;
+    if (!this.users.has(github_id)) throw noUserRow(github_id);
+    this.links.set(login, { login, github_id, linked_at: at });
+    this.accountLogins.set(github_id, { login });
+    return outcome;
+  }
+  async removeLoginLink(login: string, removed_by: string, at: string) {
+    const l = this.liveLink(login);
+    if (!l) return 'not_linked' as const;
+    l.removed_at = at;
+    l.removed_by = removed_by;
+    this.accountLogins.set(l.github_id, { login, removed_at: at, removed_by });
+    return 'removed' as const;
   }
 
   /** Test aid: every stored token row, to assert what is and is not persisted. */

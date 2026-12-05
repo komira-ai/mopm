@@ -73,3 +73,7 @@ Account ids come from the CDK environment at deploy time and are never committed
   (conditional on its member revision) and the member row in `namespace_members` (keyed by namespace and member id, with
   a `by_member` index). A removed member is a row written back as removed, since the tables deny DeleteItem. Nothing asks
   GitHub about an organization after the registration, so the role reads no GitHub App secret.
+- **Login links.** The `login_links` table, keyed by a login-service person (`<iss>#<sub>`), holds the GitHub account the
+  person is linked to; the account's `users` row holds the same link as `login`
+  (docs/design/central-login-and-notifications.md, section 3.3). No function reads or writes it yet, so no role is granted
+  it; the operator command `service/api/src/ops/remove-login-link` removes a link by writing both rows back as removed.

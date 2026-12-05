@@ -15,7 +15,7 @@ type Item = Record<string, any>; // eslint-disable-line @typescript-eslint/no-ex
 
 const conditionFailed = (err: unknown) => (err as { name?: string })?.name === 'ConditionalCheckFailedException';
 /** A cancelled transaction is a lost race when one of its conditions failed; any other reason is an error. */
-const transactionLost = (err: unknown) =>
+export const transactionLost = (err: unknown) =>
   (err as { name?: string })?.name === 'TransactionCanceledException' &&
   ((err as { CancellationReasons?: { Code?: string }[] }).CancellationReasons ?? []).some((r) => r.Code === 'ConditionalCheckFailed');
 

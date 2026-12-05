@@ -541,6 +541,31 @@ name's audit record, and when that name has no version 1 index file, its rewritt
 
 The order is beta, then gamma, then prod, each applied only after its dry run has been read. The prod run is the owner's step.
 
+## Removing a login link
+
+A login-service person is linked to one GitHub account, and a GitHub account to one person, in the `login_links` table and the
+`login` of the account's `users` row (docs/design/central-login-and-notifications.md, section 3.3). A person cannot remove their
+link. When one has to move (the person lost their login-service account, or links the wrong GitHub account), an operator removes it
+with `service/api/src/ops/remove-login-link/`, built by `npm run build` in `service/api` to `dist/ops/remove-login-link/bin.js`
+(staged and run as the deletion tool above is). Every setting is a flag; the AWS credentials are the SDK's standard variables.
+
+```text
+node dist/ops/remove-login-link/bin.js --stage=<beta|gamma|prod> --login=<iss>#<sub> --by=<who removes it> [--region=<region>] [--apply=<digest>]
+```
+
+- **Without `--apply` it is a dry run and changes nothing.** It prints the person's live link (`link`: the GitHub id and when it was
+  made) or `not_linked`, and a `digest` line.
+- `--apply=<digest>` reads again and refuses (exit status 2, nothing written) unless the digest is the dry run's: a link removed or
+  made again since then stops it, and one stage's digest never applies to another. It then writes, in one transaction,
+  `removed_at` and `removed_by` (the `--by` value) on the person's `login_links` row and `login_removed_at` and `login_removed_by` on
+  the account's `users` row, and prints a `removed` line. A link another run removed first is exit status 2. With nothing to remove it
+  prints `nothing_to_do`.
+- Nothing is deleted. Both rows stay as the record of the old link, and both count as absent from then on: the person can link again,
+  to any free account, and another person can link the account. A link the same person makes again replaces their own row; the
+  account's row keeps the removal unless the same account is linked again.
+- It needs `GetItem` and `PutItem` on the stage's `login_links` and `users` tables. No function's role is granted the
+  `login_links` table yet, so the operator's own role runs it.
+
 ## Cutting over to the Rust port
 
 Every route is TypeScript today (`/api/v1/health` reports `impl: ts` and `e2e.yml` asserts it). Before any route of a stage

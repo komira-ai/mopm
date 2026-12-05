@@ -30,6 +30,7 @@ const DEFS: Record<string, TableDef> = {
     gsis: { by_github_id: { pk: 'github_id', sk: 'id' } },
   },
   device_logins: { pk: 'id', ttl: 'expires_at' },
+  login_links: { pk: 'login' },
   trusted_publishers: { pk: 'name', sk: 'publisher' },
   owners: {
     pk: 'name',
