@@ -9,8 +9,9 @@
 #   :fmt       rustfmt
 #
 # The cold-start test reads the stage_settings item as the API stack writes it (service/lambda/web/tests/fixtures/
-# stage_settings_item.json, which the stack's own test is held to) with `include_str!`; the tests read this package's token
-# and user rows (tests/fixtures) the same way. `extra_srcs` makes them inputs.
+# stage_settings_item.json, and stage_settings_item_central.json for a stage with a `central` block, which the stack's own
+# test is held to) with `include_str!`; the tests read this package's token and user rows (tests/fixtures) the same way.
+# `extra_srcs` makes them inputs.
 load("@buildrules//rules/zig:zig.bzl", "zig_test")
 load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64")
 load("//:buildrules.bzl", "cargo_package")
@@ -32,6 +33,7 @@ cargo_package(
     path = ".",
     extra_srcs = [
         "//service/lambda/web:stage_settings_item.json",
+        "//service/lambda/web:stage_settings_item_central.json",
         ":web_session_tokens.json",
         ":web_session_users.json",
     ],

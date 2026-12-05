@@ -39,7 +39,8 @@ included.
 
 The API stack writes it at deploy (`stageSettingsItem`, `service/infra/stacks/lib/stage-settings.ts`); this is what it
 writes, and `tests/fixtures/stage_settings_item.json` is the one item both the stack's test and the Rust reader's
-(`fn_web_session`) are held to:
+(`fn_web_session`) are held to (`tests/fixtures/stage_settings_item_central.json` is the same item for a stage with a
+`central` block, which the API's reader is held to as well):
 
 ```json
 { "key": "stage_settings",
@@ -48,11 +49,22 @@ writes, and `tests/fixtures/stage_settings_item.json` is the one item both the s
   "require_2fa": true,
   "e2b_template_id": "<template id>",
   "e2b_domain": "e2b.app",
-  "sandbox_timeout_s": 1800 }
+  "sandbox_timeout_s": 1800,
+  "central_issuer_url": "https://<login service>",
+  "central_notifications_url": "https://<notification service>",
+  "central_app_id": "<the stage's app id>",
+  "central_organization_id": "<its organization's id>",
+  "central_notifications_app_id": "<the notifications app's id>",
+  "central_sign_in": "off" }
 ```
 
 Every field is required but `e2b_template_id`, which the stack writes only once the stage's configuration names a
-template (`StageSettings::e2b_template_id` is then `None`). `site_origin` is `https://` and a lower-case host with no
+template (`StageSettings::e2b_template_id` is `None` until then), and the six `central_*` attributes, which the stack
+writes all together only when the stage's configuration has a `central` block
+(`docs/design/central-login-and-notifications.md`, section 2). Without them the stage is not hooked in
+(`StageSettings::central` is `None`) and nothing a function does changes; some but not all of them, one that is not a
+string, a URL that is not `https://` and a lower-case host (no port, user, query or fragment), an id that is empty or has
+a space, or a `central_sign_in` other than `off` or `on` fails the cold start by name. `site_origin` is `https://` and a lower-case host with no
 path, `redirect_uri` is a path under it, the E2B fields are not empty and the timeout is more than zero; anything else
 fails the cold start by name. Other fields are ignored, so a newer stack's item still loads. `ConfigTable`
 (`mopm_ports::config`, re-exported here) has the memory implementation (`BTreeMap<String, serde_json::Value>`) and the

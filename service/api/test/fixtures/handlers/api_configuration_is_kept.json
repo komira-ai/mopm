@@ -60,6 +60,13 @@
         "op": "Get",
         "table": "mopm-beta-config",
         "key": {
+          "key": "stage_settings"
+        }
+      },
+      {
+        "op": "Get",
+        "table": "mopm-beta-config",
+        "key": {
           "key": "read_only"
         }
       },

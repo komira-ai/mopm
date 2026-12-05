@@ -133,8 +133,13 @@ publish `published`. See "The sparse index writer" below.
   the cleanup/takedown role) to lift it. If the table cannot be read, begin and commit answer 503 `unavailable` (they fail closed).
 - **Stage settings item.** The item `stage_settings` of the stage's config table is written by the API stack at deploy, not by
   hand: `redirect_uri` and `site_origin` (the site host), `require_2fa`, `e2b_template_id` (only when `tutorial.e2bTemplateId` is
-  set in `service/config/<stage>.json`), `e2b_domain` (default `e2b.app`) and `sandbox_timeout_s` (default 1800). The Rust
-  functions read it at cold start (docs/design/tutorial-sign-in.md, section 5). Change a value in `service/config/<stage>.json`
+  set in `service/config/<stage>.json`), `e2b_domain` (default `e2b.app`) and `sandbox_timeout_s` (default 1800), and the six
+  `central_*` strings (`central_issuer_url`, `central_notifications_url`, `central_app_id`, `central_organization_id`,
+  `central_notifications_app_id`, `central_sign_in`: `off` or `on`) only when the file has a `central` block
+  (docs/design/central-login-and-notifications.md, section 2); a stage without one is not hooked in, and nothing behaves
+  differently. The Rust functions read the item at cold start (docs/design/tutorial-sign-in.md, section 5), and the API
+  function reads its `central_*` attributes at cold start; some but not all of them, or a `central_sign_in` other than `off`
+  or `on`, stops each of them from starting, naming the attribute. Change a value in `service/config/<stage>.json`
   and deploy; a hand `put-item` lasts only until a deploy changes a value. It is written only when the API stack is given the
   Rust functions' zips, which every deploy of `promote.yml` does (`rustZipDir`).
 - **Rust function zips.** `promote.yml`'s first job builds the zips of `web-login`, `web-session` and `tutorial-sandbox` once and

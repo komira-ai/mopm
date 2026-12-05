@@ -1,0 +1,58 @@
+{
+  "description": "If the stage_settings item cannot be read at the cold start, the start fails with a named error that names the item and the read's error; it is not kept, so the next invocation reads again.",
+  "lambda": "api",
+  "env": {
+    "MOPM_STAGE": "beta"
+  },
+  "dynamo": [
+    {
+      "op": "Get",
+      "table": "mopm-beta-config",
+      "key": {
+        "key": "stage_settings"
+      },
+      "throw": "ThrottlingException",
+      "message": "Rate exceeded"
+    }
+  ],
+  "invocations": [
+    {
+      "event": "events/apigw_get_health.json",
+      "expect": {
+        "rejects": {
+          "name": "CentralSettingsError",
+          "message": "reading the stage_settings item: ThrottlingException: Rate exceeded"
+        }
+      }
+    },
+    {
+      "event": "events/apigw_get_health.json",
+      "expect": {
+        "rejects": {
+          "name": "CentralSettingsError",
+          "message": "reading the stage_settings item: ThrottlingException: Rate exceeded"
+        }
+      }
+    }
+  ],
+  "expect": {
+    "dynamo": [
+      {
+        "op": "Get",
+        "table": "mopm-beta-config",
+        "key": {
+          "key": "stage_settings"
+        }
+      },
+      {
+        "op": "Get",
+        "table": "mopm-beta-config",
+        "key": {
+          "key": "stage_settings"
+        }
+      }
+    ],
+    "aws_http": [],
+    "logs": []
+  }
+}

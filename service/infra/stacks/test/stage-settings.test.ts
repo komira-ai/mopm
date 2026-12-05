@@ -3,18 +3,42 @@ import * as path from 'path';
 import { App } from 'aws-cdk-lib';
 import { Template } from 'aws-cdk-lib/assertions';
 import { ApiStack } from '../lib/api-stack';
-import { STAGES, Stage, stageConfig } from '../lib/config';
+import { CentralConfig, STAGES, Stage, stageConfig } from '../lib/config';
 import { DEFAULT_E2B_DOMAIN, DEFAULT_SANDBOX_TIMEOUT_S, stageSettings, stageSettingsItem } from '../lib/stage-settings';
 import { DUMMY_ACCOUNT, DUMMY_ZONE_ID, HANDLER_STUB_DIR, RUST_ZIP_STUB_DIR, build, cfnFlat } from './util';
 
 const SITE: Record<Stage, string> = { beta: 'beta.mopm.dev', gamma: 'gamma.mopm.dev', prod: 'mopm.dev' };
 
+/** A full central block: the values of service/lambda/web/tests/fixtures/stage_settings_item_central.json. */
+const CENTRAL: CentralConfig = {
+  issuerUrl: 'https://login.example.com',
+  notificationsUrl: 'https://notify.example.com/v1',
+  appId: 'app_mopm-beta',
+  organizationId: 'org_0123',
+  notificationsAppId: 'app_notifications',
+  signIn: 'on',
+};
+const FULL_TUTORIAL = { e2bTemplateId: 'tpl-abc_1', e2bDomain: 'e2b.example', sandboxTimeoutS: 600 };
+
+/** Each attribute value is one of DynamoDB's string, boolean or number forms, and nothing else (no list, map, set or null). */
+function scalarForms(item: Record<string, unknown>): string[] {
+  return Object.entries(item).map(([name, v]) => {
+    const forms = Object.entries(v as Record<string, unknown>);
+    if (forms.length !== 1) return `${name}: ${JSON.stringify(v)}`;
+    const [form, value] = forms[0]!;
+    if (form === 'S' && typeof value === 'string') return 'S';
+    if (form === 'BOOL' && typeof value === 'boolean') return 'BOOL';
+    if (form === 'N' && typeof value === 'string' && /^-?[0-9]+(\.[0-9]+)?$/.test(value)) return 'N';
+    return `${name}: ${JSON.stringify(v)}`;
+  });
+}
+
 /** The API stack synthesized with the Rust functions on, and its `Custom::AWS` resources. */
-function apiWithRust(stage: Stage, opts: { tutorial?: object; require2fa?: boolean } = {}): Template {
+function apiWithRust(stage: Stage, opts: { tutorial?: object; require2fa?: boolean; central?: CentralConfig } = {}): Template {
   const app = new App();
   const api = new ApiStack(app, `mopm-${stage}-api`, {
     env: { account: DUMMY_ACCOUNT, region: 'us-east-1' },
-    config: stageConfig(stage, DUMMY_ZONE_ID, opts.tutorial ?? {}),
+    config: stageConfig(stage, DUMMY_ZONE_ID, opts.tutorial ?? {}, opts.central),
     version: '1.2.3',
     commit: 'c0ffee',
     handlerDir: HANDLER_STUB_DIR,
@@ -67,6 +91,12 @@ describe.each(STAGES)('stage_settings on %s', (stage) => {
     expect(call.parameters.Item).toEqual(fixture);
   });
 
+  test('the item written for beta with a full central block is the item the Rust functions and the API read (service/lambda/web fixture)', () => {
+    const call = createCall(apiWithRust('beta', { tutorial: FULL_TUTORIAL, central: CENTRAL, require2fa: false }));
+    const fixture = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../../lambda/web/tests/fixtures/stage_settings_item_central.json'), 'utf8'));
+    expect(call.parameters.Item).toEqual(fixture);
+  });
+
   test('a block with only a template id keeps the default domain and timeout', () => {
     const call = createCall(apiWithRust(stage, { tutorial: { e2bTemplateId: 'tpl-only' } }));
     expect(call.parameters.Item).toEqual({
@@ -78,6 +108,37 @@ describe.each(STAGES)('stage_settings on %s', (stage) => {
       e2b_domain: { S: 'e2b.app' },
       sandbox_timeout_s: { N: '1800' },
     });
+  });
+
+  test('without a central block the item has no central_* attribute: the stage is not hooked in', () => {
+    const item = createCall(apiWithRust(stage, { tutorial: FULL_TUTORIAL })).parameters.Item;
+    expect(Object.keys(item).filter((k) => k.startsWith('central'))).toEqual([]);
+  });
+
+  test('with a central block the item carries its six values as flat string attributes, sign-in included', () => {
+    const item = createCall(apiWithRust(stage, { central: CENTRAL })).parameters.Item;
+    expect(item).toEqual({
+      key: { S: 'stage_settings' },
+      redirect_uri: { S: `https://${SITE[stage]}/api/v2/auth/web/callback` },
+      site_origin: { S: `https://${SITE[stage]}` },
+      require_2fa: { BOOL: true },
+      e2b_domain: { S: 'e2b.app' },
+      sandbox_timeout_s: { N: '1800' },
+      central_issuer_url: { S: 'https://login.example.com' },
+      central_notifications_url: { S: 'https://notify.example.com/v1' },
+      central_app_id: { S: 'app_mopm-beta' },
+      central_organization_id: { S: 'org_0123' },
+      central_notifications_app_id: { S: 'app_notifications' },
+      central_sign_in: { S: 'on' },
+    });
+    expect(createCall(apiWithRust(stage, { central: { ...CENTRAL, signIn: 'off' } })).parameters.Item.central_sign_in).toEqual({ S: 'off' });
+  });
+
+  test('the writer stores only strings, booleans and numbers, with and without a central block', () => {
+    for (const opts of [{}, { tutorial: FULL_TUTORIAL }, { central: CENTRAL }, { tutorial: FULL_TUTORIAL, central: CENTRAL, require2fa: false }]) {
+      const forms = scalarForms(createCall(apiWithRust(stage, opts)).parameters.Item);
+      expect(forms.filter((f) => f !== 'S' && f !== 'BOOL' && f !== 'N')).toEqual([]);
+    }
   });
 
   test('the same item is written on update, so a changed value reaches the table at the next deploy', () => {
@@ -126,6 +187,34 @@ describe('stageSettings', () => {
       sandbox_timeout_s: DEFAULT_SANDBOX_TIMEOUT_S,
     });
     expect([DEFAULT_E2B_DOMAIN, DEFAULT_SANDBOX_TIMEOUT_S]).toEqual(['e2b.app', 1800]);
+  });
+
+  test('the scalar check refuses a list, a map, a null, a set, two forms at once and a number that is not one', () => {
+    const bad = {
+      l: { L: [] },
+      m: { M: {} },
+      nul: { NULL: true },
+      ss: { SS: ['a'] },
+      two: { S: 'a', N: '1' },
+      n: { N: 'x' },
+      s: { S: 1 },
+    };
+    expect(scalarForms(bad)).toEqual(Object.entries(bad).map(([k, v]) => `${k}: ${JSON.stringify(v)}`));
+    expect(scalarForms({ a: { S: '' }, b: { BOOL: false }, c: { N: '-1.5' } })).toEqual(['S', 'BOOL', 'N']);
+  });
+
+  test('a central block becomes the six central_* settings, and no block none of them', () => {
+    const on = stageSettings(stageConfig('gamma', undefined, {}, CENTRAL), true);
+    expect(on).toMatchObject({
+      central_issuer_url: CENTRAL.issuerUrl,
+      central_notifications_url: CENTRAL.notificationsUrl,
+      central_app_id: CENTRAL.appId,
+      central_organization_id: CENTRAL.organizationId,
+      central_notifications_app_id: CENTRAL.notificationsAppId,
+      central_sign_in: CENTRAL.signIn,
+    });
+    const off = stageSettings(stageConfig('gamma', undefined, {}, undefined), true);
+    expect(Object.keys(off).filter((k) => k.startsWith('central'))).toEqual([]);
   });
 
   test('the attribute-value form has no e2b_template_id when the settings have none', () => {

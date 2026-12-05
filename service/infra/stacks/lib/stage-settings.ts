@@ -3,7 +3,7 @@ import * as iam from 'aws-cdk-lib/aws-iam';
 import * as logs from 'aws-cdk-lib/aws-logs';
 import * as cr from 'aws-cdk-lib/custom-resources';
 import { Construct } from 'constructs';
-import { StageConfig, tableName } from './config';
+import { CentralConfig, CentralSignIn, StageConfig, tableName } from './config';
 import { removalPolicyFor } from './common';
 
 /**
@@ -35,6 +35,38 @@ export interface StageSettings {
   e2b_template_id?: string;
   e2b_domain: string;
   sandbox_timeout_s: number;
+  /**
+   * The stage's `central` block, flat (docs/design/central-login-and-notifications.md, section 2): all six, or none when the
+   * stage's configuration has no block and the stage is not hooked in.
+   */
+  central_issuer_url?: string;
+  central_notifications_url?: string;
+  central_app_id?: string;
+  central_organization_id?: string;
+  central_notifications_app_id?: string;
+  central_sign_in?: CentralSignIn;
+}
+
+/** The item's central attributes, in the order the writer puts them. */
+const CENTRAL_ATTRIBUTES = [
+  'central_issuer_url',
+  'central_notifications_url',
+  'central_app_id',
+  'central_organization_id',
+  'central_notifications_app_id',
+  'central_sign_in',
+] as const;
+
+/** The six central settings of a `central` block. */
+function centralSettings(c: CentralConfig): Required<Pick<StageSettings, (typeof CENTRAL_ATTRIBUTES)[number]>> {
+  return {
+    central_issuer_url: c.issuerUrl,
+    central_notifications_url: c.notificationsUrl,
+    central_app_id: c.appId,
+    central_organization_id: c.organizationId,
+    central_notifications_app_id: c.notificationsAppId,
+    central_sign_in: c.signIn,
+  };
 }
 
 /** The stage's settings: the site host from the stage configuration, the tutorial values from its `tutorial` block or the defaults. */
@@ -48,11 +80,20 @@ export function stageSettings(c: StageConfig, require2fa: boolean): StageSetting
     ...(t.e2bTemplateId !== undefined ? { e2b_template_id: t.e2bTemplateId } : {}),
     e2b_domain: e2bDomain(c),
     sandbox_timeout_s: t.sandboxTimeoutS ?? DEFAULT_SANDBOX_TIMEOUT_S,
+    ...(c.central ? centralSettings(c.central) : {}),
   };
 }
 
-/** The item in DynamoDB's attribute-value form: strings `S`, the flag `BOOL`, the timeout `N`. */
-export function stageSettingsItem(s: StageSettings): Record<string, Record<string, string | boolean>> {
+/** The forms an attribute of the item may take: a string, a boolean, a number. The functions read nothing else. */
+export type StageSettingsValue = { S: string } | { BOOL: boolean } | { N: string };
+
+/** The item in DynamoDB's attribute-value form: strings `S` (the central settings among them), the flag `BOOL`, the timeout `N`. */
+export function stageSettingsItem(s: StageSettings): Record<string, StageSettingsValue> {
+  const central: Record<string, StageSettingsValue> = {};
+  for (const a of CENTRAL_ATTRIBUTES) {
+    const v = s[a];
+    if (v !== undefined) central[a] = { S: v };
+  }
   return {
     key: { S: s.key },
     redirect_uri: { S: s.redirect_uri },
@@ -61,6 +102,7 @@ export function stageSettingsItem(s: StageSettings): Record<string, Record<strin
     ...(s.e2b_template_id !== undefined ? { e2b_template_id: { S: s.e2b_template_id } } : {}),
     e2b_domain: { S: s.e2b_domain },
     sandbox_timeout_s: { N: String(s.sandbox_timeout_s) },
+    ...central,
   };
 }
 

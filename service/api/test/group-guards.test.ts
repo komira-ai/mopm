@@ -34,6 +34,7 @@ const DYNAMO_USERS = [
   'auth/dynamo-auth-store.ts',
   'auth/dynamo-namespace-store.ts', // the namespaces and namespace_members tables only
   'auth/owned-packages.ts',
+  'central-settings.ts', // the config table's stage_settings item only
   'dynamo-store.ts',
   'publish/dynamo-publish-store.ts',
   'publish/flags.ts',
