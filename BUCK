@@ -1119,6 +1119,15 @@ zig_test(  # buck-only: the same walk with a stand-in compiler and toolchain clo
     **_TOOLS
 )
 
+zig_test(  # buck-only: a -D on a program's mojo build, read three ways in a library precompiled to a .mojoc with no define (function body, module-level comptime, generic function with comptime asserts), against the real Mojo (beta tier only: a stand-in compiler would check nothing)
+    name = "define_reach_mojo",
+    src = "tests/drivers/define_reach_test.zig",
+    imports = ["tests/drivers/harness.zig", "tests/drivers/mojo_env.zig"],
+    exec_tools = dict(_MOJO_TOOLS, MOPM = ":mopm"),
+    data = ["tests/e2e/define_reach"],
+    **_TOOLS
+)
+
 zig_test(  # buck-only: mopm build of a package's [targets] (the library as a .mojoc, the programs) and of a program that imports path dependencies, against the real Mojo (the beta tier of build_targets)
     name = "build_targets_mojo",
     src = "tests/drivers/build_targets_test.zig",

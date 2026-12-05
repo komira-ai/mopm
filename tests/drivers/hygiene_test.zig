@@ -911,8 +911,16 @@ test "the real farm.yml and BUCK: a faulty beta target or a dropped exclusion go
     const buck = try tree.read(a, "BUCK");
     const farm = try tree.read(a, ".github/workflows/farm.yml");
     try c.expectLines("real", try farmProblems(a, buck, farm), &.{});
-    // The eleven beta targets are the ones the farm excludes today.
-    try std.testing.expectEqual(@as(usize, 11),(try hyg.mojoToolTargets(a, buck)).len);
+    // The parser finds every beta target: one per `exec_tools = ` line of BUCK that names _MOJO_TOOLS, counted here
+    // line by line without it (a count written as a number would change with every new beta target).
+    var beta_lines: usize = 0;
+    var buck_lines = std.mem.splitScalar(u8, buck, '\n');
+    while (buck_lines.next()) |line| {
+        const t = std.mem.trim(u8, line, " ");
+        if (std.mem.startsWith(u8, t, "exec_tools = ") and std.mem.indexOf(u8, t, "_MOJO_TOOLS") != null) beta_lines += 1;
+    }
+    try std.testing.expect(beta_lines != 0);
+    try std.testing.expectEqual(beta_lines, (try hyg.mojoToolTargets(a, buck)).len);
     // Defect caught: a new Mojo test target in BUCK that farm.yml does not exclude.
     const faulty_buck = try replaced(a, buck, "zig_test(  # buck-only: komira's Mojo toolchain works from this cell\n    name = \"mojo_probe\",", "zig_test(\n    name = \"faulty\",\n    exec_tools = _MOJO_TOOLS,\n)\nzig_test(  # buck-only: komira's Mojo toolchain works from this cell\n    name = \"mojo_probe\",");
     try c.expectLines("faulty target", try farmProblems(a, faulty_buck, farm), &.{"//:faulty is built with _MOJO_TOOLS in BUCK"});
