@@ -1,5 +1,5 @@
 {
-  "description": "A read route end to end: the switch is read first, then the package row (a Get by name); a missing package is 404 with the catalogue's text and the gateway's request id.",
+  "description": "A read route end to end: after the cold start's read of the stage_settings item, the switch is read, then the package row (a Get by name); a missing package is 404 with the catalogue's text and the gateway's request id.",
   "lambda": "api",
   "env": {
     "MOPM_STAGE": "beta"
@@ -22,6 +22,13 @@
   ],
   "expect": {
     "dynamo": [
+      {
+        "op": "Get",
+        "table": "mopm-beta-config",
+        "key": {
+          "key": "stage_settings"
+        }
+      },
       {
         "op": "Get",
         "table": "mopm-beta-config",

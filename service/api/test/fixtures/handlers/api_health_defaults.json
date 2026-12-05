@@ -1,5 +1,5 @@
 {
-  "description": "Cold start with only the stage set: health answers with the defaults (version and commit 'dev', writable), after one consistent read of the read-only switch. The body is checked for the members listed (the contract lets a server add members).",
+  "description": "Cold start with only the stage set: health answers with the defaults (version and commit 'dev', writable), after the cold start's read of the stage_settings item (absent here: the stage is not hooked in) and one consistent read of the read-only switch. The body is checked for the members listed (the contract lets a server add members).",
   "lambda": "api",
   "env": {
     "MOPM_STAGE": "beta"
@@ -30,6 +30,13 @@
   ],
   "expect": {
     "dynamo": [
+      {
+        "op": "Get",
+        "table": "mopm-beta-config",
+        "key": {
+          "key": "stage_settings"
+        }
+      },
       {
         "op": "Get",
         "table": "mopm-beta-config",

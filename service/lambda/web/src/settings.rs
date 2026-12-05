@@ -13,19 +13,29 @@
 //!   "require_2fa": true,
 //!   "e2b_template_id": "<template id>",
 //!   "e2b_domain": "e2b.app",
-//!   "sandbox_timeout_s": 1800 }
+//!   "sandbox_timeout_s": 1800,
+//!   "central_issuer_url": "https://<login service>",
+//!   "central_notifications_url": "https://<notification service>",
+//!   "central_app_id": "<the stage's app id>",
+//!   "central_organization_id": "<its organization's id>",
+//!   "central_notifications_app_id": "<the notifications app's id>",
+//!   "central_sign_in": "off" }
 //! ```
 //!
 //! Every field is required but `e2b_template_id`, which the stack writes only once the stage's configuration names a
-//! template. An item that breaks a rule below fails the cold start by name: a wrong setting is a deploy mistake, and
-//! no function answers with half of it. Fields the item has beyond these are ignored, so a newer stack's item still
-//! loads.
+//! template, and the six `central_*` attributes (docs/design/central-login-and-notifications.md, section 2), which
+//! the stack writes all together only when the stage's configuration has a `central` block: without them the stage
+//! is not hooked in ([`StageSettings::central`] is `None`) and nothing a function does changes. An item that breaks a
+//! rule below fails the cold start by name: a wrong setting is a deploy mistake, and no function answers with half of
+//! it, so some but not all of the `central_*` attributes, or a `central_sign_in` other than `off` or `on`, is refused.
+//! Fields the item has beyond these are ignored, so a newer stack's item still loads.
 
 use std::ffi::OsStr;
 
 pub use mopm_ports::config::ConfigTable;
 use mopm_ports::error::{PortError, PortResult};
 use serde::Deserialize;
+use serde_json::Value;
 use thiserror::Error;
 
 /// Lambda's variable naming the function.
@@ -137,6 +147,133 @@ pub struct StageSettings {
     /// How long E2B keeps a sandbox, in seconds; more than zero (the item's `sandbox_timeout_s`).
     #[serde(rename = "sandbox_timeout_s")]
     pub sandbox_timeout_seconds: u64,
+    /// The stage's central services (the six `central_*` attributes); `None` when the item has none of them and the
+    /// stage is not hooked in.
+    #[serde(skip)]
+    pub central: Option<CentralSettings>,
+}
+
+/// Whether the stage's sign-in goes through the environment's login service (the item's `central_sign_in`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CentralSignIn {
+    Off,
+    On,
+}
+
+/// How a stage is hooked into its environment's central services: the item's `central_*` attributes, checked.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CentralSettings {
+    /// The login service's issuer, an https URL (`central_issuer_url`).
+    pub issuer_url: String,
+    /// The notification service, an https URL (`central_notifications_url`).
+    pub notifications_url: String,
+    /// The stage's own app id in the environment's registry (`central_app_id`).
+    pub app_id: String,
+    /// The id of the organization the stage's app belongs to (`central_organization_id`).
+    pub organization_id: String,
+    /// The `notifications` app's id, the audience of the stage's service tokens (`central_notifications_app_id`).
+    pub notifications_app_id: String,
+    pub sign_in: CentralSignIn,
+}
+
+/// The item's central attributes: all of them, or none.
+const CENTRAL_ATTRIBUTES: [&str; 6] = [
+    "central_issuer_url",
+    "central_notifications_url",
+    "central_app_id",
+    "central_organization_id",
+    "central_notifications_app_id",
+    "central_sign_in",
+];
+
+fn bad_central(why: String) -> SetupError {
+    SetupError::StageSettingsInvalid(why)
+}
+
+/// The string the item holds under `name`, which must be there.
+fn central_attribute<'a>(item: &'a Value, name: &str) -> Result<&'a str, SetupError> {
+    match item.get(name) {
+        None => Err(bad_central(format!(
+            "{name} is missing; the central_* attributes are all six or none"
+        ))),
+        Some(Value::String(s)) => Ok(s),
+        Some(_) => Err(bad_central(format!("{name} is not a string"))),
+    }
+}
+
+/// A DNS label: 1 to 63 lower-case letters, digits and hyphens, with no hyphen at either end.
+fn is_label(l: &str) -> bool {
+    (1..=63).contains(&l.len())
+        && !l.starts_with('-')
+        && !l.ends_with('-')
+        && l.bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+/// `https://`, a host of two or more labels, then an optional path of printable ASCII without `?` or `#`: no port,
+/// user, query or fragment.
+fn is_https_url(s: &str) -> bool {
+    s.strip_prefix("https://").is_some_and(|rest| {
+        let (host, path) = rest.find('/').map_or((rest, ""), |i| rest.split_at(i));
+        host.split('.').count() >= 2
+            && host.split('.').all(is_label)
+            && path
+                .bytes()
+                .all(|b| (0x21..=0x7e).contains(&b) && b != b'?' && b != b'#')
+    })
+}
+
+/// A registry id: one or more printable ASCII characters, no space.
+fn is_central_id(s: &str) -> bool {
+    !s.is_empty() && s.bytes().all(|b| (0x21..=0x7e).contains(&b))
+}
+
+impl CentralSettings {
+    /// The central settings of `item`: `None` when it has none of the attributes, refused when it has some but not
+    /// all, or one of the wrong form.
+    fn from_item(item: &Value) -> Result<Option<CentralSettings>, SetupError> {
+        if CENTRAL_ATTRIBUTES.iter().all(|a| item.get(a).is_none()) {
+            return Ok(None);
+        }
+        let [issuer, notifications, app, organization, notifications_app, sign_in_name] =
+            CENTRAL_ATTRIBUTES;
+        let url = |name: &str| -> Result<String, SetupError> {
+            let v = central_attribute(item, name)?;
+            if is_https_url(v) {
+                Ok(v.to_string())
+            } else {
+                Err(bad_central(format!("{name} is not an https:// URL with a lower-case host and no port, user, query or fragment")))
+            }
+        };
+        let id = |name: &str| -> Result<String, SetupError> {
+            let v = central_attribute(item, name)?;
+            if is_central_id(v) {
+                Ok(v.to_string())
+            } else {
+                Err(bad_central(format!(
+                    "{name} is not printable ASCII with no space"
+                )))
+            }
+        };
+        let issuer_url = url(issuer)?;
+        let notifications_url = url(notifications)?;
+        let app_id = id(app)?;
+        let organization_id = id(organization)?;
+        let notifications_app_id = id(notifications_app)?;
+        let sign_in = match central_attribute(item, sign_in_name)? {
+            "off" => CentralSignIn::Off,
+            "on" => CentralSignIn::On,
+            _ => return Err(bad_central(format!("{sign_in_name} is not off or on"))),
+        };
+        Ok(Some(CentralSettings {
+            issuer_url,
+            notifications_url,
+            app_id,
+            organization_id,
+            notifications_app_id,
+            sign_in,
+        }))
+    }
 }
 
 fn is_origin(s: &str) -> bool {
@@ -151,7 +288,8 @@ fn is_origin(s: &str) -> bool {
 impl StageSettings {
     /// The settings in `item`, checked.
     pub fn from_item(item: serde_json::Value) -> Result<StageSettings, SetupError> {
-        let s: StageSettings = serde_json::from_value(item)
+        let central = CentralSettings::from_item(&item);
+        let mut s: StageSettings = serde_json::from_value(item)
             .map_err(|e| SetupError::StageSettingsInvalid(e.to_string()))?;
         let invalid = |why: &str| Err(SetupError::StageSettingsInvalid(why.to_string()));
         if !is_origin(&s.site_origin) {
@@ -170,6 +308,7 @@ impl StageSettings {
         if s.sandbox_timeout_seconds == 0 {
             return invalid("sandbox_timeout_seconds must be more than zero");
         }
+        s.central = central?;
         Ok(s)
     }
 
@@ -317,6 +456,7 @@ mod tests {
                 e2b_template_id: Some("tpl-123".to_string()),
                 e2b_domain: "e2b.app".to_string(),
                 sandbox_timeout_seconds: 1800,
+                central: None,
             }
         );
     }
@@ -488,5 +628,190 @@ mod tests {
             StageSettings::from_item(i).unwrap().site_origin,
             "https://pr-12.beta.mopm.dev"
         );
+    }
+    /// The six central attributes of a stage that is hooked in, sign-in on.
+    fn central() -> serde_json::Value {
+        json!({
+            "central_issuer_url": "https://login.example.com",
+            "central_notifications_url": "https://notify.example.com/v1",
+            "central_app_id": "app_mopm-beta",
+            "central_organization_id": "org_0123",
+            "central_notifications_app_id": "app_notifications",
+            "central_sign_in": "on"
+        })
+    }
+
+    fn with_central() -> serde_json::Value {
+        let mut i = item();
+        for (k, v) in central().as_object().unwrap() {
+            i[k] = v.clone();
+        }
+        i
+    }
+
+    const CENTRAL_ATTRIBUTES: [&str; 6] = [
+        "central_issuer_url",
+        "central_notifications_url",
+        "central_app_id",
+        "central_organization_id",
+        "central_notifications_app_id",
+        "central_sign_in",
+    ];
+
+    #[tokio::test]
+    async fn an_item_without_central_attributes_is_not_hooked_in() {
+        let s = StageSettings::load(&table(Some(item()))).await.unwrap();
+        assert_eq!(s.central, None);
+    }
+
+    #[tokio::test]
+    async fn a_full_central_block_loads_into_typed_values() {
+        let s = StageSettings::load(&table(Some(with_central())))
+            .await
+            .unwrap();
+        assert_eq!(
+            s.central,
+            Some(CentralSettings {
+                issuer_url: "https://login.example.com".to_string(),
+                notifications_url: "https://notify.example.com/v1".to_string(),
+                app_id: "app_mopm-beta".to_string(),
+                organization_id: "org_0123".to_string(),
+                notifications_app_id: "app_notifications".to_string(),
+                sign_in: CentralSignIn::On,
+            })
+        );
+        let mut i = with_central();
+        i["central_sign_in"] = json!("off");
+        assert_eq!(
+            StageSettings::from_item(i)
+                .unwrap()
+                .central
+                .unwrap()
+                .sign_in,
+            CentralSignIn::Off
+        );
+    }
+
+    #[test]
+    fn a_partial_central_block_is_refused_naming_the_missing_attribute() {
+        for missing in CENTRAL_ATTRIBUTES {
+            let mut i = with_central();
+            i.as_object_mut().unwrap().remove(missing);
+            assert_eq!(
+                refused(i),
+                format!("the stage_settings item is not valid: {missing} is missing; the central_* attributes are all six or none"),
+                "{missing}"
+            );
+        }
+        // One alone is as partial as five.
+        let mut i = item();
+        i["central_sign_in"] = json!("off");
+        assert_eq!(
+            refused(i),
+            "the stage_settings item is not valid: central_issuer_url is missing; the central_* attributes are all six or none"
+        );
+    }
+
+    #[test]
+    fn a_central_attribute_that_is_not_a_string_is_refused() {
+        for attribute in CENTRAL_ATTRIBUTES {
+            for bad in [
+                json!(1),
+                json!(true),
+                json!(null),
+                json!(["x"]),
+                json!({"S": "x"}),
+            ] {
+                let mut i = with_central();
+                i[attribute] = bad.clone();
+                assert_eq!(
+                    refused(i),
+                    format!("the stage_settings item is not valid: {attribute} is not a string"),
+                    "{attribute} {bad}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_sign_in_other_than_off_or_on_is_refused() {
+        for bad in ["", "On", "OFF", "true", "yes", "enabled", " on"] {
+            let mut i = with_central();
+            i["central_sign_in"] = json!(bad);
+            assert_eq!(
+                refused(i),
+                "the stage_settings item is not valid: central_sign_in is not off or on",
+                "{bad:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_central_url_that_is_not_https_and_a_lower_case_host_is_refused() {
+        // A label of 64 characters is one too long.
+        let long_label = format!("https://{}.example.com", "a".repeat(64));
+        for attribute in ["central_issuer_url", "central_notifications_url"] {
+            for bad in [
+                "",
+                "http://login.example.com",
+                "https://",
+                "https://login",
+                "https://Login.example.com",
+                "https://login.example.com:8443",
+                "https://u@login.example.com",
+                "https://login.example.com/a?b",
+                "https://login.example.com/#x",
+                "https://login.example.com/a b",
+                "https://-login.example.com",
+                "https://login-.example.com",
+                "https://login..example.com",
+                "https://.login.example.com",
+                "https://login.example.com.",
+                long_label.as_str(),
+                "login.example.com",
+            ] {
+                let mut i = with_central();
+                i[attribute] = json!(bad);
+                assert_eq!(
+                    refused(i),
+                    format!("the stage_settings item is not valid: {attribute} is not an https:// URL with a lower-case host and no port, user, query or fragment"),
+                    "{attribute} {bad:?}"
+                );
+            }
+            for good in [
+                "https://pr-12.login.example.com/realms/a_b-1/".to_string(),
+                format!("https://{}.example.com", "a".repeat(63)),
+            ] {
+                let mut i = with_central();
+                i[attribute] = json!(good);
+                assert!(StageSettings::from_item(i).is_ok(), "{attribute} {good}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_central_id_that_is_empty_or_has_a_space_is_refused() {
+        for attribute in [
+            "central_app_id",
+            "central_organization_id",
+            "central_notifications_app_id",
+        ] {
+            for bad in ["", "a b", " a", "a\n", "caf\u{e9}"] {
+                let mut i = with_central();
+                i[attribute] = json!(bad);
+                assert_eq!(
+                    refused(i),
+                    format!("the stage_settings item is not valid: {attribute} is not printable ASCII with no space"),
+                    "{attribute} {bad:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn other_attributes_a_newer_stack_adds_next_to_central_are_ignored() {
+        let mut i = with_central();
+        i["central_relay_url"] = json!(["not", "read"]);
+        assert!(StageSettings::from_item(i).unwrap().central.is_some());
     }
 }

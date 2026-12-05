@@ -7,7 +7,8 @@ use mopm_testing::fake_dynamo::{FakeConfig, FakeDynamo};
 use mopm_testing::memory_auth::MemoryAuthStore;
 use mopm_testing::memory_publish::MemorySecrets;
 use mopm_web::settings::{
-    parse_function_name, ConfigTable, FunctionName, SetupError, StageSettings,
+    parse_function_name, CentralSettings, CentralSignIn, ConfigTable, FunctionName, SetupError,
+    StageSettings,
 };
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -17,6 +18,10 @@ use crate::test_support::*;
 
 /// The item the API stack writes for `beta` (`service/lambda/web/tests/fixtures/stage_settings_item.json`).
 const STAGE_SETTINGS_ITEM: &str = include_str!("../../web/tests/fixtures/stage_settings_item.json");
+/// The same item for a `beta` whose configuration has a full `central` block
+/// (`service/lambda/web/tests/fixtures/stage_settings_item_central.json`).
+const STAGE_SETTINGS_ITEM_CENTRAL: &str =
+    include_str!("../../web/tests/fixtures/stage_settings_item_central.json");
 
 fn name() -> FunctionName {
     parse_function_name(Some(std::ffi::OsStr::new("mopm-beta-web-session"))).unwrap()
@@ -73,7 +78,88 @@ async fn the_item_the_stack_writes_is_read_through_dynamodb_into_exactly_its_set
             e2b_template_id: Some("tpl-abc_1".to_string()),
             e2b_domain: "e2b.example".to_string(),
             sandbox_timeout_seconds: 600,
+            central: None,
         }
+    );
+}
+
+#[tokio::test]
+async fn the_item_with_a_central_block_is_read_through_dynamodb_into_typed_central_settings() {
+    let fake = FakeDynamo::start(FakeConfig::web_session("beta"));
+    fake.seed(
+        "mopm-beta-config",
+        serde_json::from_str(STAGE_SETTINGS_ITEM_CENTRAL).unwrap(),
+    );
+    let table = DynamoConfigTable::new(
+        dynamo_client(&fake.endpoint()),
+        name().stage.table("config"),
+    );
+    let settings = StageSettings::load(&table).await.unwrap();
+    assert_eq!(
+        settings.central,
+        Some(CentralSettings {
+            issuer_url: "https://login.example.com".to_string(),
+            notifications_url: "https://notify.example.com/v1".to_string(),
+            app_id: "app_mopm-beta".to_string(),
+            organization_id: "org_0123".to_string(),
+            notifications_app_id: "app_notifications".to_string(),
+            sign_in: CentralSignIn::On,
+        })
+    );
+    // Everything else is what the item without the block gives.
+    let without: Value = serde_json::from_str(STAGE_SETTINGS_ITEM).unwrap();
+    fake.seed("mopm-beta-config", without);
+    assert_eq!(
+        StageSettings {
+            central: None,
+            ..settings
+        },
+        StageSettings::load(&table).await.unwrap()
+    );
+}
+
+#[tokio::test]
+async fn a_stage_whose_item_has_a_full_central_block_starts() {
+    let mut table = table_with_item();
+    let item = table.get_mut("stage_settings").unwrap();
+    for (k, v) in [
+        ("central_issuer_url", "https://login.example.com"),
+        ("central_notifications_url", "https://notify.example.com"),
+        ("central_app_id", "app_a"),
+        ("central_organization_id", "org_b"),
+        ("central_notifications_app_id", "app_c"),
+        ("central_sign_in", "off"),
+    ] {
+        item[k] = json!(v);
+    }
+    assert!(start(&table, &secrets_with(Some(EDGE))).await.is_ok());
+}
+
+#[tokio::test]
+async fn a_stage_whose_item_has_a_partial_central_block_or_a_bad_sign_in_does_not_start() {
+    let mut partial = table_with_item();
+    partial.get_mut("stage_settings").unwrap()["central_app_id"] = json!("app_a");
+    let err = start(&partial, &secrets_with(Some(EDGE)))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "the stage_settings item is not valid: central_issuer_url is missing; the central_* attributes are all six or none"
+    );
+    let mut bad: Value = serde_json::from_str(STAGE_SETTINGS_ITEM_CENTRAL).unwrap();
+    bad["central_sign_in"] = json!({"S": "maybe"});
+    let fake = FakeDynamo::start(FakeConfig::web_session("beta"));
+    fake.seed("mopm-beta-config", bad);
+    let table = DynamoConfigTable::new(
+        dynamo_client(&fake.endpoint()),
+        name().stage.table("config"),
+    );
+    assert_eq!(
+        start(&table, &secrets_with(Some(EDGE)))
+            .await
+            .unwrap_err()
+            .to_string(),
+        "the stage_settings item is not valid: central_sign_in is not off or on"
     );
 }
 

@@ -1,5 +1,5 @@
 {
-  "description": "MOPM_READ_ONLY=true makes health read-only without consulting the config table (the environment flag is checked first and short-circuits).",
+  "description": "MOPM_READ_ONLY=true makes health read-only without reading the switch from the config table (the environment flag is checked first and short-circuits); the cold start reads only the stage_settings item.",
   "lambda": "api",
   "env": {
     "MOPM_STAGE": "gamma",
@@ -11,6 +11,9 @@
     {
       "op": "Get",
       "table": "mopm-gamma-config",
+      "key": {
+        "key": "read_only"
+      },
       "respond": {
         "Item": {
           "key": "read_only",
@@ -43,7 +46,15 @@
     }
   ],
   "expect": {
-    "dynamo": [],
+    "dynamo": [
+      {
+        "op": "Get",
+        "table": "mopm-gamma-config",
+        "key": {
+          "key": "stage_settings"
+        }
+      }
+    ],
     "aws_http": [],
     "logs": []
   }

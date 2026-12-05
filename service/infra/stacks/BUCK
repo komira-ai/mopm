@@ -45,6 +45,7 @@ _DATA = {
     "service/lambda/fn_tutorial_sandbox/tests/fixtures/grants.json": "//service/lambda/fn_tutorial_sandbox:grants.json",
     "service/lambda/testing/tests/fixtures/web_session_grants.json": "//service/lambda/testing:web_session_grants.json",
     "service/lambda/web/tests/fixtures/stage_settings_item.json": "//service/lambda/web:stage_settings_item.json",
+    "service/lambda/web/tests/fixtures/stage_settings_item_central.json": "//service/lambda/web:stage_settings_item_central.json",
     "site/dist": "//site:dist",
     "site/src/routes.ts": "//site:routes.ts",
     "site/tools/headers.ts": "//site:headers.ts",

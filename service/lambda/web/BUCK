@@ -25,6 +25,16 @@ export_file(
     visibility = ["//service/infra/stacks:", "//service/lambda/fn_tutorial_sandbox:", "//service/lambda/fn_web_session:"],
 )
 
+# The same item for a stage whose configuration has a full `central` block (docs/design/central-login-and-notifications.md,
+# section 2): the stack's test holds its writer to it, fn_web_session's test reads it into StageSettings, and the API's test
+# (service/api/test/central-settings.test.ts) reads it into its central settings.
+export_file(
+    name = "stage_settings_item_central.json",
+    src = "tests/fixtures/stage_settings_item_central.json",
+    mode = "reference",
+    visibility = ["//service/api:", "//service/infra/stacks:", "//service/lambda/fn_web_session:"],
+)
+
 # This package's files, for //:hygiene (a package boundary hides them from the root package's glob).
 filegroup(
     name = "lint_files",

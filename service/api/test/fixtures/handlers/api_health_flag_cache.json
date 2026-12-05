@@ -1,5 +1,5 @@
 {
-  "description": "A read of the switch is reused for under five seconds: invocations at 0 s and 4 s read the table once, the one at 6 s reads it again.",
+  "description": "A read of the switch is reused for under five seconds: invocations at 0 s and 4 s read the switch once, the one at 6 s reads it again.",
   "lambda": "api",
   "env": {
     "MOPM_STAGE": "beta"
@@ -8,6 +8,9 @@
     {
       "op": "Get",
       "table": "mopm-beta-config",
+      "key": {
+        "key": "read_only"
+      },
       "respond": {
         "Item": {
           "key": "read_only",
@@ -77,6 +80,13 @@
   ],
   "expect": {
     "dynamo": [
+      {
+        "op": "Get",
+        "table": "mopm-beta-config",
+        "key": {
+          "key": "stage_settings"
+        }
+      },
       {
         "op": "Get",
         "table": "mopm-beta-config",

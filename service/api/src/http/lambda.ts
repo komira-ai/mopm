@@ -16,6 +16,8 @@ import {
   TokenService,
 } from '../auth';
 import { DynamoStore, tablesFor, type DocClient } from '../dynamo-store';
+import { readCentral, type Central } from '../central-settings';
+import { publishTablesFor } from '../publish/dynamo-publish-store';
 import { documentClient, flagsFor, namespaceAccessFor, publishApiFor, stageOf } from '../publish/wiring';
 import { TokenServiceV2 } from '../auth/tokens-v2';
 import type { Store } from '../store';
@@ -39,6 +41,8 @@ interface Configured {
   deps: RouterDeps;
   flags: Flags;
   envReadOnly: boolean;
+  /** The stage's central settings, read from the `stage_settings` item at the cold start. Nothing acts on them yet. */
+  central: Central;
 }
 
 let configured: Configured | undefined;
@@ -128,7 +132,12 @@ export function configureV2(stage: Stage, doc: DocClient, env: NodeJS.ProcessEnv
   };
 }
 
-function configure(): Configured {
+/**
+ * The cold start: everything from the environment first, so a refused environment is refused before any read; then the
+ * `stage_settings` item's central settings (src/central-settings.ts), whose malformed or partial block, or failed read,
+ * fails the start. A failed start is not kept: the next invocation starts again.
+ */
+async function configure(): Promise<Configured> {
   const stage = stageOf(process.env) as Stage;
   const doc = documentClient();
   const flags = flagsFor(process.env, doc, stage);
@@ -152,11 +161,12 @@ function configure(): Configured {
     },
     flags,
     envReadOnly,
+    central: await readCentral(doc, publishTablesFor(stage).config),
   };
 }
 
 export const handler = async (event: GatewayEvent) => {
-  configured ??= configure();
+  configured ??= await configure();
   const c = configured;
   // /health reports the switch. If it cannot be read, health still answers, with the deployment's own value.
   let readOnly = c.envReadOnly;

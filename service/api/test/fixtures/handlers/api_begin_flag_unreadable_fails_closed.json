@@ -1,5 +1,5 @@
 {
-  "description": "If the switch cannot be read, health-style fallback does not apply to writers: begin-upload is 503 unavailable. The table is read twice (a failed read is not cached) and each side logs its own error line.",
+  "description": "If the switch cannot be read, health-style fallback does not apply to writers: begin-upload is 503 unavailable. The switch is read twice (a failed read is not cached) and each side logs its own error line.",
   "lambda": "api",
   "env": {
     "MOPM_STAGE": "beta",
@@ -10,6 +10,9 @@
     {
       "op": "Get",
       "table": "mopm-beta-config",
+      "key": {
+        "key": "read_only"
+      },
       "throw": "ThrottlingException",
       "message": "Rate exceeded"
     }
@@ -32,6 +35,13 @@
   ],
   "expect": {
     "dynamo": [
+      {
+        "op": "Get",
+        "table": "mopm-beta-config",
+        "key": {
+          "key": "stage_settings"
+        }
+      },
       {
         "op": "Get",
         "table": "mopm-beta-config",
