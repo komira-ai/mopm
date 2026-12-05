@@ -120,6 +120,12 @@ jobs:
       - name: mopm build of a package's targets and its path dependencies, against the real mojo (build-targets)
         if: ${{ !cancelled() }}
         run: zig build test-build-targets -Dmojo-env=tests/mojo_env/.mopm/env
+      # A -D on a program's mojo build, read in a library precompiled to a .mojoc with no define: in a function body, in a
+      # module-level comptime, and in a generic function with comptime asserts (tests/drivers/define_reach_test.zig; the farm
+      # runs it as //:define_reach_mojo).
+      - name: where a -D define reaches a precompiled library, against the real mojo (define-reach)
+        if: ${{ !cancelled() }}
+        run: zig build test-define-reach -Dmojo-env=tests/mojo_env/.mopm/env
 
   registry-build:
     name: build cli and fake registry (${{ matrix.os }})

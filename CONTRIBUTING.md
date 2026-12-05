@@ -87,10 +87,14 @@ Two builds describe the same program, and both stay.
   and each program of `[targets]`, and a program (by file or by target) can import the package's path dependencies, including a path
   dependency of a path dependency. With a stand-in compiler that logs its command lines it checks what mopm asked the compiler for
   (a pull request); `//:build_targets_mojo` is the same file with the real Mojo 1.0.0 and checks the program's output (beta tier).
+  `//:define_reach_mojo` (beta tier only) shows where a `-D` given to a program's `mojo build` takes effect in a library
+  precompiled to a `.mojoc` with no define (fixture `tests/e2e/define_reach`, real Mojo 1.0.0): a read in a function body sees
+  the program's value, a module-level `comptime` read keeps the precompile's answer, and a generic function's
+  `comptime assert`s fail the program's build, not the library's precompile.
   The same drivers run natively on the GitHub runners (Linux x86_64, Linux
   aarch64, macOS arm64) from `ci.yml`: `zig build test-autolink`,
-  `test-discovery`, `test-supervisor`, `test-flaky`, `test-native-workspace` and `test-build-targets` (`test-e2e` runs all
-  six) with `-Dmojo-env=tests/mojo_env/.mopm/env`, the environment `mopm sync --locked` makes in `tests/mojo_env` (mojo
+  `test-discovery`, `test-supervisor`, `test-flaky`, `test-native-workspace`, `test-build-targets` and `test-define-reach`
+  (`test-e2e` runs them all) with `-Dmojo-env=tests/mojo_env/.mopm/env`, the environment `mopm sync --locked` makes in `tests/mojo_env` (mojo
   1.0.0, no pixi), and the system C compiler.
   The pinned compiler closure has no lldb, so `mojo repl` cannot run there and
   the REPL checks print `SKIP` (they run if the toolchain gains
