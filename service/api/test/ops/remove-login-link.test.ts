@@ -15,7 +15,7 @@ const LINKED_AT = '2026-11-01T10:00:00.000Z';
 const ARGS: RemoveLinkArgs = { stage: 'beta', login: P, by: 'operator-a' };
 
 const rig = async (linked = true) => {
-  const doc = new FakeAuthDoc({ pageSize: 2 });
+  const doc = new FakeAuthDoc({ pageSize: 2, stage: 'beta' });
   const store = new DynamoAuthStore(doc, authTablesFor('beta'));
   await store.upsertUser(7, 'user7', '2026-10-01T00:00:00.000Z', true);
   if (linked) await store.linkLogin(P, 7, LINKED_AT);

@@ -4,7 +4,7 @@
 //! TypeScript adapter does (`service/api/test/auth-login-links.test.ts`).
 
 use mopm_ports::auth::AuthStore;
-use mopm_testing::fake_dynamo::FakeConfig;
+use mopm_testing::fake_dynamo::{FakeConfig, Grants};
 use serde_json::{json, Value};
 
 use crate::dynamo_specifics::{auth_rig, lambda_grants};
@@ -99,4 +99,34 @@ async fn a_sign_in_reads_the_users_row_strongly_consistent() {
         .collect();
     assert_eq!(gets.len(), 1);
     assert_eq!(gets[0].body["ConsistentRead"], json!(true));
+}
+
+fn users_grant(actions: &str) -> FakeConfig {
+    let grants = format!(r#"{{"users": {{"actions": [{actions}]}}}}"#);
+    FakeConfig::registry("t").with_grants("mopm-t-", Grants::parse(&grants).unwrap())
+}
+
+#[tokio::test]
+async fn a_sign_in_whose_read_is_refused_is_an_error_and_writes_nothing() {
+    let (s, fake) = auth_rig(users_grant(r#""dynamodb:PutItem""#));
+    assert!(s.upsert_user(7, "octocat", T0, None).await.is_err());
+    assert!(fake.dump("mopm-t-users").is_empty());
+}
+
+#[tokio::test]
+async fn a_sign_in_over_a_row_that_is_not_a_user_record_is_an_error_and_writes_nothing() {
+    let (s, fake) = auth_rig(FakeConfig::registry("t"));
+    let broken = json!({"github_id": {"S": "7"}, "github_id_num": {"N": "7"}, "login": {"S": P}});
+    fake.seed("mopm-t-users", broken.clone());
+    assert!(s.upsert_user(7, "octocat", T1, None).await.is_err());
+    assert_eq!(fake.dump("mopm-t-users"), vec![broken]);
+}
+
+#[tokio::test]
+async fn a_sign_in_whose_write_is_refused_is_an_error_and_keeps_the_row() {
+    let (s, fake) = auth_rig(users_grant(r#""dynamodb:GetItem""#));
+    let row = user_row(json!({"login": {"S": P}}));
+    fake.seed("mopm-t-users", row.clone());
+    assert!(s.upsert_user(7, "renamed", T1, None).await.is_err());
+    assert_eq!(fake.dump("mopm-t-users"), vec![row]);
 }
