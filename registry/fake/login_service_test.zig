@@ -175,7 +175,7 @@ test "an unlinked person gets a link code, approving it links the account, and t
     try std.testing.expect(approved.value.object.get("fresh_until") != null);
     try std.testing.expectEqual(14 * st.day, sessionSecs(&nx, approved));
     // A repeat poll of the approved row answers the same session.
-    try std.testing.expectEqualStrings(str(approved.value, "token"), str(try poll(&nx, first.started), "token"));
+    try std.testing.expectEqualStrings(str(approved.value, "token"), str((try poll(&nx, first.started)).value, "token"));
     // The session is the account's: its user namespace exists, as after any login.
     try std.testing.expect(nx.state.namespaceByName("alice") != null);
 

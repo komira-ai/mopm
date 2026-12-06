@@ -38,7 +38,7 @@ function world() {
 
 async function startWith(central: Central) {
   const w = world();
-  const auth = configureAuth('beta', new FakeAuthDoc({}), ENV, SECRET, () => central, w.fetchFn)!;
+  const auth = configureAuth('beta', new FakeAuthDoc({ stage: 'beta' }), ENV, SECRET, () => central, w.fetchFn)!;
   const spy = jest.spyOn(console, 'log').mockImplementation(() => undefined);
   try {
     const s = await (await auth.devices()).start({ client: 'mopm 0.1.0', sign_in: ['login_service'] });
@@ -66,7 +66,7 @@ describe('configureAuth with the stage central settings', () => {
   test('the central settings are read when the device login is first built, not when the wiring is made', async () => {
     let central: Central = NOT_HOOKED_IN;
     const w = world();
-    const auth = configureAuth('beta', new FakeAuthDoc({}), ENV, SECRET, () => central, w.fetchFn)!;
+    const auth = configureAuth('beta', new FakeAuthDoc({ stage: 'beta' }), ENV, SECRET, () => central, w.fetchFn)!;
     central = { hookedIn: true, settings: settings('on') };
     const spy = jest.spyOn(console, 'log').mockImplementation(() => undefined);
     try {

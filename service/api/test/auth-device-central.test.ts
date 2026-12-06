@@ -514,19 +514,20 @@ describe('an error that is not the login service or GitHub being unavailable is 
 });
 
 describe('a failure after redemption ends the row with denied login_unavailable', () => {
-  const failures: Array<[string, Partial<FakeLoginServiceState>, { githubDown?: boolean }?]> = [
-    ['the identity token route answers 503', { identity: () => ({ status: 503, body: {} }) }],
-    ['the identity token route refuses (404)', { identity: () => ({ status: 404, body: { error: 'no_such_app' } }) }],
-    ['the identity token route gives no reply in 10 seconds', { identity: () => 'silent' }],
-    ['the identity token has the wrong aud', { identity: (c) => ({ status: 200, body: { token: identityToken(KEY, goodIdentityClaims(c, { aud: 'app_other' })) } }) }],
-    ['the key set cannot be read', { keySet: { status: 500, body: {} } }],
+  // Every row has all three members: jest passes a `done` callback in place of a member a row leaves out.
+  const failures: Array<[string, Partial<FakeLoginServiceState>, { githubDown?: boolean }]> = [
+    ['the identity token route answers 503', { identity: () => ({ status: 503, body: {} }) }, {}],
+    ['the identity token route refuses (404)', { identity: () => ({ status: 404, body: { error: 'no_such_app' } }) }, {}],
+    ['the identity token route gives no reply in 10 seconds', { identity: () => 'silent' }, {}],
+    ['the identity token has the wrong aud', { identity: (c) => ({ status: 200, body: { token: identityToken(KEY, goodIdentityClaims(c, { aud: 'app_other' })) } }) }, {}],
+    ['the key set cannot be read', { keySet: { status: 500, body: {} } }, {}],
     ["GitHub's device flow cannot start for an unlinked person", {}, { githubDown: true }],
   ];
 
   test.each(failures)('%s', async (_name, ls, o) => {
     const r = setup({ ls });
     // GitHub down: every GitHub call answers 502 (setup's fetch reads the fake's fetchFn at each call).
-    if (o?.githubDown) r.gh.fetchFn = async () => ({ ok: false, status: 502, json: async () => ({}) });
+    if (o.githubDown) r.gh.fetchFn = async () => ({ ok: false, status: 502, json: async () => ({}) });
     const code = await startCentral(r);
     expect(await r.login.poll({ device_code: code })).toEqual({ status: 'denied', reason: 'login_unavailable' });
     expect((await err(r.login.poll({ device_code: code }))).code).toBe('device_code_unknown');
