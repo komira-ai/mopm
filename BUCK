@@ -420,7 +420,7 @@ _COMPAT_DATA.update({"registry/fake/{}.zig".format(n): "registry/fake/{}.zig".fo
 _COMPAT_DATA.update({"src/cli/{}.zig".format(n): "src/cli/{}.zig".format(n) for n in _PREV_CLI_LIVE})
 _COMPAT_DATA["service/api/test/fixtures"] = "//service/api:request_goldens"
 
-zig_test(  # buck-only: the v0.0.104 client against this registry and this client against the v0.0.104 registry, both in process; the request bodies shared with the TypeScript registry's tests
+zig_test(  # buck-only: the v0.0.104 client against this registry and this client against the v0.0.104 registry, in process, and the v0.0.104 login as a program against the fake registry; the request bodies shared with the TypeScript registry's tests
     name = "compat_v0_0_104",
     src = "tests/drivers/compat_v0_0_104_test.zig",
     imports = [

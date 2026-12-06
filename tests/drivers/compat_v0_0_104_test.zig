@@ -1,5 +1,5 @@
 //! The previous release (v0.0.104, d0b9020) and this code, each way. Publishing runs in one process: no socket, no child process.
-//! Signing in (the last tests) runs the previous release's `login` as a program, because that function is private to its file and
+//! Signing in, the previous release's side (three of the last four tests), runs its `login` as a program, because that function is private to its file and
 //! reaches only the real network and the real standard streams: `:prev_mopm_account` (tests/compat/prev_account.zig) calls the
 //! release's `main` unchanged, against the fake registry or a stand-in on a loopback port picked by the system.
 //!
@@ -493,7 +493,7 @@ test "the previous release signs in through GitHub against a registry whose stag
         _ = try fake.control(a, "/central", central);
 
         // The registry's answers to the release's own start body are GitHub's flow, member for member.
-        try std.testing.expectEqual(@as(?[]const u8, null), try githubFlowProblem(a, fake, prev_start_body));
+        try std.testing.expectEqualStrings("(no difference)", (try githubFlowProblem(a, fake, prev_start_body)) orelse "(no difference)");
 
         // The release's `login`, as a person runs it: it prints GitHub's page and a code; the person approves the code at GitHub.
         const conf = try h.join(a, &.{ work, name, "conf" });
@@ -535,31 +535,45 @@ test "a registry that runs the login service's flow for a start is caught by the
     try std.testing.expectEqualStrings(want, (try githubFlowProblem(a, fake, asks)) orelse "(no difference)");
     // With central_sign_in off the same start is GitHub's flow.
     _ = try fake.control(a, "/central", "{\"sign_in\":false}");
-    try std.testing.expectEqual(@as(?[]const u8, null), try githubFlowProblem(a, fake, asks));
+    try std.testing.expectEqualStrings("(no difference)", (try githubFlowProblem(a, fake, asks)) orelse "(no difference)");
 }
 
 /// A stand-in for a later registry that denies every login with a `reason`: its config.json (naming itself), a start of GitHub's
-/// shape (user code `ABCD-1234`, interval 1 second), and `poll_body` to every poll. Served on a loopback port from a thread that lives
-/// until the process ends.
+/// shape (user code `ABCD-1234`, interval 1 second), and `poll_body` to every poll. Served on a loopback port from a thread until
+/// `stop`.
 const Denier = struct {
     server: std.net.Server,
     base: []const u8,
     poll_body: []const u8,
     polls: std.atomic.Value(u32) = std.atomic.Value(u32).init(0),
+    stopping: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
+    thread: ?std.Thread = null,
 
+    /// `a` must outlive `stop`.
     fn start(a: Allocator, poll_body: []const u8) !*Denier {
         const addr = try std.net.Address.parseIp("127.0.0.1", 0);
         const d = try a.create(Denier);
         d.* = .{ .server = try addr.listen(.{ .reuse_address = true }), .base = "", .poll_body = poll_body };
         d.base = try h.fmt(a, "http://127.0.0.1:{d}", .{d.server.listen_address.getPort()});
-        const thread = try std.Thread.spawn(.{}, serve, .{d});
-        thread.detach();
+        d.thread = try std.Thread.spawn(.{}, serve, .{d});
         return d;
+    }
+
+    /// Ends the thread (a connection of its own wakes its accept) and closes the port.
+    fn stop(d: *Denier) void {
+        d.stopping.store(true, .release);
+        if (std.net.tcpConnectToAddress(d.server.listen_address)) |c| c.close() else |_| {}
+        if (d.thread) |t| t.join();
+        d.server.deinit();
     }
 
     fn serve(d: *Denier) void {
         while (true) {
             const conn = d.server.accept() catch return;
+            if (d.stopping.load(.acquire)) {
+                conn.stream.close();
+                return;
+            }
             d.answer(conn) catch {};
             conn.stream.close();
         }
@@ -572,8 +586,9 @@ const Denier = struct {
         var buf: [8192]u8 = undefined;
         var http = std.http.Server.init(conn, &buf);
         var req = try http.receiveHead();
+        // The head lives in `buf`, which reading the body may reuse: keep the target first.
+        const target = try a.dupe(u8, req.head.target);
         if (req.head.content_length != null) _ = try (try req.reader()).readAllAlloc(a, 1 << 20);
-        const target = req.head.target;
         var status: std.http.Status = .ok;
         const body = if (std.mem.eql(u8, target, "/index/config.json"))
             try h.fmt(a, "{{\"api_url\":\"{s}/api/v1\",\"api_v2_url\":\"{s}/api/v2\",\"channel_url\":\"{s}/channel/\",\"index_version\":1,\"index_versions\":[1,2],\"min_cli_version\":\"0.0.1\",\"read_only\":false,\"stage\":\"beta\"}}", .{ d.base, d.base, d.base })
@@ -614,6 +629,7 @@ test "the previous release, given a denied with a reason it does not know, print
     };
     for (reasons, 0..) |reason, i| {
         const d = try Denier.start(a, try h.fmt(a, "{{\"status\":\"denied\",\"reason\":{s}}}", .{reason}));
+        defer d.stop();
         const conf = try h.join(a, &.{ work, try h.fmt(a, "conf{d}", .{i}) });
         var login = try startPrevLogin(a, d.base, conf);
         const ran = try finishPrevLogin(a, &login);
