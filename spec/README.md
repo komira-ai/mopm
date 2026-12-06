@@ -8,6 +8,7 @@ contract. Nothing here describes the registry's internals.
 | file | what it fixes |
 |---|---|
 | `mopm-toml.md` | the `mopm.toml` manifest authors write (draft) |
+| `build-settings.md` | the build setting (`[build]`, `--runs-on`, `--host`): each input with the `-D` defines mopm passes to a program's or a test's compile, or the message it refuses with |
 | `package-metadata.schema.json` | `<name>.mopm.json`, embedded in every package |
 | `api/openapi.yaml` | the HTTP API under `/api/v1`: login, tokens, publish, yank, owners, packages, search, health; the error catalogue; auth schemes; the additive-only versioning rule |
 | `api/mopm/registry/v2/*.proto` | the source of the HTTP API under `/api/v2`: every operation, its messages, the error codes and catalogue, and the HTTP mapping (`google.api.http`); `options.proto` says how the JSON and the OpenAPI keywords follow from them |

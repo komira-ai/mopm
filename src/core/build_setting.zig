@@ -39,30 +39,86 @@ pub const Resolved = union(enum) {
 /// The setting of a compile on `os`, from the manifest's `[build]` (null: none, or a command that reads no manifest)
 /// and the flags.
 pub fn resolve(arena: Allocator, from_manifest: ?Setting, flags: Flags, os: mojo_cmd.Os, use: Use) Allocator.Error!Resolved {
-    _ = arena;
-    _ = from_manifest;
-    _ = flags;
-    _ = os;
-    _ = use;
-    return .{ .ok = null };
+    var runs_on: ?manifest.RunsOn = null;
+    var host: ?manifest.Host = null;
+    var from_flag = false;
+    if (flags.runs_on) |text| {
+        runs_on = manifest.RunsOn.fromSpelling(text) orelse return refuse(arena, "--runs-on {s}: \"{s}\" is not a place mopm knows; use \"aws-lambda\", \"cloud-run\" or \"machine\"", .{ text, text });
+        from_flag = true;
+    } else if (from_manifest) |b| {
+        runs_on = b.runs_on;
+        host = b.host;
+    }
+    if (flags.host) |text| {
+        const h = std.meta.stringToEnum(manifest.Host, text) orelse return refuse(arena, "--host {s}: \"{s}\" is not a host mopm knows; use \"shared\" or \"owned\"", .{ text, text });
+        const place = runs_on orelse return refuse(arena, "--host {s}: host is only for runs-on = \"machine\"; this build names no place (pass --runs-on machine)", .{text});
+        if (place != .machine) return refuse(arena, "--host {s}: host is only for runs-on = \"machine\"; this build runs on \"{s}\"", .{ text, place.spelling() });
+        host = h;
+    }
+    const r = runs_on orelse return .{ .ok = null };
+    // Only `--runs-on machine` can get here without a host: the manifest refuses `machine` with none.
+    if (r == .machine and host == null) return refuse(arena, "--runs-on machine: runs-on = \"machine\" needs --host shared or --host owned", .{});
+    if (use == .program and os == .macos and r != .machine) {
+        const where = if (from_flag)
+            try std.fmt.allocPrint(arena, "--runs-on {s}", .{r.spelling()})
+        else
+            try std.fmt.allocPrint(arena, "mopm.toml: [build] runs-on = \"{s}\"", .{r.spelling()});
+        return refuse(arena, "{s}: {s} runs Linux programs; build this on Linux (linux-64 or linux-aarch64)", .{ where, placeName(r) });
+    }
+    return .{ .ok = .{ .runs_on = r, .host = host } };
 }
 
+fn refuse(arena: Allocator, comptime fmt: []const u8, args: anytype) Allocator.Error!Resolved {
+    return .{ .refused = try std.fmt.allocPrint(arena, fmt, args) };
+}
+
+/// The place as a person names it, for a message.
+fn placeName(r: manifest.RunsOn) []const u8 {
+    return switch (r) {
+        .aws_lambda => "AWS Lambda",
+        .cloud_run => "Cloud Run",
+        .machine => "a machine",
+    };
+}
+
+/// The compiler arguments of the setting: `-D MOPM_RUNS_ON=<place>`, then `-D MOPM_HOST=<host>` for a machine; none
+/// for no setting.
 pub fn defines(arena: Allocator, setting: ?Setting) Allocator.Error![]const []const u8 {
-    _ = arena;
-    _ = setting;
-    return &.{};
-}
-
-pub fn testFlags(arena: Allocator, setting_defines: []const []const u8, opt_level: u8) Allocator.Error![]const []const u8 {
-    _ = setting_defines;
+    const s = setting orelse return &.{};
     var out = std.ArrayList([]const u8).init(arena);
-    try out.appendSlice(&.{ "-D", "ASSERT=all", "--optimization-level", try std.fmt.allocPrint(arena, "{d}", .{opt_level}) });
+    try out.appendSlice(&.{ "-D", try std.fmt.allocPrint(arena, "MOPM_RUNS_ON={s}", .{s.runs_on.spelling()}) });
+    if (s.host) |h| try out.appendSlice(&.{ "-D", try std.fmt.allocPrint(arena, "MOPM_HOST={s}", .{@tagName(h)}) });
     return out.toOwnedSlice();
 }
 
+/// The compiler flags of a test's `mojo build`, in the order docs/design/build-settings.md (section 2) fixes:
+/// `-D ASSERT=all`, the setting's defines right after it, then `--optimization-level <level>`.
+pub fn testFlags(arena: Allocator, setting_defines: []const []const u8, opt_level: u8) Allocator.Error![]const []const u8 {
+    var out = std.ArrayList([]const u8).init(arena);
+    try out.appendSlice(&.{ "-D", "ASSERT=all" });
+    try out.appendSlice(setting_defines);
+    try out.appendSlice(&.{ "--optimization-level", try std.fmt.allocPrint(arena, "{d}", .{opt_level}) });
+    return out.toOwnedSlice();
+}
+
+/// The setting of the tests under the package directory `dir`: its `mopm.toml`'s `[build]` (none when the directory
+/// has no `mopm.toml`) under `flags`. A manifest that cannot be read or is refused is refused here, naming the file, when
+/// a flag is given; with no flag it counts as no setting, so a run without the flags reads the manifest and never stops on
+/// it (`mopm test` did not read it before the setting).
 pub fn resolveDir(arena: Allocator, dir: []const u8, flags: Flags, os: mojo_cmd.Os, use: Use) Allocator.Error!Resolved {
-    _ = dir;
-    return resolve(arena, null, flags, os, use);
+    const flagged = flags.runs_on != null or flags.host != null;
+    const path = try std.fs.path.join(arena, &.{ dir, "mopm.toml" });
+    const src = std.fs.cwd().readFileAlloc(arena, path, 1 << 20) catch |e| switch (e) {
+        error.FileNotFound => return resolve(arena, null, flags, os, use),
+        error.OutOfMemory => return error.OutOfMemory,
+        else => return if (flagged) refuse(arena, "{s}: {s}", .{ path, @errorName(e) }) else .{ .ok = null },
+    };
+    var diag: manifest.Diagnostic = .{};
+    const m = manifest.parse(arena, src, &diag) catch |e| switch (e) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => return if (flagged) refuse(arena, "{s}:{d}:{d}: {s}", .{ path, diag.pos.line, diag.pos.col, diag.message }) else .{ .ok = null },
+    };
+    return resolve(arena, m.build, flags, os, use);
 }
 
 // ---------------------------------------------------------------- tests

@@ -101,6 +101,7 @@ pub fn steps(arena: Allocator, in: Inputs, plan: link_planner.Plan) Allocator.Er
                 .os = in.os,
                 .file = bin.path,
                 .out = dest,
+                .flags = in.defines,
                 .include_dirs = dirs.items,
             }, plan),
         });

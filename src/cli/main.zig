@@ -324,6 +324,14 @@ pub fn parseOpts(arena: std.mem.Allocator, tool: mojo_cmd.Tool, args: []const []
             const n = std.fmt.parseInt(u8, v, 10) catch 255;
             if (n > 3) return .{ .usage = try std.fmt.allocPrint(arena, "--opt-level takes 0 to 3, not '{s}'", .{v}) };
             o.opt_level = n;
+        } else if (tool != .repl and isOpt(arg, "--runs-on")) {
+            const v = optValue(args, &i, "--runs-on").?;
+            if (v.len == 0) return .{ .usage = "--runs-on needs a place: aws-lambda, cloud-run or machine" };
+            o.setting.runs_on = v;
+        } else if (tool != .repl and isOpt(arg, "--host")) {
+            const v = optValue(args, &i, "--host").?;
+            if (v.len == 0) return .{ .usage = "--host needs shared or owned" };
+            o.setting.host = v;
         } else if (tool == .run and isOpt(arg, "--bin")) {
             const v = optValue(args, &i, "--bin").?;
             if (v.len == 0) return .{ .usage = "--bin needs <package>:<program>" };
