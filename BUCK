@@ -58,6 +58,7 @@ _DOTFILES = [
 # is the working directory of the action. Directory globs, so a new fixture is
 # picked up without an edit here.
 _UNIT_DATA = glob([
+    "spec/build-settings.md",
     "tests/contract/examples/**",
     "tests/discovery/**",
     "tests/fixtures/**",

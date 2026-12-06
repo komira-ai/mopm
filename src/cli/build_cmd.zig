@@ -20,6 +20,10 @@
 //!
 //! Before it starts a compiler, `mopm build` with no program refuses a library source that reads the build setting
 //! (`MOPM_RUNS_ON`, `MOPM_HOST`), unless `[targets] lib` says `entry = true` (src/core/setting_reads.zig).
+//!
+//! The build setting (`[build]` of mopm.toml under `--runs-on` and `--host`, src/core/build_setting.zig) becomes the
+//! defines `-D MOPM_RUNS_ON=<place>` and, on a machine, `-D MOPM_HOST=<host>`: the first flags of each program's `mojo
+//! build`, and never on the library's `mojo precompile`. With no setting there are none (spec/build-settings.md).
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -53,6 +57,9 @@ pub const Inputs = struct {
     /// The import directories of the path dependencies.
     dep_dirs: []const []const u8,
     out_dir: []const u8,
+    /// The build setting's defines (src/core/build_setting.zig): the first flags of each program's `mojo build`, none
+    /// on the library's `mojo precompile`.
+    defines: []const []const u8 = &.{},
 };
 
 fn contains(list: []const []const u8, s: []const u8) bool {
@@ -141,6 +148,8 @@ pub const Options = struct {
     os: mojo_cmd.Os,
     print_cmd: bool = false,
     out_dir: []const u8 = default_out_dir,
+    /// `--runs-on`, `--host`: over the manifest's `[build]`.
+    setting: core.build_setting.Flags = .{},
 };
 
 fn getEnv(arena: Allocator, key: []const u8) ?[]const u8 {
@@ -172,6 +181,13 @@ pub fn run(arena: Allocator, o: Options) u8 {
         err.print("mopm build: {s}\n", .{why}) catch {};
         return 1;
     }
+    const setting = switch (core.build_setting.resolve(arena, project.m.build, o.setting, o.os, .program) catch return 1) {
+        .ok => |s| s,
+        .refused => |why| {
+            err.print("mopm build: {s}\n", .{why}) catch {};
+            return 1;
+        },
+    };
     const tc = switch (core.autolink.prepare(arena, .build, o.prefix, getEnv(arena, "CONDA_PREFIX"), getEnv(arena, "MODULAR_HOME")) catch return 1) {
         .ok => |v| v,
         .refused => |msgs| {
@@ -191,6 +207,7 @@ pub fn run(arena: Allocator, o: Options) u8 {
         .os = o.os,
         .dep_dirs = dep_dirs,
         .out_dir = o.out_dir,
+        .defines = core.build_setting.defines(arena, setting) catch return 1,
     }, tc.plan) catch return 1;
 
     if (o.print_cmd) {
@@ -364,4 +381,71 @@ test "libraryRefusal: a library source that reads MOPM_RUNS_ON is refused with t
     // A library path that is a file cannot be read as a directory: refused, naming it.
     try tmp.dir.writeFile("src/file", "not a directory");
     try std.testing.expectEqualStrings("cannot read the library src/file: NotDir", (try libraryRefusal(a, dir, .{ .lib = "src/file" })).?);
+}
+
+test "steps: the build setting's defines are the first flags of each program's mojo build, and the library gets none" {
+    var t = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer t.deinit();
+    const a = t.allocator();
+    const list = try steps(a, .{
+        .package = "app",
+        .targets = .{ .lib = "src/app", .bins = &.{ .{ .name = "app", .path = "src/main.mojo" }, .{ .name = "tool", .path = "src/tool.mojo" } } },
+        .prefix = "/e",
+        .os = .linux,
+        .dep_dirs = &.{"/w/greet/src"},
+        .out_dir = "target/build",
+        .defines = try core.build_setting.defines(a, .{ .runs_on = .machine, .host = .owned }),
+    }, try link_planner.plan(a, &.{}));
+    try std.testing.expectEqual(@as(usize, 3), list.len);
+    // The library's precompile is the same for every setting: no define.
+    try expectArgv(&.{ "/e/bin/mojo", "precompile", "-I", "/w/greet/src", "src/app", "-o", "target/build/app.mojoc" }, list[0].cmd.argv);
+    // Each program: the defines right after `build`, then -I and the rest as before.
+    try expectArgv(&.{
+        "/e/bin/mojo",   "build",
+        "-D",            "MOPM_RUNS_ON=machine",
+        "-D",            "MOPM_HOST=owned",
+        "-I",            "/w/greet/src",
+        "-I",            "src",
+        "-Xlinker",      "-rpath",
+        "-Xlinker",      "/e/lib",
+        "-o",            "target/build/app",
+        "src/main.mojo",
+    }, list[1].cmd.argv);
+    try expectArgv(&.{ "/e/bin/mojo", "build", "-D", "MOPM_RUNS_ON=machine", "-D", "MOPM_HOST=owned", "-I", "/w/greet/src", "-I", "src", "-Xlinker", "-rpath", "-Xlinker", "/e/lib", "-o", "target/build/tool", "src/tool.mojo" }, list[2].cmd.argv);
+
+    // Off a machine there is no MOPM_HOST; a program-only package has the define too.
+    const lambda = try steps(a, .{
+        .package = "p",
+        .targets = .{ .bins = &.{.{ .name = "p", .path = "main.mojo" }} },
+        .prefix = "/e",
+        .os = .macos,
+        .dep_dirs = &.{},
+        .out_dir = "o",
+        .defines = try core.build_setting.defines(a, .{ .runs_on = .aws_lambda }),
+    }, try link_planner.plan(a, &.{}));
+    try expectArgv(&.{ "/e/bin/mojo", "build", "-D", "MOPM_RUNS_ON=aws-lambda", "-Xlinker", "-rpath", "-Xlinker", "/e/lib", "-o", "o/p", "main.mojo" }, lambda[0].cmd.argv);
+}
+
+test "steps: with no setting the commands are those of a package without [build], word for word" {
+    var t = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer t.deinit();
+    const a = t.allocator();
+    const in = Inputs{
+        .package = "app",
+        .targets = .{ .lib = "src/app", .bins = &.{.{ .name = "app", .path = "src/main.mojo" }} },
+        .prefix = "/e",
+        .os = .linux,
+        .dep_dirs = &.{"/w/greet/src"},
+        .out_dir = "target/build",
+    };
+    const plan = try link_planner.plan(a, &.{});
+    var resolved = in;
+    resolved.defines = try core.build_setting.defines(a, null);
+    const before = try steps(a, in, plan);
+    const after = try steps(a, resolved, plan);
+    try std.testing.expectEqual(before.len, after.len);
+    for (before, after) |b, x| try expectArgv(b.cmd.argv, x.cmd.argv);
+    for (after) |s| {
+        for (s.cmd.argv) |arg| try std.testing.expect(std.mem.indexOf(u8, arg, "MOPM_") == null);
+    }
 }

@@ -1,0 +1,1 @@
+mopm build: --runs-on cloud-run: Cloud Run runs Linux programs; build this on Linux (linux-64 or linux-aarch64)

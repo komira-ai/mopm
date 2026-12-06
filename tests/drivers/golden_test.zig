@@ -219,6 +219,13 @@ test "golden files: link-plan, metadata, new and init, build, run, repl, test --
         try c.cmd(try std.fmt.allocPrint(a, "{s}/cxx build", .{os}), try std.fmt.allocPrint(a, "tests/golden/cmd/{s}/cxx.build.txt", .{os}), 0, &.{ "build", "hello.mojo", "-o", "hello", "--prefix", try std.fmt.allocPrint(a, "tests/fixtures/env/{s}/cxx", .{os}), "--os", os, "--print-cmd" }, .{});
     }
 
+    // The build setting of a program named on the command line, from the flags: the defines are the first flags after
+    // `build` and after `run` (before run's --optimization-level); a place that runs Linux programs is refused for macOS
+    // before any environment is read. With no flag the goldens above hold, word for word.
+    try c.cmd("linux/chain build --runs-on machine --host owned", "tests/golden/cmd/linux/chain.build_setting.txt", 0, &.{ "build", "hello.mojo", "-o", "hello", "--prefix", "tests/fixtures/env/linux/chain", "--os", "linux", "--runs-on", "machine", "--host=owned", "--print-cmd" }, .{});
+    try c.cmd("linux/chain run --runs-on aws-lambda --opt-level 2", "tests/golden/cmd/linux/chain.run_setting.txt", 0, &.{ "run", "hello.mojo", "--prefix", "tests/fixtures/env/linux/chain", "--os", "linux", "--opt-level", "2", "--runs-on=aws-lambda", "--print-cmd" }, .{});
+    try c.cmd("macos/chain build --runs-on cloud-run is refused", "tests/golden/cmd/macos/chain.build_cloud_run.txt", 1, &.{ "build", "hello.mojo", "-o", "hello", "--prefix", "/nowhere", "--os", "macos", "--runs-on", "cloud-run", "--print-cmd" }, .{});
+
     // A library the metadata names but the environment lacks.
     try c.cmd("linux/nofile build", "tests/golden/cmd/linux/nofile.build.txt", 1, &.{ "build", "hello.mojo", "-o", "hello", "--prefix", "tests/fixtures/env/linux/nofile", "--os", "linux", "--print-cmd" }, .{});
 
@@ -289,6 +296,52 @@ test "golden files: link-plan, metadata, new and init, build, run, repl, test --
     try c.cmd("test --list: a self-hosted file without readable registrations", g ++ "/self_hosted_none.txt", 0, &.{ "test", "--list", "tests/discovery/self_hosted_none.mojo" }, .{});
     try c.cmd("test --list: --prefix without --check", g ++ "/check_only.txt", 2, &.{ "test", "--list", "--prefix", "/nowhere" }, .{});
     try c.cmd("test --list: a flag that applies only to running tests", g ++ "/list_run_flag.txt", 2, &.{ "test", "--list", "--timeout", "5" }, .{});
+    try c.cmd("test --list: the build setting without --check", g ++ "/list_setting.txt", 2, &.{ "test", "--list", "--runs-on", "machine" }, .{});
+
+    // The build setting of `mopm test`: the package root's [build] under the flags, as defines right after
+    // `-D ASSERT=all` on the test's `mojo build`. The stand-in mojo fails the build, and mopm prints the command it ran.
+    {
+        const test_file = "def test_one() raises:\n    pass\n";
+        const program = "[package]\nname = \"example/app\"\nversion = \"0.1.0\"\n\n[targets]\nbins = [{ name = \"app\", path = \"src/main.mojo\" }]\n\n";
+        const pkgs = try h.join(a, &.{ work, "setting" });
+        try h.writeFile(try h.join(a, &.{ pkgs, "plain/tests/test_one.mojo" }), test_file);
+        try h.writeFile(try h.join(a, &.{ pkgs, "plain/mopm.toml" }), program);
+        try h.writeFile(try h.join(a, &.{ pkgs, "owned/tests/test_one.mojo" }), test_file);
+        try h.writeFile(try h.join(a, &.{ pkgs, "owned/mopm.toml" }), program ++ "[build]\nruns-on = \"machine\"\nhost = \"owned\"\n");
+        try h.writeFile(try h.join(a, &.{ pkgs, "cloud/tests/test_one.mojo" }), test_file);
+        try h.writeFile(try h.join(a, &.{ pkgs, "cloud/mopm.toml" }), program ++ "[build]\nruns-on = \"cloud-run\"\n");
+        const Case = struct { label: []const u8, args: []const []const u8, want: u8, has: []const u8, lacks: []const u8 };
+        const setting_cases = [_]Case{
+            .{ .label = "test: a package without [build] builds its tests as before", .args = &.{"plain"}, .want = 2, .has = "/bin/mojo build -D ASSERT=all --optimization-level 1 -Xlinker", .lacks = "-D MOPM_" },
+            .{ .label = "test: the package's [build] machine/owned", .args = &.{"owned"}, .want = 2, .has = "/bin/mojo build -D ASSERT=all -D MOPM_RUNS_ON=machine -D MOPM_HOST=owned --optimization-level 1 -Xlinker", .lacks = "MOPM_RUNS_ON=aws" },
+            .{ .label = "test: --runs-on over [build] machine/owned drops the host", .args = &.{ "owned", "--runs-on", "aws-lambda" }, .want = 2, .has = "/bin/mojo build -D ASSERT=all -D MOPM_RUNS_ON=aws-lambda --optimization-level 1 -Xlinker", .lacks = "MOPM_HOST" },
+            .{ .label = "test: each root its own setting", .args = &.{ "cloud", "plain" }, .want = 2, .has = "/bin/mojo build -D ASSERT=all -D MOPM_RUNS_ON=cloud-run --optimization-level 1 -Xlinker", .lacks = "MOPM_HOST" },
+            .{ .label = "test: --host where the setting is cloud-run is refused before a build", .args = &.{ "cloud", "--host", "owned" }, .want = 2, .has = "mopm test: --host owned: host is only for runs-on = \"machine\"; this build runs on \"cloud-run\"\n", .lacks = "/bin/mojo build" },
+        };
+        for (setting_cases) |sc| {
+            var argv = std.ArrayList([]const u8).init(a);
+            try argv.appendSlice(&.{ "test", "--prefix", stand_in_real });
+            try argv.appendSlice(sc.args);
+            const r = try h.run(a, try c.mopmArgv(argv.items), &base, .{ .cwd = pkgs });
+            rep.check(sc.label, !r.signaled and r.code == sc.want and h.contains(r.text, sc.has) and !h.contains(r.text, sc.lacks), r.text);
+        }
+        // Two roots: the plain one's build has no define even beside a root with a setting. The command mopm ran is the line
+        // after the one that names the file.
+        const r = try h.run(a, try c.mopmArgv(&.{ "test", "--prefix", stand_in_real, "cloud", "plain" }), &base, .{ .cwd = pkgs });
+        var plain_cmd: []const u8 = "";
+        var it = std.mem.splitScalar(u8, r.text, '\n');
+        while (it.next()) |line| {
+            if (h.contains(line, "plain/tests/test_one.mojo: the build failed")) plain_cmd = it.next() orelse "";
+        }
+        rep.check("test: each root its own setting: the plain root has none", h.contains(plain_cmd, "/bin/mojo build -D ASSERT=all --optimization-level 1 -Xlinker") and !h.contains(plain_cmd, "-D MOPM_"), r.text);
+        // A mopm.toml mopm refuses is read only for the setting: with no flag it does not stop the run (it never did).
+        try h.writeFile(try h.join(a, &.{ pkgs, "broken/tests/test_one.mojo" }), test_file);
+        try h.writeFile(try h.join(a, &.{ pkgs, "broken/mopm.toml" }), "[build]\nruns-on = \"machine\"\n");
+        const rb = try h.run(a, try c.mopmArgv(&.{ "test", "--prefix", stand_in_real, "broken" }), &base, .{ .cwd = pkgs });
+        rep.check("test: a refused mopm.toml with no flag builds as before", !rb.signaled and rb.code == 2 and h.contains(rb.text, "/bin/mojo build -D ASSERT=all --optimization-level 1 -Xlinker") and !h.contains(rb.text, "mopm.toml:"), rb.text);
+        const rf = try h.run(a, try c.mopmArgv(&.{ "test", "--prefix", stand_in_real, "broken", "--runs-on", "cloud-run" }), &base, .{ .cwd = pkgs });
+        rep.check("test: a refused mopm.toml with a flag is named, and nothing is built", !rf.signaled and rf.code == 2 and h.contains(rf.text, "mopm test: broken/mopm.toml:") and !h.contains(rf.text, "/bin/mojo build"), rf.text);
+    }
     try c.cmd("test: running with no environment", g ++ "/no_env.txt", 5, &.{ "test", "--prefix", "/nowhere", "tests/discovery/tree" }, .{});
     try c.cmd("test: no tests at all", g ++ "/no_tests.txt", 2, &.{ "test", "tests/discovery/none.mojo" }, .{});
     try c.cmd("test: no tests at all, --allow-empty", g ++ "/empty.txt", 0, &.{ "test", "--allow-empty", "tests/discovery/none.mojo" }, .{});

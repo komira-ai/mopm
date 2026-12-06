@@ -1,0 +1,10 @@
+mopm test: with --list, --runs-on and --host apply only with --check, which builds the tests
+
+usage: mopm test [<path>...] [--prefix <dir>] [--timeout <seconds>]
+                 [--memory <MiB>] [--opt-level <0-3>] [--format human|json]
+                 [--junit <file>] [--allow-empty] [--strict-discovery]
+                 [--retries <n>] [--deny-flaky] [<setting>] [<selection>] [-- <pattern>...]
+       mopm test --list [--check [--strict-discovery] [--prefix <dir>] [<setting>]]
+                 [<selection>] [<path>...] [-- <pattern>...]
+  <selection>: [--skip <pattern>]... [--exact] [--ignored | --include-ignored]
+  <setting>: [--runs-on <aws-lambda|cloud-run|machine>] [--host <shared|owned>]

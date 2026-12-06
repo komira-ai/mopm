@@ -17,6 +17,9 @@
 //!      compiler; a package with no `[targets]` and a directory with no mopm.toml are refused, writing nothing.
 //!   6. A library source that reads the build setting (`MOPM_RUNS_ON`) is refused before any compiler runs, naming the file
 //!      and line; the same package with `[targets] lib = { ..., entry = true }` gets its command lines.
+//!   7. The build setting: `[build]` of mopm.toml gives the program's `mojo build` `-D MOPM_RUNS_ON` and `-D MOPM_HOST` as its
+//!      first flags and the library's `mojo precompile` none; `--runs-on` replaces both keys; a refused setting (a `--host`
+//!      the place does not take, a place that runs Linux programs built for macOS) ends 1 before any compiler runs.
 //!
 //! Two tiers run this file (BUCK): `build_targets` (pull requests) stands in for the Mojo compiler
 //! (tests/drivers/fake_toolchain.zig), which logs every command line, so it checks what mopm asked the compiler for and
@@ -75,6 +78,28 @@ const manifest_entry =
     \\[targets]
     \\lib = { path = "src/app", entry = true }
     \\bins = [{ name = "app", path = "src/main.mojo" }]
+    \\
+;
+
+/// The fixture's app with `[build]`: a server that owns its machine.
+const manifest_with_build =
+    \\[package]
+    \\name = "example/app"
+    \\version = "0.1.0"
+    \\
+    \\[toolchain]
+    \\mojo = "1.0.0"
+    \\
+    \\[dependencies]
+    \\"example/greetlib" = { path = "../greetlib" }
+    \\
+    \\[targets]
+    \\lib = { path = "src/app" }
+    \\bins = [{ name = "app", path = "src/main.mojo" }]
+    \\
+    \\[build]
+    \\runs-on = "machine"
+    \\host = "owned"
     \\
 ;
 
@@ -308,4 +333,36 @@ fn run(a: Allocator, rep: *h.Report) !void {
     try h.writeFile(try h.join(a, &.{ setting, "mopm.toml" }), manifest_entry);
     r = try c.mopmRun(&env, setting, &.{ "build", "--print-cmd", "--prefix", prefix });
     rep.check("the same library with entry = true gets its command lines", !r.signaled and r.code == 0 and h.contains(r.text, "precompile"), try h.fmt(a, "exit {d}: {s}", .{ r.code, r.text }));
+
+    // 7. The build setting of mopm.toml, and the flags over it.
+    const placed = try h.join(a, &.{ root, "app_placed" });
+    try h.copyTree(a, try h.join(a, &.{ m.work, "tests/e2e/pathdep/app" }), placed);
+    try h.writeFile(try h.join(a, &.{ placed, "mopm.toml" }), manifest_with_build);
+    const log_placed = try h.join(a, &.{ work, "placed.log" });
+    if (stand_in != null) try env.put("FAKE_TOOLCHAIN_LOG", log_placed);
+    r = try c.mopmRun(&env, placed, &.{ "build", "--print-cmd", "--prefix", prefix });
+    const bin_tail = try h.fmt(a, "{s} {s} -I src -Xlinker -rpath -Xlinker {s}/lib -o target/build/app src/main.mojo", .{ greet_i, base_i, env_real });
+    const want_owned = try h.fmt(a, "{s}/bin/mojo build -D MOPM_RUNS_ON=machine -D MOPM_HOST=owned {s}", .{ env_real, bin_tail });
+    var pl = std.mem.splitScalar(u8, std.mem.trimRight(u8, r.text, "\n"), '\n');
+    const p_lib = pl.next() orelse "";
+    const p_bin = pl.next() orelse "";
+    rep.check("setting: the library's mojo precompile is the one of a package without [build], with no define", !r.signaled and r.code == 0 and h.contains(p_lib, want_lib) and !h.contains(p_lib, "-D "), r.text);
+    rep.check("setting: the program's mojo build has -D MOPM_RUNS_ON=machine -D MOPM_HOST=owned as its first flags", h.contains(p_bin, want_owned), r.text);
+    r = try c.mopmRun(&env, placed, &.{ "build", "--print-cmd", "--prefix", prefix, "--runs-on", "aws-lambda" });
+    const want_lambda = try h.fmt(a, "{s}/bin/mojo build -D MOPM_RUNS_ON=aws-lambda {s}", .{ env_real, bin_tail });
+    rep.check("setting: --runs-on aws-lambda over machine/owned gives MOPM_RUNS_ON=aws-lambda and no MOPM_HOST", !r.signaled and r.code == 0 and h.contains(r.text, want_lambda) and !h.contains(r.text, "MOPM_HOST"), r.text);
+    r = try c.mopmRun(&env, placed, &.{ "build", "--prefix", prefix, "--runs-on", "cloud-run", "--host", "owned" });
+    rep.check(
+        "setting: --host with a place that is not a machine is refused (exit 1) before any compiler runs",
+        !r.signaled and r.code == 1 and h.contains(r.text, "mopm build: --host owned: host is only for runs-on = \"machine\"; this build runs on \"cloud-run\"") and !Ctx.exists(log_placed),
+        try h.fmt(a, "exit {d}: {s}", .{ r.code, r.text }),
+    );
+    const cut = std.mem.indexOf(u8, manifest_with_build, "runs-on").?;
+    try h.writeFile(try h.join(a, &.{ placed, "mopm.toml" }), try std.mem.concat(a, u8, &.{ manifest_with_build[0..cut], "runs-on = \"cloud-run\"\n" }));
+    r = try c.mopmRun(&env, placed, &.{ "build", "--print-cmd", "--os", "macos", "--prefix", prefix });
+    rep.check(
+        "setting: [build] runs-on = cloud-run is refused for macOS (exit 1), naming mopm.toml",
+        !r.signaled and r.code == 1 and h.contains(r.text, "mopm build: mopm.toml: [build] runs-on = \"cloud-run\": Cloud Run runs Linux programs; build this on Linux (linux-64 or linux-aarch64)"),
+        try h.fmt(a, "exit {d}: {s}", .{ r.code, r.text }),
+    );
 }

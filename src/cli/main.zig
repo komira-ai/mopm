@@ -181,6 +181,13 @@ const hand_usage =
     \\    --print-cmd           print the command instead of running it
     \\    --os <linux|macos>    with --print-cmd: the spelling to print
     \\                          (default: this host)
+    \\  options for build, run and test, the build setting:
+    \\    --runs-on <aws-lambda|cloud-run|machine>
+    \\                          where the program runs, over [build] runs-on of
+    \\                          mopm.toml (and its host): -D MOPM_RUNS_ON on the
+    \\                          compile of each program, never of a library
+    \\    --host <shared|owned> with runs-on machine: -D MOPM_HOST; alone, it
+    \\                          keeps the manifest's runs-on (spec/build-settings.md)
     \\
     \\planned (not implemented yet):
     \\  cov check export launch
@@ -254,6 +261,8 @@ pub const Opts = struct {
     out_dir: ?[]const u8 = null,
     /// `repl --debugserver <path>`: the debugserver to hand lldb instead of finding one.
     debugserver: ?[]const u8 = null,
+    /// `build|run --runs-on <place>`, `--host <host>`: the build setting, checked by src/core/build_setting.zig.
+    setting: core.build_setting.Flags = .{},
 };
 
 pub const Parsed = union(enum) {
@@ -378,6 +387,15 @@ fn optFlags(arena: std.mem.Allocator, level: ?u8) std.mem.Allocator.Error![]cons
     return out;
 }
 
+/// The compiler flags of `mopm build <file.mojo>` and `mopm run`, right after the subcommand: the build setting's
+/// defines first (spec/build-settings.md), then, for run, the `--opt-level` flags.
+fn compileFlags(arena: std.mem.Allocator, tool: mojo_cmd.Tool, setting_defines: []const []const u8, level: ?u8) std.mem.Allocator.Error![]const []const u8 {
+    var out = std.ArrayList([]const u8).init(arena);
+    try out.appendSlice(setting_defines);
+    if (tool == .run) try out.appendSlice(try optFlags(arena, level));
+    return out.toOwnedSlice();
+}
+
 /// `mopm build|run|repl`: discover the environment, plan, refuse, then run
 /// mojo or print its command. Diagnostics go to stderr; a printed command
 /// line to stdout.
@@ -407,8 +425,17 @@ fn autolink(arena: std.mem.Allocator, tool: mojo_cmd.Tool, args: []const []const
             .os = o.os,
             .print_cmd = o.print_cmd,
             .out_dir = o.out_dir orelse build_cmd.default_out_dir,
+            .setting = o.setting,
         });
     }
+    // A program named on the command line (`build <file.mojo>`, `run`) takes the build setting from the flags only.
+    const setting_defines: []const []const u8 = if (tool == .repl) &.{} else switch (core.build_setting.resolve(arena, null, o.setting, o.os, .program) catch return 1) {
+        .ok => |s| core.build_setting.defines(arena, s) catch return 1,
+        .refused => |why| {
+            err.print("mopm {s}: {s}\n", .{ name, why }) catch {};
+            return 1;
+        },
+    };
     // A program is built with the path dependencies of the package in this directory importable (mopm.toml, if any).
     const dep_dirs: []const []const u8 = if (tool == .build)
         (build_cmd.importDirsHere(arena) catch return 1) orelse return 1
@@ -488,7 +515,7 @@ fn autolink(arena: std.mem.Allocator, tool: mojo_cmd.Tool, args: []const []const
         .file = file orelse "",
         .out = o.out,
         .include_dirs = dep_dirs,
-        .flags = if (tool == .run) (optFlags(arena, o.opt_level) catch return 1) else &.{},
+        .flags = compileFlags(arena, tool, setting_defines, o.opt_level) catch return 1,
         .args = o.program_args,
         .debugserver = debugserver,
     }, plan) catch return 1;
@@ -752,4 +779,68 @@ test "run --opt-level: 0 to 3, in both spellings, for run only" {
     try std.testing.expectEqualStrings("--optimization-level", flags[0]);
     try std.testing.expectEqualStrings("2", flags[1]);
     try std.testing.expectEqual(@as(usize, 0), (try optFlags(a, null)).len);
+}
+
+// The build setting's flags: --runs-on and --host on build and run, in both spellings, kept as given for
+// src/core/build_setting.zig to check.
+test "options: --runs-on on build and run, in both spellings; an empty value is a usage error; repl has none" {
+    var t = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer t.deinit();
+    const a = t.allocator();
+    try std.testing.expectEqualStrings("aws-lambda", (try parseOk(a, .build, &.{ "m.mojo", "--runs-on", "aws-lambda" })).setting.runs_on.?);
+    try std.testing.expectEqualStrings("cloud-run", (try parseOk(a, .run, &.{ "--runs-on=cloud-run", "m.mojo" })).setting.runs_on.?);
+    // With no program, for the targets of mopm.toml.
+    try std.testing.expectEqualStrings("machine", (try parseOk(a, .build, &.{ "--runs-on", "machine", "--print-cmd" })).setting.runs_on.?);
+    // The value is checked by the resolver, which words the message the same for every command.
+    try std.testing.expectEqualStrings("lambda", (try parseOk(a, .build, &.{ "m.mojo", "--runs-on", "lambda" })).setting.runs_on.?);
+    try std.testing.expectEqual(@as(?[]const u8, null), (try parseOk(a, .build, &.{"m.mojo"})).setting.runs_on);
+    try parseUsage(a, .build, &.{ "m.mojo", "--runs-on" });
+    try parseUsage(a, .run, &.{ "m.mojo", "--runs-on=" });
+    try parseUsage(a, .repl, &.{ "--runs-on", "machine" });
+    // After `--` it is the program's.
+    const after = try parseOk(a, .run, &.{ "m.mojo", "--", "--runs-on", "machine" });
+    try std.testing.expectEqual(@as(?[]const u8, null), after.setting.runs_on);
+    try std.testing.expectEqualStrings("--runs-on", after.program_args[0]);
+}
+
+test "options: --host on build and run, in both spellings; an empty value is a usage error; repl has none" {
+    var t = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer t.deinit();
+    const a = t.allocator();
+    const both = try parseOk(a, .build, &.{ "m.mojo", "--runs-on", "machine", "--host", "owned" });
+    try std.testing.expectEqualStrings("machine", both.setting.runs_on.?);
+    try std.testing.expectEqualStrings("owned", both.setting.host.?);
+    const alone = try parseOk(a, .run, &.{ "--host=shared", "m.mojo" });
+    try std.testing.expectEqualStrings("shared", alone.setting.host.?);
+    try std.testing.expectEqual(@as(?[]const u8, null), alone.setting.runs_on);
+    try std.testing.expectEqualStrings("owned", (try parseOk(a, .build, &.{ "--host", "owned" })).setting.host.?);
+    try std.testing.expectEqual(@as(?[]const u8, null), (try parseOk(a, .run, &.{"m.mojo"})).setting.host);
+    try parseUsage(a, .build, &.{ "m.mojo", "--host" });
+    try parseUsage(a, .run, &.{ "m.mojo", "--host=" });
+    try parseUsage(a, .repl, &.{"--host=owned"});
+}
+
+test "build and run: the setting's defines are the first compiler flags, before run's --optimization-level; none leaves the flags as they were" {
+    var t = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer t.deinit();
+    const a = t.allocator();
+    const lambda = try core.build_setting.defines(a, .{ .runs_on = .aws_lambda });
+    const owned = try core.build_setting.defines(a, .{ .runs_on = .machine, .host = .owned });
+    const words = struct {
+        fn expect(want: []const []const u8, got: []const []const u8) !void {
+            try std.testing.expectEqual(want.len, got.len);
+            for (want, got) |w, g| try std.testing.expectEqualStrings(w, g);
+        }
+    };
+    try words.expect(&.{ "-D", "MOPM_RUNS_ON=aws-lambda" }, try compileFlags(a, .build, lambda, null));
+    try words.expect(&.{ "-D", "MOPM_RUNS_ON=machine", "-D", "MOPM_HOST=owned", "--optimization-level", "3" }, try compileFlags(a, .run, owned, 3));
+    try words.expect(&.{ "-D", "MOPM_RUNS_ON=aws-lambda" }, try compileFlags(a, .run, lambda, null));
+    // No setting: build has no flags, run has only its level.
+    try words.expect(&.{}, try compileFlags(a, .build, &.{}, null));
+    try words.expect(&.{ "--optimization-level", "2" }, try compileFlags(a, .run, &.{}, 2));
+    try words.expect(&.{}, try compileFlags(a, .repl, &.{}, null));
+
+    // The command as mopm prints it: the defines between `build` and the first -I.
+    const cmd = try mojo_cmd.construct(a, .{ .tool = .build, .prefix = "/e", .os = .linux, .file = "m.mojo", .out = "m", .include_dirs = &.{"src"}, .flags = try compileFlags(a, .build, owned, null) }, try core.link_planner.plan(a, &.{}));
+    try words.expect(&.{ "/e/bin/mojo", "build", "-D", "MOPM_RUNS_ON=machine", "-D", "MOPM_HOST=owned", "-I", "src", "-Xlinker", "-rpath", "-Xlinker", "/e/lib", "-o", "m", "m.mojo" }, cmd.argv);
 }
