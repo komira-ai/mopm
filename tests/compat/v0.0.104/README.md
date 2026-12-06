@@ -24,6 +24,9 @@ file that differs from the live tree is vendored here.
 `cli/` files use, so they compile against the current `mopm_core` module, which is what the `prev_cli` module in BUCK gives them;
 `//:compat_v0_0_104` fails to build when that stops being true. The fake registry has no
 dependency. `tests/compat/prev_fake.zig` (written here, not vendored) wraps the released handler with the fixture to call it.
+`tests/compat/prev_account.zig` (written here, not vendored) is the program `:prev_mopm_account`: it calls the released
+`registry_cmd.zig`'s `main` as the release's `mopm login`, `logout` and `whoami` did, because its `login` is private to that file and
+reaches only the real network and standard streams. The test runs it against the fake registry, or a stand-in, on a loopback port.
 
 ## To regenerate
 
