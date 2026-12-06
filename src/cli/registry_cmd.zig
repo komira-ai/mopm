@@ -3,8 +3,13 @@
 //!   mopm login  [--registry <prod|gamma|beta|url>] [--config-dir <dir>]
 //!   mopm logout [--registry ...] [--config-dir <dir>]
 //!
-//! Login is GitHub's device flow through the registry: mopm prints a code and
-//! a page to enter it on, and polls until the person decides. Once approved it
+//! Login is a device flow through the registry: mopm prints a code and a page
+//! to enter it on, and polls until the person decides. The start says the
+//! client can sign in through the login service (`sign_in: ["login_service"]`);
+//! a registry whose stage has central sign-in on then runs the login service's
+//! flow, and every other registry runs GitHub's, as before. A person the login
+//! service approved who has no linked GitHub account is shown a second code, the
+//! link step, and the login then waits as long as that code lasts. Once approved it
 //! asks `GET <api_v2_url>/me` who the account is and which namespaces it has.
 //! What is stored in `<config dir>/credentials.json` (mode 0600), per registry,
 //! is the session token (never printed), the handle and the account's user
@@ -140,11 +145,29 @@ fn readMe(s: Session, net: gp.Net, token: []const u8) ?v2.MeV2 {
     return v2.decode(v2.GetMe, s.arena, answer.body) catch null;
 }
 
+/// The sign-in flows this client can show besides GitHub's, sent in every device start: the login service's, whose link step
+/// it prints.
+const sign_in_flows: []const []const u8 = &.{"login_service"};
+
+/// Seconds the login keeps polling past the `expires_in` of the start, or of a link step.
+const deadline_grace_secs: i64 = 30;
+
+/// What `mopm login` says when the registry denies the login, by its reason. GitHub's own reasons, a reason this client does not
+/// know and no reason at all keep the words every release prints.
+fn deniedMessage(reason: ?v2.DevicePollResponseReason) []const u8 {
+    return switch (reason orelse .unknown) {
+        .login_denied => "the login was denied at the login service\n",
+        .login_unavailable => "the login service could not finish the login after it was approved; run 'mopm login' again\n",
+        .github_linked_elsewhere => "that GitHub account is already linked to another person; run 'mopm login' again and link a GitHub account of your own\n",
+        .github_denied, .two_factor_required, .unknown => "the login was denied\n",
+    };
+}
+
 /// The device flow. The clock, the pauses between polls and the requests are `net`'s, and everything it says goes through
 /// `con`, so a test drives it without waiting and without touching the real standard streams.
 fn login(s: Session, net: gp.Net, con: *gp.Console, cli_version: []const u8) anyerror!u8 {
     const client = try std.fmt.allocPrint(s.arena, "mopm {s}", .{cli_version});
-    const started = try v2.sendOnce(v2.StartDeviceLogin, s.arena, net, s.config.api_url, null, .{ .body = .{ .client = client } });
+    const started = try v2.sendOnce(v2.StartDeviceLogin, s.arena, net, s.config.api_url, null, .{ .body = .{ .client = client, .sign_in = sign_in_flows } });
     if (!started.ok()) {
         reportFailure(con, started);
         return 1;
@@ -153,7 +176,9 @@ fn login(s: Session, net: gp.Net, con: *gp.Console, cli_version: []const u8) any
     con.say("To log in to {s}, open {s} and enter the code {s}\n", .{ s.config.stage, start.verification_uri, start.user_code });
 
     var interval = @max(start.interval, 1);
-    const deadline = net.now() + start.expires_in + 30;
+    var deadline = net.now() + start.expires_in + deadline_grace_secs;
+    // The user code of the link step last printed: a pending answer that repeats it neither prints it nor moves the deadline.
+    var shown_link: ?[]const u8 = null;
     while (net.now() < deadline) {
         net.pause(@intCast(interval));
         const polled = try v2.sendOnce(v2.PollDeviceLogin, s.arena, net, s.config.api_url, null, .{ .body = .{ .device_code = start.device_code } });
@@ -164,6 +189,14 @@ fn login(s: Session, net: gp.Net, con: *gp.Console, cli_version: []const u8) any
         const state = try v2.decode(v2.PollDeviceLogin, s.arena, polled.body);
         if (state.status == .pending) {
             if (state.interval) |n| interval = @max(n, 1);
+            if (state.link) |link| {
+                const seen = if (shown_link) |code| std.mem.eql(u8, code, link.user_code) else false;
+                if (!seen) {
+                    shown_link = link.user_code;
+                    con.say("Now link your GitHub account: open {s} and enter {s}\n", .{ link.verification_uri, link.user_code });
+                    deadline = net.now() + @max(link.expires_in, 0) + deadline_grace_secs;
+                }
+            }
             continue;
         }
         if (state.status == .approved) {
@@ -192,7 +225,7 @@ fn login(s: Session, net: gp.Net, con: *gp.Console, cli_version: []const u8) any
             return 0;
         }
         if (state.status == .denied) {
-            con.fail("the login was denied\n", .{});
+            con.fail("{s}", .{deniedMessage(state.reason)});
             return 1;
         }
         con.fail("the login expired; run 'mopm login' again\n", .{});

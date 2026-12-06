@@ -273,7 +273,7 @@ You need an account on the registry, a `.mojoc` built by the Mojo version you na
 the display fields you want.
 
 ```sh
-mopm login                                   # device login through GitHub; stores credentials.json (0600) and your namespace
+mopm login                                   # device login through the registry; stores credentials.json (0600) and your namespace
 mopm whoami                                  # your handle, GitHub id and namespaces on the registry
 
 mojo precompile -I <dep dirs> src/my_pkg -o my_pkg.mojoc    # build the .mojoc yourself (see below)
@@ -284,7 +284,26 @@ mopm publish --compiler 1.0.0 --mojoc linux-64=my_pkg.mojoc            # publish
 mopm publish ... --registry beta                                       # prod (default), gamma, beta, or a URL
 ```
 
-`mopm login` then asks the registry who you are (`GET /me`) and stores your user namespace beside the token: it prints
+`mopm login` prints a page and a code, `To log in to prod, open <page> and enter the code <code>`, and waits while
+you approve. Which sign-in the page belongs to is the registry's choice. mopm says in every start that it can sign in
+through the environment's login service; a registry whose stage has that sign-in turned on answers with the login
+service's approval page, and every other registry answers with GitHub's, as before. The first time you sign in through
+the login service, the registry also needs your GitHub account, because your namespace is your GitHub login. After you
+approve, mopm prints a second page and code, `Now link your GitHub account: open <page> and enter <code>`, and waits as
+long as that code lasts. Approve it at GitHub with the account you publish with; it must have two-factor
+authentication on. The two accounts are linked once, and a later login through the login service does not ask GitHub
+again. A link cannot be undone by you: one GitHub account belongs to one person.
+
+A denied login exits 1 and says why when the registry gives a reason mopm knows:
+
+| mopm says | why |
+|---|---|
+| `the login was denied at the login service` | you denied the login on the login service's page |
+| `the login service could not finish the login after it was approved; run 'mopm login' again` | the login service failed after your approval; nothing was stored |
+| `that GitHub account is already linked to another person; run 'mopm login' again and link a GitHub account of your own` | the GitHub account you approved the link step with is linked to someone else |
+| `the login was denied` | any other denial: you denied at GitHub, the GitHub account has no two-factor authentication, or a reason this mopm does not know |
+
+Once approved, `mopm login` asks the registry who you are (`GET /me`) and stores your user namespace beside the token: it prints
 `Logged in to prod as alice; your namespace is alice.` When your GitHub login cannot be a namespace (another account
 holds it, it is reserved, or it is not a valid namespace) it says so and stores none. If the registry cannot be asked,
 the token is stored all the same and mopm warns `mopm: could not read your namespace from prod; 'mopm whoami' shows it`.

@@ -288,7 +288,7 @@ mopm keeps one file for the user, the login, and takes the rest from flags and f
 
 | key | type | default | allowed | example |
 |---|---|---|---|---|
-| `token` | string | none, required | the session token of `mopm login` | `"token": "<token>"` |
+| `token` | string | none, required | the session token of `mopm login`, the same whichever sign-in the registry ran: it lasts 30 days after a sign-in through GitHub and 14 days after one through the environment's login service ([getting started](getting-started.md#6-publish)) | `"token": "<token>"` |
 | `handle` | string | empty | the account name | `"handle": "octocat"` |
 | `namespace` | string | left out | the user namespace the registry gave this login, which `mopm login` reads from `GET <api_v2_url>/me` (the namespace of kind `user` equal to the handle in lower case, else the first of kind `user`); `mopm new` and `mopm init` default to it, and a refusal of a name without a namespace names it. Left out when the registry has none for the account or could not be asked; `mopm whoami` shows it | `"namespace": "octocat"` |
 
@@ -306,7 +306,7 @@ mopm keeps one file for the user, the login, and takes the rest from flags and f
 
 `--registry` takes `prod` (the default, `https://api.mopm.dev`), `gamma` (`https://api.gamma.mopm.dev`), `beta` (`https://api.beta.mopm.dev`) or a URL. A URL is `https://`, or `http://` only to `127.0.0.1`, `[::1]` or `localhost` with a port, for a local registry. It is accepted by `login`, `logout`, `whoami`, `org`, `publish`, `new`, `init`, `lock`, `update`, `sync`, `add` and `remove`. A project with no registry dependency is locked without contacting the registry at all, and the channel its lock lists is `https://conda.mopm.dev/`.
 
-The registry's `config.json` must list index version 2 in `index_versions` and give an `api_v2_url`; otherwise mopm stops with `the registry at <url> serves no namespaced packages (index version 2); it is older than this mopm`. mopm reads the index at `/index/v2/<aa>/<bb>/<namespace>/<name>` and sends every request that names a package (publish, groups, yank, the CI identity exchange) to `api_v2_url`, with `/packages/<namespace>/<name>/...`. `login`, `logout`, `whoami` and tokens use the registry's `api_url`; `mopm org` uses `api_v2_url`, with `/namespaces`.
+The registry's `config.json` must list index version 2 in `index_versions` and give an `api_v2_url`; otherwise mopm stops with `the registry at <url> serves no namespaced packages (index version 2); it is older than this mopm`. mopm reads the index at `/index/v2/<aa>/<bb>/<namespace>/<name>` and sends every request that names a package (publish, groups, yank, the CI identity exchange) to `api_v2_url`, with `/packages/<namespace>/<name>/...`. `login`, `logout`, `whoami` and tokens use the registry's `api_url`; `mopm org` uses `api_v2_url`, with `/namespaces`. `mopm login` sends `"sign_in": ["login_service"]` in its device start (`POST <api_url>/auth/device`): a registry whose stage has sign-in through the login service turned on runs that flow, with the link step the first time; every other registry ignores the member and runs GitHub's device flow. No flag or setting changes this; the registry decides.
 
 ### Environment variables
 
