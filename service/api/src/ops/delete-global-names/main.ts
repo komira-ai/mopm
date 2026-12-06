@@ -1,8 +1,9 @@
+import { readFile } from 'node:fs/promises';
 import { authTablesFor, DynamoAuthStore } from '../../auth/dynamo-auth-store';
 import { DynamoStore, tablesFor } from '../../dynamo-store';
 import { CloudFrontInvalidator, defaultHttp, S3Channel, type HttpFn } from '../../publish/aws';
 import { documentClient, regionOf } from '../../publish/wiring';
-import { parseDeleteArgs, runDelete, type DeleteArgs, type DeleteDeps, type StageChecks } from './tool';
+import { parseDeleteArgs, parseNamesFile, runDelete, type DeleteArgs, type DeleteDeps, type StageChecks } from './tool';
 
 /**
  * The entry point of the held deletion tool (see tool.ts), bundled to dist/ops/delete-global-names/bin.js. It builds the
@@ -40,11 +41,19 @@ export function realDeps(args: DeleteArgs): DeleteDeps {
   };
 }
 
-/** Parse, run, and turn a failure into a message and a status. `build` makes the adapters (the tests give fakes). */
-export async function main(argv: readonly string[], build: (args: DeleteArgs) => DeleteDeps = realDeps): Promise<number> {
+/**
+ * Parse, read the names file (if any) before anything touches the stage, run, and turn a failure into a message and a status.
+ * `build` makes the adapters and `read` reads the names file (the tests give fakes).
+ */
+export async function main(
+  argv: readonly string[],
+  build: (args: DeleteArgs) => DeleteDeps = realDeps,
+  read: (path: string) => Promise<string> = (path) => readFile(path, 'utf8'),
+): Promise<number> {
   try {
     const args = parseDeleteArgs(argv);
-    return await runDelete(args, build(args));
+    const names = args.namesFile === undefined ? undefined : parseNamesFile(args.namesFile, await read(args.namesFile));
+    return await runDelete(args, build(args), names);
   } catch (err) {
     console.error(err instanceof Error ? err.message : String(err));
     return 1;
