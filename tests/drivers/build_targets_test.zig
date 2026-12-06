@@ -15,6 +15,8 @@
 //!   5. Controls that must be able to fail: the same package without the `[dependencies]` entry gets no `-I` for the
 //!      dependency (with the real Mojo it does not build); an environment without `bin/mojo` ends 127 naming the
 //!      compiler; a package with no `[targets]` and a directory with no mopm.toml are refused, writing nothing.
+//!   6. A library source that reads the build setting (`MOPM_RUNS_ON`) is refused before any compiler runs, naming the file
+//!      and line; the same package with `[targets] lib = { ..., entry = true }` gets its command lines.
 //!
 //! Two tiers run this file (BUCK): `build_targets` (pull requests) stands in for the Mojo compiler
 //! (tests/drivers/fake_toolchain.zig), which logs every command line, so it checks what mopm asked the compiler for and
@@ -56,6 +58,32 @@ const manifest_without_targets =
     \\
     \\[toolchain]
     \\mojo = "1.0.0"
+    \\
+;
+
+const manifest_entry =
+    \\[package]
+    \\name = "example/app"
+    \\version = "0.1.0"
+    \\
+    \\[toolchain]
+    \\mojo = "1.0.0"
+    \\
+    \\[dependencies]
+    \\"example/greetlib" = { path = "../greetlib" }
+    \\
+    \\[targets]
+    \\lib = { path = "src/app", entry = true }
+    \\bins = [{ name = "app", path = "src/main.mojo" }]
+    \\
+;
+
+/// A library source that reads the build setting in a function body, at line 4.
+const setting_source =
+    \\from std.sys.defines import get_defined_string
+    \\
+    \\def runs_on() -> String:
+    \\    return get_defined_string["MOPM_RUNS_ON", ""]()
     \\
 ;
 
@@ -263,4 +291,21 @@ fn run(a: Allocator, rep: *h.Report) !void {
     // 5e. -o names one program's file: with no program it is a usage error.
     r = try c.mopmRun(&env, app, &.{ "build", "-o", "x", "--prefix", prefix });
     rep.check("control: -o with no program is a usage error (exit 2)", !r.signaled and r.code == 2, try h.fmt(a, "exit {d}: {s}", .{ r.code, r.text }));
+
+    // 6. A library source that reads the build setting.
+    const setting = try h.join(a, &.{ root, "app_setting" });
+    try h.copyTree(a, try h.join(a, &.{ m.work, "tests/e2e/pathdep/app" }), setting);
+    try h.writeFile(try h.join(a, &.{ setting, "src/app/setting.mojo" }), setting_source);
+    const log_setting = try h.join(a, &.{ work, "setting.log" });
+    if (stand_in != null) try env.put("FAKE_TOOLCHAIN_LOG", log_setting);
+    r = try c.mopmRun(&env, setting, &.{ "build", "--prefix", prefix });
+    rep.check(
+        "a library that reads MOPM_RUNS_ON is refused (exit 1), naming the file and line",
+        !r.signaled and r.code == 1 and h.contains(r.text, "mopm build: src/app/setting.mojo:4: a library reads MOPM_RUNS_ON; only an entry reads the build setting."),
+        try h.fmt(a, "exit {d}: {s}", .{ r.code, r.text }),
+    );
+    rep.check("and no compiler ran, and nothing was written", !Ctx.exists(log_setting) and !Ctx.exists(try h.join(a, &.{ setting, "target" })), "a compiler log or target/ exists");
+    try h.writeFile(try h.join(a, &.{ setting, "mopm.toml" }), manifest_entry);
+    r = try c.mopmRun(&env, setting, &.{ "build", "--print-cmd", "--prefix", prefix });
+    rep.check("the same library with entry = true gets its command lines", !r.signaled and r.code == 0 and h.contains(r.text, "precompile"), try h.fmt(a, "exit {d}: {s}", .{ r.code, r.text }));
 }

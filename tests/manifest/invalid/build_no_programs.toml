@@ -1,0 +1,9 @@
+[package]
+name = "example/hello"
+version = "0.1.0"
+
+[targets]
+lib = { path = "src/hello" }
+
+[build]
+runs-on = "aws-lambda"

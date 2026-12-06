@@ -1,0 +1,6 @@
+[package]
+name = "example/hello"
+version = "0.1.0"
+
+[targets]
+lib = { path = "src/hello", entry = "yes" }

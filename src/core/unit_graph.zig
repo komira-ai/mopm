@@ -29,6 +29,7 @@ const lock_libs = @import("lock_libs.zig");
 const conda = @import("conda.zig");
 const native_link = @import("native_link.zig");
 const pkg_names = @import("names.zig");
+const setting_reads = @import("setting_reads.zig");
 
 /// The format `render` writes and the one `mopm unit` reads (spec/unit-graph.md): unit ids and `package` carry the full
 /// name (`<namespace>/<name>`), `import` the import name, and a native unit is `native:<full name>/<id>`.
@@ -453,8 +454,9 @@ const Builder = struct {
     }
 
     /// The `.mojo` files under `lib_rel` (relative to the workspace), sorted,
-    /// without the test files of the package at `member_rel`.
-    fn libSrcs(b: *Builder, member_rel: []const u8, lib_rel: []const u8) ![]const Src {
+    /// without the test files of the package at `member_rel`. A source that reads the build setting is refused, unless
+    /// `is_entry` (the library is an entry library) and the read is inside a function body (src/core/setting_reads.zig).
+    fn libSrcs(b: *Builder, member_rel: []const u8, lib_rel: []const u8, is_entry: bool) ![]const Src {
         const full = try std.fs.path.join(b.arena, &.{ b.in.dir, lib_rel });
         var dir = std.fs.cwd().openDir(full, .{ .iterate = true }) catch |e| {
             return b.fail("the library directory {s} cannot be read: {s}", .{ lib_rel, @errorName(e) });
@@ -474,6 +476,10 @@ const Builder = struct {
         }
         std.mem.sort(Src, out.items, {}, Builder.lessSrc);
         if (out.items.len == 0) return b.fail("{s} holds no .mojo file", .{lib_rel});
+        for (out.items) |one| {
+            const r = setting_reads.firstRefused(try b.readRel(one.path), is_entry) orelse continue;
+            return b.fail("{s}", .{try setting_reads.message(b.arena, one.path, r)});
+        }
         return out.items;
     }
 
@@ -502,7 +508,7 @@ const Builder = struct {
             .version = m.package.version,
             .kind = "lib",
             .root = lib_rel,
-            .srcs = try b.libSrcs(member_rel, lib_rel),
+            .srcs = try b.libSrcs(member_rel, lib_rel, m.targets.lib_entry),
             .deps = deps,
             .profile = Builder.lib_profile(),
             .outputs = try b.arena.dupe([]const u8, &.{try std.fmt.allocPrint(b.arena, "{s}.mojoc", .{m.package.name})}),

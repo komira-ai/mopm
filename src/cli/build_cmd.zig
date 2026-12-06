@@ -17,6 +17,9 @@
 //! parent of its `[targets] lib` path, which is where `from name import f` finds the source. They are the same path
 //! dependencies `mopm lock` and `mopm sync` read. A dependency without a `[targets] lib` offers nothing to import.
 //! A program built from the package's own targets also gets the parent of the package's own `lib` path.
+//!
+//! Before it starts a compiler, `mopm build` with no program refuses a library source that reads the build setting
+//! (`MOPM_RUNS_ON`, `MOPM_HOST`), unless `[targets] lib` says `entry = true` (src/core/setting_reads.zig).
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -144,6 +147,16 @@ fn getEnv(arena: Allocator, key: []const u8) ?[]const u8 {
     return std.process.getEnvVarOwned(arena, key) catch null;
 }
 
+/// Why the library of `targets`, in the package directory `dir`, may not be built: a source that reads the build setting
+/// (src/core/setting_reads.zig), or a library directory that cannot be read. Null when there is no library or nothing is refused.
+pub fn libraryRefusal(arena: Allocator, dir: []const u8, targets: manifest.Targets) Allocator.Error!?[]const u8 {
+    const lib = targets.lib orelse return null;
+    return core.setting_reads.checkLibrary(arena, dir, lib, targets.lib_entry) catch |e| switch (e) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => try std.fmt.allocPrint(arena, "cannot read the library {s}: {s}", .{ lib, @errorName(e) }),
+    };
+}
+
 /// `mopm build` with no program. The exit status.
 pub fn run(arena: Allocator, o: Options) u8 {
     const err = std.io.getStdErr().writer();
@@ -153,6 +166,10 @@ pub fn run(arena: Allocator, o: Options) u8 {
     }) orelse return 1;
     if (project.m.targets.lib == null and project.m.targets.bins.len == 0) {
         err.print("mopm build: mopm.toml declares no [targets] lib or bins, so there is nothing to build; name a program: mopm build <file.mojo>\n", .{}) catch {};
+        return 1;
+    }
+    if (libraryRefusal(arena, ".", project.m.targets) catch return 1) |why| {
+        err.print("mopm build: {s}\n", .{why}) catch {};
         return 1;
     }
     const tc = switch (core.autolink.prepare(arena, .build, o.prefix, getEnv(arena, "CONDA_PREFIX"), getEnv(arena, "MODULAR_HOME")) catch return 1) {
@@ -324,4 +341,27 @@ test "steps: natives of the environment are linked into a binary and not into th
     var found = false;
     for (list[1].cmd.argv) |arg| found = found or std.mem.eql(u8, arg, "/e/lib/libx.a");
     try std.testing.expect(found);
+}
+
+test "libraryRefusal: a library source that reads MOPM_RUNS_ON is refused with the file and line, unless the library is an entry" {
+    var t = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer t.deinit();
+    const a = t.allocator();
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir = try tmp.dir.realpathAlloc(a, ".");
+    try tmp.dir.makePath("src/app");
+    try tmp.dir.writeFile("src/app/pool.mojo", "def size() -> Int:\n    comptime r = get_defined_string[\"MOPM_RUNS_ON\", \"\"]()\n    return 1\n");
+
+    try std.testing.expectEqualStrings(
+        "src/app/pool.mojo:2: a library reads MOPM_RUNS_ON; only an entry reads the build setting. Make this code generic over [RT: Runtime], or, if this package is an entry library, write [targets] lib = { ..., entry = true }",
+        (try libraryRefusal(a, dir, .{ .lib = "src/app" })).?,
+    );
+    try std.testing.expectEqual(@as(?[]const u8, null), try libraryRefusal(a, dir, .{ .lib = "src/app", .lib_entry = true }));
+    // Programs only: no library to check. A library directory that is not there is the compiler's to report.
+    try std.testing.expectEqual(@as(?[]const u8, null), try libraryRefusal(a, dir, .{ .bins = &.{.{ .name = "app", .path = "src/main.mojo" }} }));
+    try std.testing.expectEqual(@as(?[]const u8, null), try libraryRefusal(a, dir, .{ .lib = "src/gone" }));
+    // A library path that is a file cannot be read as a directory: refused, naming it.
+    try tmp.dir.writeFile("src/file", "not a directory");
+    try std.testing.expectEqualStrings("cannot read the library src/file: NotDir", (try libraryRefusal(a, dir, .{ .lib = "src/file" })).?);
 }

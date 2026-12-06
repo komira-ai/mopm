@@ -140,6 +140,7 @@ const TOML_SECTIONS: Record<string, string> = {
   'mopm.toml': 'Top level',
   '[package]': '`[package]`',
   '[toolchain]': '`[toolchain]`',
+  '[build]': '`[build]`',
   "dependency '{s}'": 'Dependencies: `[dependencies]` and `[dev-dependencies]`',
   "native dependency '{s}'": 'Native dependencies: `[native-dependencies]`',
   '[native.{s}]': 'Native libraries: `[native.<id>]`',
