@@ -13,8 +13,8 @@ import { zstdFrame } from '../../zstd';
  * (docs/design/namespaces.md, section 12.4). An operator runs it per stage, beta, then gamma, then prod, each after
  * reading its dry run (service/docs/runbook.md, "Deleting the global names").
  *
- * - A dry run unless `--apply=<digest>` is given. It lists the work from the stage itself (never from a file): every
- *   package whose name has no namespace, with its versions, owners and trusted publishers, the channel objects under each
+ * - A dry run unless `--apply=<digest>` is given. It lists the work from the stage itself: every package whose name
+ *   has no namespace (with `--names-file`, only the names the file lists; their rows and files still come from the stage), with its versions, owners and trusted publishers, the channel objects under each
  *   subdir at the bucket's root (`<subdir>/mojo-<name>-*.conda`) and the version 1 index file. It prints them per name,
  *   the totals and a digest of the whole listing.
  * - `--apply=<digest>` lists again and refuses unless the digest is the dry run's, and refuses unless the stage serves
@@ -24,7 +24,7 @@ import { zstdFrame } from '../../zstd';
  *   name out of the version 1 index and out of the root repodata; its channel objects; its version, owner and publisher
  *   rows; its package row last. A run that stops part way leaves the package row, so the next dry run lists the name
  *   again; it also lists by bucket prefix, so a name whose package row is gone but whose files are not is finished too.
- * - Names that start with `kci_` are kept: listed as kept, never touched, never part of the digest.
+ * - Without `--names-file`, names that start with `kci_` are kept: listed as kept, never touched, never part of the digest.
  * - `--names-file=<path>` makes the work list exactly the flat names the file lists (parseNamesFile), `kci_` names included:
  *   no name is kept and no other name is listed or touched. A listed name the stage does not hold refuses the run (exit
  *   status 2) before anything else is printed or deleted, so the work list never shrinks below the file.
