@@ -1,7 +1,7 @@
 # The service stacks' checks (see service/api/BUCK): `tsc --noEmit`, `jest --ci`, and
 # `cdk synth` of every stage with a dummy account and zone id, as in service-ci.yml.
-# The tests read files outside this package (the API specification, the stage_settings item the Rust side parses, and the
-# table grants of the Rust functions), which are `data` at their paths
+# The tests read files outside this package (the API specification, the stage_settings item the Rust side parses, the
+# table grants of the Rust functions, the notifier's alarm table and the registration records), which are `data` at their paths
 # in the repository: the access stack's policy template, the API's golden grants and
 # recorded wire goldens, and the stages' configuration; the synths also take the API handler bundle (service/api:dist).
 # The site stack deploys the site build (//site:dist, at site/dist), generates its edge router
@@ -36,11 +36,13 @@ _DATA = {
     "service/api/test/fixtures/group-inventory.json": "//service/api:group-inventory.json",
     "service/api/test/fixtures/lambda-auth-grants.json": "//service/api:lambda-auth-grants.json",
     "service/api/test/fixtures/wire": "//service/api:wire_goldens",
+    "service/lambda/fn_notifier/src/alarm.rs": "//service/lambda/fn_notifier:alarm.rs",
     "service/lambda/fn_notifier/tests/fixtures/role_grants.json": "//service/lambda/fn_notifier:role_grants.json",
     "service/lambda/fn_web_login/tests/fixtures/role_grants.json": "//service/lambda/fn_web_login:role_grants.json",
     "service/config/beta.json": "//service/config:beta.json",
     "service/config/gamma.json": "//service/config:gamma.json",
     "service/config/prod.json": "//service/config:prod.json",
+    "service/config/registration": "//service/config:registration",
     "service/infra/access/cfn-exec-policy.template.json": "//service/infra/access:cfn-exec-policy.template.json",
     "service/lambda/fn_tutorial_sandbox/tests/fixtures/grants.json": "//service/lambda/fn_tutorial_sandbox:grants.json",
     "service/lambda/testing/tests/fixtures/web_session_grants.json": "//service/lambda/testing:web_session_grants.json",
