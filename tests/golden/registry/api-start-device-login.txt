@@ -1,4 +1,4 @@
-usage: mopm api start-device-login [--registry <prod|gamma|beta|url>] [--config-dir <dir>] [--json]
+usage: mopm api start-device-login [--sign-in <sign_in>...] [--registry <prod|gamma|beta|url>] [--config-dir <dir>] [--json]
 
 Start a device login and print its codes (one step of 'mopm login').
 
@@ -7,6 +7,8 @@ The approval page shows the requesting client and expires in ten
 minutes. Throttled per IP and per device code.
 
 options:
+  --sign-in <sign_in>...
+      The sign-in flows the client can show besides GitHub's. One value is defined: `login_service`, the environment's login service, whose link is a second code. The registry runs the login service's flow when the stage has `central_sign_in` on and the list holds `login_service`; every other start runs GitHub's flow. A value the registry does not know, or a `sign_in` that is not a list of strings, asks for nothing.
   --registry <prod|gamma|beta|url>
       the registry (default prod)
   --config-dir <dir>

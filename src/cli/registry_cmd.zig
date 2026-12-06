@@ -332,6 +332,38 @@ test "login ends at once, with no more pauses, when the person denies or the reg
     try std.testing.expect((try credentials.load(a, dir, "http://127.0.0.1:1/api/v1")) == null);
 }
 
+test "login keeps working when a poll answer carries a link or a denial reason it does not know" {
+    var st = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer st.deinit();
+    const a = st.allocator();
+    var con = gp.Console.init(a, null);
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir = try tmp.dir.realpathAlloc(a, ".");
+    // A pending answer with a `link` keeps the same device code polling; the approved answer then stores the token.
+    var linked = gt.Script{ .steps = &.{
+        begun("900", "1"),
+        poll("{\"status\":\"pending\",\"link\":{\"verification_uri\":\"https://example.test/link\",\"user_code\":\"CD-34\",\"expires_in\":600}}"),
+        poll("{\"status\":\"approved\",\"token\":\"mopm_tok\",\"handle\":\"ada\"}"),
+        me_step(me_ada),
+    }, .seen = std.ArrayList(gt.Script.Seen).init(a) };
+    try std.testing.expectEqual(@as(u8, 0), try login(loginSession(a, dir), linked.net(), &con, "1.2.3"));
+    try std.testing.expect(linked.mismatch == null);
+    try std.testing.expectEqual(@as(usize, 4), linked.seen.items.len);
+    for (linked.seen.items[1..3]) |x| try std.testing.expectEqualStrings("{\"device_code\":\"dc\"}", x.body.?);
+    const entry = (try credentials.load(a, dir, "http://127.0.0.1:1/api/v1")).?;
+    try std.testing.expectEqualStrings("mopm_tok", entry.token);
+    // A denial with a reason this client does not know, and one with `login_unavailable`, both end the login as denied.
+    const reasons = [_][]const u8{ "{\"status\":\"denied\",\"reason\":\"some_future_reason\"}", "{\"status\":\"denied\",\"reason\":\"login_unavailable\"}" };
+    inline for (reasons) |body| {
+        var denied = gt.Script{ .steps = &.{ begun("900", "3"), poll(body) }, .seen = std.ArrayList(gt.Script.Seen).init(a) };
+        var dcon = gp.Console.init(a, null);
+        try std.testing.expectEqual(@as(u8, 1), try login(loginSession(a, "unused"), denied.net(), &dcon, "1.2.3"));
+        try std.testing.expectEqual(@as(u64, 3), denied.slept);
+        try std.testing.expect(std.mem.endsWith(u8, dcon.err.items, "mopm: the login was denied\n"));
+    }
+}
+
 /// One approved login against `me`, with a fresh credentials directory; returns the console and the stored entry.
 const LoginRun = struct { con: gp.Console, entry: credentials.Entry, code: u8, script: gt.Script };
 
