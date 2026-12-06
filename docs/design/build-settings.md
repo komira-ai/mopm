@@ -205,7 +205,7 @@ program's final build, for that program's runtime. So:
   `src/async_rt/runtime/shared_erasure.mojo`). Such code is instantiated once, whatever the runtime, and it can be
   compiled once into a shared library that programs link. It costs an indirect call per operation, so hot paths stay
   generic.
-- Step 1 measured the final build's time for the fixture program; the libraries' precompile time, to set against
+- Step 1 measured the fixture program's own `mojo build` time; the libraries' precompile time, to set against
   it, is not measured yet (section 7).
 
 ## 2. How the setting reaches the compiler
@@ -541,9 +541,10 @@ Sources read: Cargo's [features](https://doc.rust-lang.org/cargo/reference/featu
 ## 7. The cost of A, measured first
 
 The choice of B over A is recorded with numbers. Step 1 measured them on komira's build farm, for `linux-64`
-(`linux-x86_64`), at the shipped optimization level (`3`). The fixture program is `tests/runs_on_cost` at komira
-`4e819da` (komira-ai/komira#2657; its sources are the same at `2b48b29`, where the builds ran), and its `README.md`
-has the commands. Each number below says whether it was measured or inferred.
+(`linux-x86_64`), at the shipped optimization level (`3`). The fixture program is komira's `tests/runs_on_cost`
+(komira-ai/komira#2657), and the builds ran at its commit `2b48b29`; the pull request's later commits add the
+`README.md` that has the commands and change one comment, not code. Each number below says whether it was measured or
+inferred.
 
 - **Program.** No komira program calls a serverless entry today: `git grep -l "ServerlessEntry\|run_api_gateway_pump" -- src tools`
   finds only files of `src/http_server` and `src/aws_lambda_http` (sources, READMEs, tests) and one comment in
