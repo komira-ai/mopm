@@ -96,7 +96,7 @@ const golden_machine_owned =
     \\      "natives": [],
     \\      "profile": {"opt": 3, "assert": "none", "debug": false, "runs_on": "machine", "host": "owned"},
     \\      "outputs": ["app"],
-    \\      "key": "@KEY_BIN@"
+    \\      "key": "f1733569cec8d5042a40fec8c28b59f129e03b5ca83f136e8dd2f627f6d2eb1d"
     \\    },
     \\    {
     \\      "id": "example/app@1.0.0#mojo1.0.0/lib",
@@ -112,7 +112,7 @@ const golden_machine_owned =
     \\      "natives": [],
     \\      "profile": {"opt": 1, "assert": "all", "debug": false},
     \\      "outputs": ["app.mojoc"],
-    \\      "key": "@KEY_LIB@"
+    \\      "key": "26006bebc0c7967cebad81390820043300c4389e6b37a0611c29c604650a4f7f"
     \\    },
     \\    {
     \\      "id": "example/app@1.0.0#mojo1.0.0/test:tests/test_app.mojo",
@@ -127,7 +127,7 @@ const golden_machine_owned =
     \\      "natives": [],
     \\      "profile": {"opt": 1, "assert": "all", "debug": false, "runs_on": "machine", "host": "owned"},
     \\      "outputs": ["test_app.pass"],
-    \\      "key": "@KEY_TEST@"
+    \\      "key": "eeadfb26a8e80701b429df7090999a5c4bc89e3d6ab3b20901941beb409ead50"
     \\    }
     \\  ]
     \\}
