@@ -227,6 +227,59 @@ test "unit build and test take the unit, the graph, the output and the toolchain
     try std.testing.expectEqualStrings("x86-64-v3", parseArgs(&with_cpu).?.target_cpu.?);
     const empty_cpu = build ++ [_][]const u8{ "--target-cpu", "" };
     try std.testing.expect(parseArgs(&empty_cpu) == null);
+    // The build setting's flags, as given: checked by settingProblem, then against the unit's profile.
+    try std.testing.expect(b.setting.runs_on == null and b.setting.host == null);
+    const with_setting = build ++ [_][]const u8{ "--runs-on", "machine", "--host", "owned" };
+    const s = parseArgs(&with_setting).?;
+    try std.testing.expectEqualStrings("machine", s.setting.runs_on.?);
+    try std.testing.expectEqualStrings("owned", s.setting.host.?);
+    const empty_host = build ++ [_][]const u8{ "--host", "" };
+    try std.testing.expect(parseArgs(&empty_host) == null);
+}
+
+test "settingProblem: an unknown place or host, a host off a machine and a machine with no host are usage errors; a lone --host waits for the profile" {
+    var st = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer st.deinit();
+    const a = st.allocator();
+    try std.testing.expect((try settingProblem(a, .{})) == null);
+    try std.testing.expect((try settingProblem(a, .{ .runs_on = "aws-lambda" })) == null);
+    try std.testing.expect((try settingProblem(a, .{ .runs_on = "machine", .host = "shared" })) == null);
+    try std.testing.expect((try settingProblem(a, .{ .host = "owned" })) == null);
+    try std.testing.expectEqualStrings("--runs-on mars: \"mars\" is not a place mopm knows; use \"aws-lambda\", \"cloud-run\" or \"machine\"", (try settingProblem(a, .{ .runs_on = "mars" })).?);
+    try std.testing.expectEqualStrings("--host big: \"big\" is not a host mopm knows; use \"shared\" or \"owned\"", (try settingProblem(a, .{ .host = "big" })).?);
+    try std.testing.expectEqualStrings("--host owned: host is only for runs-on = \"machine\"; this build runs on \"cloud-run\"", (try settingProblem(a, .{ .runs_on = "cloud-run", .host = "owned" })).?);
+    try std.testing.expectEqualStrings("--runs-on machine: runs-on = \"machine\" needs --host shared or --host owned", (try settingProblem(a, .{ .runs_on = "machine" })).?);
+    // Usage errors are reported before any input is read: exit 2 from main, with no graph file at all.
+    try std.testing.expectEqual(exit_usage, main(a, &.{ "build", "--unit", "u", "--graph", "no-such-graph.json", "--out", "o", "--toolchain", "t", "--runs-on", "mars" }));
+}
+
+// Defect it catches: `mopm unit build` compiling a program whose profile and flags do not make a setting (here a host for a
+// Lambda program), instead of refusing it before the compiler starts.
+test "a setting the profile and the flags cannot make is refused (exit 4) before the compiler runs; a library unit is not" {
+    var st = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer st.deinit();
+    const a = st.allocator();
+    const lambda_bin =
+        \\{"id": "example/p@1.0.0#mojo1.0.0/bin:p", "package": "example/p", "import": "p", "version": "1.0.0", "kind": "bin", "srcs": [{"path": "src/main.mojo", "sha256": "cde0429ba5478089419b8a36797f74089554914623c732054e04dd6eb2e49afd"}], "deps": [], "natives": [], "profile": {"opt": 3, "assert": "none", "debug": false, "runs_on": "aws-lambda"}, "outputs": ["p"]},
+    ++ lib_unit;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile("g.json", try std.mem.replaceOwned(u8, a, try std.mem.replaceOwned(u8, a, empty_graph, "@U@", lambda_bin), "@F@", "7"));
+    try tmp.dir.makePath("tc");
+    try tmp.dir.writeFile("tc/CLOSURE_SHA256", "c\n");
+    try tmp.dir.writeFile("tc/mojo_compile", "not executable\n");
+    const root = try tmp.dir.realpathAlloc(a, ".");
+    try tmp.dir.makePath("src/p");
+    try tmp.dir.writeFile("src/main.mojo", "def main():\n    pass\n");
+    var args = Args{ .verb = .build, .unit = "example/p@1.0.0#mojo1.0.0/bin:p", .graph = try std.fs.path.join(a, &.{ root, "g.json" }), .out = try std.fs.path.join(a, &.{ root, "out" }), .toolchain = try std.fs.path.join(a, &.{ root, "tc" }), .src = root };
+    // Every input is there: with the profile's setting alone the run goes on to the wrapper, which cannot be executed here.
+    try std.testing.expect(if (run(a, args, null)) |_| false else |e| e != error.Refused);
+    // --host owned on a Lambda program: refused, so the same inputs never reach the wrapper.
+    args.setting = .{ .host = "owned" };
+    try std.testing.expectEqual(exit_refused, try run(a, args, null));
+    // The library is built whatever the flags: it is accepted and goes on to the wrapper, which cannot be executed here.
+    args.unit = "example/p@1.0.0#mojo1.0.0/lib";
+    try std.testing.expect(if (run(a, args, null)) |_| false else |e| e != error.Refused);
 }
 
 const empty_graph =
@@ -244,9 +297,12 @@ test "a unit graph of another format is refused with its message; this format is
     defer st.deinit();
     const a = st.allocator();
     try std.testing.expect((try formatProblem(a, "g.json", core.unit_graph.format_version)) == null);
-    try std.testing.expectEqualStrings("g.json is unit graph format 1; this mopm reads 6", (try formatProblem(a, "g.json", 1)).?);
-    try std.testing.expectEqualStrings("g.json is unit graph format 5; this mopm reads 6", (try formatProblem(a, "g.json", 5)).?);
-    try std.testing.expectEqualStrings("g.json is unit graph format 7; this mopm reads 6", (try formatProblem(a, "g.json", 7)).?);
+    // 7: a graph whose units carry the build setting in their profiles.
+    try std.testing.expect((try formatProblem(a, "g.json", core.unit_graph.format_setting)) == null);
+    try std.testing.expect((try formatProblem(a, "g.json", 7)) == null);
+    try std.testing.expectEqualStrings("g.json is unit graph format 1; this mopm reads 6 and 7", (try formatProblem(a, "g.json", 1)).?);
+    try std.testing.expectEqualStrings("g.json is unit graph format 5; this mopm reads 6 and 7", (try formatProblem(a, "g.json", 5)).?);
+    try std.testing.expectEqualStrings("g.json is unit graph format 8; this mopm reads 6 and 7", (try formatProblem(a, "g.json", 8)).?);
 
     var with_loads = core.unit_graph.Unit{ .id = "example/p@1.0.0#mojo1.0.0/test:tests/test_p.mojo", .package = "example/p", .import = "p", .version = "1.0.0", .kind = "test" };
     try std.testing.expect((try testLoadsProblem(a, with_loads)) == null);
@@ -270,6 +326,14 @@ test "a unit graph of another format is refused with its message; this format is
     var new = base;
     new.graph = try std.fs.path.join(a, &.{ root, "new.json" });
     try std.testing.expectEqual(exit_refused, try run(a, new, null));
+    try tmp.dir.writeFile("seven.json", try std.mem.replaceOwned(u8, a, no_units, "@F@", "7"));
+    try tmp.dir.writeFile("eight.json", try std.mem.replaceOwned(u8, a, no_units, "@F@", "8"));
+    var seven = base;
+    seven.graph = try std.fs.path.join(a, &.{ root, "seven.json" });
+    try std.testing.expectEqual(exit_refused, try run(a, seven, null));
+    var eight = base;
+    eight.graph = try std.fs.path.join(a, &.{ root, "eight.json" });
+    try std.testing.expectEqual(@as(u8, 1), try run(a, eight, null));
     // A unit that is there is checked before anything runs: the toolchain directory is missing, so it is refused (4).
     var one = base;
     one.graph = try std.fs.path.join(a, &.{ root, "one.json" });

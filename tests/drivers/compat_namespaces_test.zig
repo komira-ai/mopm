@@ -478,6 +478,52 @@ test "the previous release reads a unit graph of format 6 only as far as its for
     try std.testing.expectEqual(@as(u32, 5), @max(@max(g0.format_version, g0.format_loads), @max(g0.format_provided, g0.format_link)));
 }
 
+test "the previous release refuses a unit graph of format 7, the build setting's, by its number; this release reads it" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    try verifySnapshot(a);
+
+    const sha = "a" ** 64;
+    const g = core.unit_graph.Graph{
+        .unit_graph = core.unit_graph.format_setting,
+        .package = "example/hello@0.1.0",
+        .mojo = "1.0.0",
+        .toolchain = .{
+            .mojo = "1.0.0",
+            .subdir = "linux-64",
+            .cc_target = "x86_64-linux-gnu",
+            .closure_sha256 = sha,
+            .zig = .{ .version = "0.12.0", .url = "https://example.invalid/zig.tar.xz", .sha256 = sha, .size = 1 },
+            .components = &.{},
+        },
+        .units = &.{.{
+            .id = "example/hello@0.1.0#mojo1.0.0/bin:hello",
+            .package = "example/hello",
+            .import = "hello",
+            .version = "0.1.0",
+            .kind = "bin",
+            .srcs = &.{.{ .path = "src/main.mojo", .sha256 = sha }},
+            .profile = .{ .opt = 3, .assert = "none", .debug = false, .runs_on = "machine", .host = "owned" },
+            .outputs = &.{"hello"},
+        }},
+    };
+    const text = try core.unit_graph.render(a, g);
+    const now = try core.unit_graph.parse(a, text);
+    try std.testing.expectEqual(@as(u32, 7), now.unit_graph);
+    try std.testing.expectEqualStrings("machine", now.units[0].profile.?.runs_on.?);
+    try std.testing.expectEqualStrings("owned", now.units[0].profile.?.host.?);
+
+    // The previous release's reader takes the file and drops the setting (its profile has no such fields); its format check
+    // stops `mopm unit` at the number, which none of its formats is, so it never builds the program without its setting.
+    const old = try prev.unit_graph.parse(a, text);
+    try std.testing.expectEqual(@as(u32, 7), old.unit_graph);
+    const g0 = prev.unit_graph;
+    for ([_]u32{ g0.format_version, g0.format_loads, g0.format_provided, g0.format_link }) |known| {
+        try std.testing.expect(known != old.unit_graph);
+    }
+}
+
 // ---- This release reading what the previous release writes --------------------------------------------------------------------
 
 test "this release refuses the previous fake registry: it serves no index version 2" {

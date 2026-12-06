@@ -2989,3 +2989,21 @@ test "a member with publish = false is in the graph exactly as the same member w
     }
     try std.testing.expectEqualStrings(texts[0], texts[1]);
 }
+
+// A graph without the build setting is format 6, and this mopm reads every format 6 graph it wrote before the setting
+// existed as it read it then: the same format, no profile naming a place, and the same bytes when written again.
+test "every format 6 golden here reads back as format 6 with no setting in any profile, and renders to the same bytes" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    for ([_][]const u8{ golden_1_0_0 ++ "\n", golden_member_natives ++ "\n" }) |golden| {
+        const g = try parse(a, golden);
+        try std.testing.expectEqual(@as(u32, 6), g.unit_graph);
+        try std.testing.expectEqual(format_version, g.unit_graph);
+        for (g.units) |u| {
+            const p = u.profile orelse continue;
+            try std.testing.expect(p.runs_on == null and p.host == null);
+        }
+        try std.testing.expectEqualStrings(golden, try render(a, g));
+    }
+}
