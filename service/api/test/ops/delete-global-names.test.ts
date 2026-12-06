@@ -1,10 +1,13 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { authTablesFor, DynamoAuthStore } from '../../src/auth/dynamo-auth-store';
 import { MemoryAuthStore } from '../../src/auth/memory-auth-store';
 import type { AuthStore } from '../../src/auth/types';
 import { API_ROWS_VIEW } from '../../src/group';
 import { indexKey } from '../../src/index-files';
 import { main, realDeps, stageChecks } from '../../src/ops/delete-global-names/main';
-import { digestOf, listStage, parseDeleteArgs, runDelete, withoutName, type DeleteArgs, type DeleteDeps, type StageChecks } from '../../src/ops/delete-global-names/tool';
+import { digestOf, listStage, parseDeleteArgs, parseNamesFile, runDelete, withoutName, type DeleteArgs, type DeleteDeps, type StageChecks } from '../../src/ops/delete-global-names/tool';
 import type { HttpFn } from '../../src/publish/aws';
 import { MemoryObjectStore } from '../../src/publish/memory';
 import { buildRepodata, buildRepodataJson } from '../../src/repodata';
@@ -145,10 +148,10 @@ describe.each(RIGS)('the deletion: %s', (label, make) => {
     out: (l) => out.push(l),
   });
 
-  const run = (over: Partial<DeleteArgs> = {}) => runDelete({ stage: 'beta', ...BASE, ...over }, deps());
-  const dryRunDigest = async (over: Partial<DeleteArgs> = {}) => {
+  const run = (over: Partial<DeleteArgs> = {}, names?: readonly string[]) => runDelete({ stage: 'beta', ...BASE, ...over }, deps(), names);
+  const dryRunDigest = async (over: Partial<DeleteArgs> = {}, names?: readonly string[]) => {
     out = [];
-    expect(await run(over)).toBe(0);
+    expect(await run(over, names)).toBe(0);
     return out.find((l) => l.kind === 'digest')!.digest as string;
   };
 
@@ -405,6 +408,149 @@ describe.each(RIGS)('the deletion: %s', (label, make) => {
     });
   });
 
+  describe('--names-file', () => {
+    // The names the file lists: the stage's two kci_ packages, which a run without the file keeps.
+    const LISTED = ['kci_api', 'kci_core'];
+    const OTHERS = ['http_client', 'json', 'komira-ai/json', 'orphan'];
+
+    /** A second kci_ package, in another subdir, with its own owner and index file. */
+    beforeEach(async () => {
+      await rig.store.createPackage({ name: 'kci_core', state: 'active', created_at: '2026-11-01T00:00:00Z' });
+      await version('kci_core', '0.2.0', ['noarch']);
+      await rig.store.addOwner({ name: 'kci_core', github_id: 9, handle: 'user9', added_at: '2026-11-01T00:00:00Z' });
+      await bucket.put(indexKey('kci_core'), Buffer.from('{}\n'), { contentType: 'application/x-ndjson' });
+      await writeRepodata();
+      ops = [];
+    });
+
+    /** Everything of the names that are not listed: their rows, audit, keys, and their entries in every root repodata. */
+    async function others() {
+      const repodata: Record<string, unknown> = {};
+      for (const subdir of ['linux-64', 'linux-aarch64', 'noarch', 'osx-arm64', 'win-64']) {
+        const doc = JSON.parse((await bucket.get(`${subdir}/repodata.json`))!.toString()) as { packages: Record<string, unknown>; 'packages.conda': Record<string, unknown>; removed: string[] };
+        const notListed = (file: string) => !file.startsWith('mojo-kci_');
+        repodata[subdir] = {
+          packages: Object.keys(doc.packages).filter(notListed),
+          conda: Object.entries(doc['packages.conda']).filter(([f]) => notListed(f)),
+          removed: doc.removed.filter(notListed),
+        };
+      }
+      return {
+        names: (await rig.store.listPackageNames()).filter((n) => !LISTED.includes(n)),
+        rows: await Promise.all(OTHERS.map(async (n) => [n, await rig.store.listVersions(n), await rig.store.listOwners(n), await auth.listTrustedPublishers(n), await rig.store.listAudit(n)])),
+        keys: [...bucket.objects.entries()].filter(([k]) => !k.includes('kci_') && !k.includes('repodata.json')).map(([k, v]) => `${k} ${v.body.toString('base64')}`).sort(),
+        repodata,
+      };
+    }
+
+    test('lists exactly the listed kci_ names, with no kept line, and the apply deletes exactly those', async () => {
+      out = [];
+      expect(await run({}, LISTED)).toBe(0);
+      expect(ops).toEqual([]);
+      expect(out).toEqual([
+        { kind: 'name', name: 'kci_api', package: true, versions: ['0.1.337 published'], owners: ['user7'], publishers: ['tp_1'], objects: 1, bytes: 3, index: 'index/kc/i_/kci_api' },
+        { kind: 'name', name: 'kci_core', package: true, versions: ['0.2.0 published'], owners: ['user9'], publishers: [], objects: 1, bytes: 3, index: 'index/kc/i_/kci_core' },
+        { kind: 'checks', ...PASSING },
+        { kind: 'totals', stage: 'beta', names: 2, packages: 2, versions: 2, owners: 2, publishers: 1, objects: 2, bytes: 6, index_files: 2, kept: 0 },
+        { kind: 'digest', digest: expect.stringMatching(/^[0-9a-f]{64}$/), dry_run: true },
+      ]);
+      const digest = out[out.length - 1]!.digest as string;
+      expect(digestOf(await listStage('beta', deps(), LISTED))).toBe(digest);
+
+      out = [];
+      expect(await run({ apply: digest }, LISTED)).toBe(0);
+      const ref = (n: string) => `delete_global-${n}-${digest.slice(0, 16)}`;
+      expect(ops).toEqual([
+        'audit kci_api',
+        'delete index/kc/i_/kci_api',
+        'put linux-64/repodata.json',
+        'put linux-64/repodata.json.zst',
+        `invalidate ${ref('kci_api')} /index/kc/i_/kci_api,/linux-64/repodata.json,/linux-64/repodata.json.zst`,
+        'delete linux-64/mojo-kci_api-0.1.337-mojo1.0.0_0.conda',
+        'version kci_api 0.1.337',
+        'owner kci_api 7',
+        'publisher kci_api tp_1',
+        'package kci_api',
+        'audit kci_core',
+        'delete index/kc/i_/kci_core',
+        'put noarch/repodata.json',
+        'put noarch/repodata.json.zst',
+        `invalidate ${ref('kci_core')} /index/kc/i_/kci_core,/noarch/repodata.json,/noarch/repodata.json.zst`,
+        'delete noarch/mojo-kci_core-0.2.0-mojo1.0.0_0.conda',
+        'version kci_core 0.2.0',
+        'owner kci_core 9',
+        'package kci_core',
+        `invalidate delete_global-files-${digest.slice(0, 16)} /linux-64/mojo-*,/noarch/mojo-*`,
+      ]);
+      expect(out.filter((l) => l.kind === 'deleted').map((l) => l.name)).toEqual(LISTED);
+      expect(out[out.length - 1]).toEqual({ kind: 'done', stage: 'beta', names: 2, digest });
+      for (const n of LISTED) {
+        expect(await rig.store.listVersions(n)).toEqual([]);
+        expect(await rig.store.listOwners(n)).toEqual([]);
+        expect(await auth.listTrustedPublishers(n)).toEqual([]);
+        expect(bucket.keys().filter((k) => k.includes(n))).toEqual([]);
+        const audit = await rig.store.listAudit(n);
+        expect(audit[audit.length - 1]).toMatchObject({ action: 'delete_global', detail: { stage: 'beta', digest, versions: '1', objects: '1' } });
+      }
+      expect(await rig.store.listPackageNames()).toEqual(['http_client', 'json', 'komira-ai/json']);
+    });
+
+    test('leaves every flat name it does not list as it was: rows, audit, files, index files and repodata entries', async () => {
+      const before = await others();
+      expect(await run({ apply: await dryRunDigest({}, LISTED) }, LISTED)).toBe(0);
+      expect(await others()).toEqual(before);
+      // The listed names are gone from the root repodata the others stay in.
+      expect(await repodataNames('linux-64')).toEqual({ conda: ['mojo-http_client', 'mojo-json'], removed: ['mojo-json-0.2.0-mojo1.0.0_0.conda'] });
+      expect(await repodataNames('noarch')).toEqual({ conda: [], removed: [] });
+    });
+
+    test('a listed name the stage does not hold refuses the dry run and the apply (exit 2), and nothing is deleted', async () => {
+      const digest = await dryRunDigest({}, ['kci_api']);
+      const before = await state();
+      for (const over of [{}, { apply: digest }]) {
+        ops = [];
+        out = [];
+        expect(await run(over, ['kci_api', 'kci_gone', 'komira_core'])).toBe(2);
+        expect(ops).toEqual([]);
+        expect(out).toEqual([{ kind: 'refused', reason: 'the stage does not hold every listed name: the work list is the file, never less', missing: ['kci_gone', 'komira_core'] }]);
+      }
+      expect(await state()).toEqual(before);
+    });
+
+    test('a listed name the stage holds only as files or an index file counts as held', async () => {
+      out = [];
+      expect(await run({}, ['orphan'])).toBe(0);
+      expect(out.filter((l) => l.kind === 'name')).toEqual([
+        { kind: 'name', name: 'orphan', package: false, versions: [], owners: [], publishers: [], objects: 1, bytes: 2, index: 'index/or/ph/orphan' },
+      ]);
+    });
+
+    test('a change to a name it does not list does not change the digest; a change to a listed one does', async () => {
+      const digest = await dryRunDigest({}, LISTED);
+      await version('json', '0.3.0', ['noarch']);
+      expect(await dryRunDigest({}, LISTED)).toBe(digest);
+      await version('kci_core', '0.2.1', ['noarch']);
+      expect(await dryRunDigest({}, LISTED)).not.toBe(digest);
+    });
+  });
+
+  describe('without --names-file', () => {
+    test('the listing, the kept names and the digest are those of the release before the flag, byte for byte', async () => {
+      out = [];
+      expect(await run()).toBe(0);
+      // The lines as main prints them (JSON.stringify of each), and the digest the tool gave for this stage before --names-file.
+      expect(out.map((l) => JSON.stringify(l))).toEqual([
+        '{"kind":"name","name":"http_client","package":true,"versions":["1.0.0 published"],"owners":["user7","user9"],"publishers":[],"objects":2,"bytes":6,"index":"index/ht/tp/http_client"}',
+        '{"kind":"name","name":"json","package":true,"versions":["0.1.0 published","0.2.0 yanked"],"owners":["user7"],"publishers":["tp_1","tp_2"],"objects":3,"bytes":9,"index":"index/js/on/json"}',
+        '{"kind":"name","name":"orphan","package":false,"versions":[],"owners":[],"publishers":[],"objects":1,"bytes":2,"index":"index/or/ph/orphan"}',
+        '{"kind":"kept","name":"kci_api","reason":"kci_ packages are kept"}',
+        '{"kind":"checks","index_versions":[1,2],"api_v2_served":true}',
+        '{"kind":"totals","stage":"beta","names":3,"packages":2,"versions":3,"owners":3,"publishers":2,"objects":6,"bytes":17,"index_files":3,"kept":1}',
+        '{"kind":"digest","digest":"7cda8d1555f6d00c19a37ab59009c129fe73924c41cfdc698370bec623a10a19","dry_run":true}',
+      ]);
+    });
+  });
+
   describe('the digest refusal', () => {
     const refusedUnchanged = async (digest: string, over: Partial<DeleteArgs> = {}) => {
       const before = await state();
@@ -643,6 +789,87 @@ describe('the entry point', () => {
     } finally {
       fetchSpy.mockRestore();
     }
+  });
+});
+
+describe('the names file', () => {
+  const argv = ['--stage=prod', '--bucket=b', '--distribution=d', '--config-url=https://x.invalid/index/config.json', '--names-file=kci.txt'];
+  /** A stage whose every read fails the test: a refusal of the file must come before the adapters are built. */
+  const untouchable = (): DeleteDeps => {
+    throw new Error('the stage adapters were built');
+  };
+
+  test('is a flag with a path', () => {
+    expect(parseDeleteArgs(argv)).toEqual({ stage: 'prod', bucket: 'b', distribution: 'd', configUrl: 'https://x.invalid/index/config.json', namesFile: 'kci.txt' });
+    expect(() => parseDeleteArgs([...argv, '--names-file=other.txt'])).toThrow('--names-file is given twice');
+  });
+
+  test('gives its names in order: # lines are ignored, and a newline may end the last line', () => {
+    expect(parseNamesFile('f', '# the kci names, sorted\nkci_api\n#kci_0 is not listed\nkci_core\n')).toEqual(['kci_api', 'kci_core']);
+    expect(parseNamesFile('f', 'kci_api')).toEqual(['kci_api']);
+  });
+
+  test.each([
+    ['an empty file', '', '--names-file kci.txt lists no names'],
+    ['a file of # lines only', '# none yet\n', '--names-file kci.txt lists no names'],
+    ['an unsorted file', 'kci_core\nkci_api\n', '--names-file kci.txt line 2: kci_api comes before kci_core: the names are sorted'],
+    ['a repeated name', 'kci_api\nkci_core\nkci_api\n', '--names-file kci.txt line 3: kci_api is listed twice'],
+    ['a repeated name next to itself', 'kci_api\nkci_api\n', '--names-file kci.txt line 2: kci_api is listed twice'],
+    ['a namespaced name', 'komira-ai/kci_api\n', '--names-file kci.txt line 1: not a flat name: "komira-ai/kci_api"'],
+    ['a name with a capital', '# x\nKci_api\n', '--names-file kci.txt line 2: not a flat name: "Kci_api"'],
+    ['a name with a space after it', 'kci_api \n', '--names-file kci.txt line 1: not a flat name: "kci_api "'],
+    ['a blank line', 'kci_api\n\nkci_core\n', '--names-file kci.txt line 2: not a flat name: ""'],
+    ['a CRLF line end', 'kci_api\r\n', '--names-file kci.txt line 1: not a flat name: "kci_api\\r"'],
+    ['a one-letter name', 'k\n', '--names-file kci.txt line 1: not a flat name: "k"'],
+  ])('%s is refused with exit status 1, and nothing is read from the stage', async (_why, text, message) => {
+    const err = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    const read: string[] = [];
+    try {
+      expect(
+        await main(argv, untouchable, async (path) => {
+          read.push(path);
+          return text;
+        }),
+      ).toBe(1);
+      expect(err.mock.calls).toEqual([[message]]);
+      expect(read).toEqual(['kci.txt']);
+    } finally {
+      err.mockRestore();
+    }
+  });
+
+  test('without a reader given, main reads the file from the disk', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'delete-global-names-'));
+    const err = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const file = join(dir, 'kci.txt');
+      writeFileSync(file, '# none\n');
+      const flags = [...argv.slice(0, 4), `--names-file=${file}`];
+      expect(await main(flags, untouchable)).toBe(1);
+      expect(err.mock.calls).toEqual([[`--names-file ${file} lists no names`]]);
+      // A file that is not there is the reader's error, and exit status 1.
+      expect(await main([...argv.slice(0, 4), `--names-file=${join(dir, 'missing.txt')}`], untouchable)).toBe(1);
+      expect(err.mock.calls[1]![0]).toContain('ENOENT');
+    } finally {
+      err.mockRestore();
+      rmSync(dir, { recursive: true });
+    }
+  });
+
+  test('a good file is passed to the run: the dry run lists the names it gives', async () => {
+    const lines: Array<Record<string, unknown>> = [];
+    const store = new MemoryObjectStore();
+    await store.put(indexKey('kci_api'), Buffer.from('{}\n'), { contentType: 'application/x-ndjson' });
+    const deps: DeleteDeps = {
+      registry: { listPackageNames: async () => [], versionsOf: async (ns) => new Map(ns.map((n) => [n, []])), listOwners: async () => [], removeOwner: async () => undefined, appendAudit: async () => undefined, deleteVersionRow: async () => undefined, deletePackageRow: async () => undefined },
+      publishers: { listTrustedPublishers: async () => [], removeTrustedPublisher: async () => undefined },
+      bucket: store,
+      invalidator: { invalidate: async () => undefined },
+      checks: async () => PASSING,
+      out: (l) => lines.push(l),
+    };
+    expect(await main(argv, () => deps, async () => 'kci_api\n')).toBe(0);
+    expect(lines.filter((l) => l.kind === 'name' || l.kind === 'kept').map((l) => `${l.kind} ${l.name}`)).toEqual(['name kci_api']);
   });
 });
 

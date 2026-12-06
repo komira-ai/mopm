@@ -166,7 +166,9 @@ A package can publish programs, for example benchmarks users run on their own ma
 
 ### `[build]`
 
-Where the package's programs run ([the build settings design](design/build-settings.md)). Only a package with programs (`[targets] bins`) may have the table: a library reads the setting and never sets it. mopm checks it when it reads the file, and `mopm metadata` prints it under `build` (only when the file has the table). No command compiles with it yet: `mopm build`, `run` and `test` do not pass it to the compiler.
+Where the package's programs run ([the build settings design](design/build-settings.md)). Only a package with programs (`[targets] bins`) may have the table: a library reads the setting and never sets it. mopm checks it when it reads the file, and `mopm metadata` prints it under `build` (only when the file has the table).
+
+`mopm build` (with no program) and `mopm test` compile with it: each program's and each test's `mojo build` gets `-D MOPM_RUNS_ON=<runs-on>` and, for `machine`, `-D MOPM_HOST=<host>`; the library's `mojo precompile` never does, so its `.mojoc` is the same for every setting. A package without `[build]` compiles with the same commands as before. The flags `--runs-on <aws-lambda|cloud-run|machine>` and `--host <shared|owned>` of `mopm build`, `mopm run` and `mopm test` win over the table for one command: `--runs-on` replaces both keys, so `host` then comes from `--host` alone (a manifest with `runs-on = "machine"` and `host = "owned"`, built with `--runs-on aws-lambda`, builds for Lambda), and `--host` alone keeps the table's `runs-on`. `mopm build <file.mojo>` and `mopm run` take the setting from the flags only. `mopm build` and `mopm run` refuse `aws-lambda` and `cloud-run` for macOS, where those places' Linux programs cannot be built. Every input with its defines or its message is in [spec/build-settings.md](../spec/build-settings.md).
 
 | key | type | default | allowed | example |
 |---|---|---|---|---|
@@ -210,7 +212,7 @@ Accepted does not mean used. This table says, for every table and key, which com
 | `package.readme` | `publish`, which sends the file's text; `--readme <file>` overrides it |
 | `package.publish` | `pack`, `publish` and `stage`, which refuse a package with `publish = false` (`stage` with no names leaves it out); no other command reads it, so `lock`, `sync`, `build`, `test` and `plan` treat the package like any other |
 | `package.mojo`, `toolchain.mojo` | `lock`, `update`, `add`, `remove`, `sync`, `plan` |
-| `build.runs-on`, `build.host` | metadata only |
+| `build.runs-on`, `build.host` | `build` (with no program) and `test`, which pass them to each program's and test's compile as `-D MOPM_RUNS_ON` and `-D MOPM_HOST` (see `[build]`) |
 | `package.metadata` | metadata only |
 | `dependencies` | `lock`, `update`, `tree`, `sync`, `plan`; `pack` writes them as the package's conda dependencies |
 | `dev-dependencies` | `lock`, `tree`, `plan`; not packed |

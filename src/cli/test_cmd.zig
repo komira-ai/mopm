@@ -10,7 +10,9 @@
 //!       that has tests with the `mojo build` command line `mopm build` uses
 //!       (core/autolink.zig: same environment, same native link arguments),
 //!       plus `-D ASSERT=all --optimization-level 1` and `-I <root>/src` (the package's own sources,
-//!       which its tests import by name). A bare file is built
+//!       which its tests import by name). The build setting (`[build]` of the
+//!       root's mopm.toml under `--runs-on` and `--host`, core/build_setting.zig)
+//!       adds its defines right after `-D ASSERT=all`. A bare file is built
 //!       through its generated harness, target/mopm/gen/<hash>/<name>.mojo;
 //!       the binary is target/mopm/bin/<hash>/<stem>. Each binary's
 //!       `--skip-all` listing is compared with the scan as in --check. Then
@@ -30,7 +32,8 @@
 //!
 //! Exit status: 0 every test that ran passed (FLAKY included, unless
 //! --deny-flaky); 1 a test did not pass (FAIL, CRASH, TIMEOUT, OOM, or
-//! FLAKY with --deny-flaky); 2 a usage error, a discovery error, a listing that differs
+//! FLAKY with --deny-flaky); 2 a usage error, a discovery error, a refused build
+//! setting (or mopm.toml, with --runs-on or --host), a listing that differs
 //! from the scan, a file that did not build, or no test to run (unless
 //! --allow-empty); 5 a mopm or toolchain problem: no usable environment, a
 //! `--skip-all` listing mopm cannot read, or a test whose process group
@@ -50,10 +53,11 @@ const usage =
     \\usage: mopm test [<path>...] [--prefix <dir>] [--timeout <seconds>]
     \\                 [--memory <MiB>] [--opt-level <0-3>] [--format human|json]
     \\                 [--junit <file>] [--allow-empty] [--strict-discovery]
-    \\                 [--retries <n>] [--deny-flaky] [<selection>] [-- <pattern>...]
-    \\       mopm test --list [--check [--strict-discovery] [--prefix <dir>]]
+    \\                 [--retries <n>] [--deny-flaky] [<setting>] [<selection>] [-- <pattern>...]
+    \\       mopm test --list [--check [--strict-discovery] [--prefix <dir>] [<setting>]]
     \\                 [<selection>] [<path>...] [-- <pattern>...]
     \\  <selection>: [--skip <pattern>]... [--exact] [--ignored | --include-ignored]
+    \\  <setting>: [--runs-on <aws-lambda|cloud-run|machine>] [--host <shared|owned>]
     \\
 ;
 
@@ -78,6 +82,8 @@ const Opts = struct {
     skips: std.ArrayList([]const u8),
     exact: bool = false,
     ignored: test_filter.Ignored = .skip,
+    /// `--runs-on`, `--host`: over each root's `[build]` (core/build_setting.zig).
+    setting: core.build_setting.Flags = .{},
     /// Test-only (the supervisor self-test): never kill the process group.
     no_group_kill: bool = false,
     /// Test-only (the supervisor end-to-end test): the deadline counts from the poll that finds this file.
@@ -92,6 +98,8 @@ const File = struct {
     /// As printed and as opened: relative to the root it was found under,
     /// joined to it unless the root is ".", or as given on the command line.
     display: []const u8,
+    /// The index in `Opts.paths` of the path it was found under: whose build setting it is built with.
+    root: usize = 0,
 };
 
 fn lessFile(_: void, a: File, b: File) bool {
@@ -169,6 +177,12 @@ fn parse(arena: std.mem.Allocator, args: []const []const u8) !Parsed {
         } else if (optValue(args, &i, "--prefix")) |v| {
             if (v.len == 0) return .{ .usage = "--prefix needs a directory" };
             o.prefix = v;
+        } else if (optValue(args, &i, "--runs-on")) |v| {
+            if (v.len == 0) return .{ .usage = "--runs-on needs a place: aws-lambda, cloud-run or machine" };
+            o.setting.runs_on = v;
+        } else if (optValue(args, &i, "--host")) |v| {
+            if (v.len == 0) return .{ .usage = "--host needs shared or owned" };
+            o.setting.host = v;
         } else if (optValue(args, &i, "--timeout")) |v| {
             const n = std.fmt.parseInt(u64, v, 10) catch 0;
             if (n == 0 or n > 86400) return .{ .usage = try std.fmt.allocPrint(arena, "--timeout takes whole seconds from 1 to 86400, not '{s}'", .{v}) };
@@ -196,6 +210,7 @@ fn parse(arena: std.mem.Allocator, args: []const []const u8) !Parsed {
         if (o.runOnly()) return .{ .usage = "--timeout, --memory, --format, --junit, --allow-empty, --retries and --deny-flaky apply only when running tests, not with --list" };
         if (o.opt_level != null) return .{ .usage = "--opt-level applies only when running tests" };
         if (!o.check and (o.strict or o.prefix != null)) return .{ .usage = "with --list, --strict-discovery and --prefix apply only with --check" };
+        if (!o.check and (o.setting.runs_on != null or o.setting.host != null)) return .{ .usage = "with --list, --runs-on and --host apply only with --check, which builds the tests" };
     } else if (o.check) {
         return .{ .usage = "--check applies only with --list (running tests always checks the listing)" };
     }
@@ -237,7 +252,7 @@ fn run(arena: std.mem.Allocator, args: []const []const u8) !u8 {
 
     // The files, deduplicated by their display path.
     var files = std.ArrayList(File).init(arena);
-    for (o.paths.items) |p| {
+    for (o.paths.items, 0..) |p, root| {
         const st = std.fs.cwd().statFile(p) catch |e| {
             try err.print("mopm test: {s}: {s}\n", .{ p, @errorName(e) });
             return 2;
@@ -245,10 +260,10 @@ fn run(arena: std.mem.Allocator, args: []const []const u8) !u8 {
         if (st.kind == .directory) {
             for (try test_harness.findTestFiles(arena, p)) |rel| {
                 const shown = if (std.mem.eql(u8, p, ".")) rel else try std.fs.path.join(arena, &.{ p, rel });
-                try files.append(.{ .display = shown });
+                try files.append(.{ .display = shown, .root = root });
             }
         } else {
-            try files.append(.{ .display = p });
+            try files.append(.{ .display = p, .root = root });
         }
     }
     std.sort.insertion(File, files.items, {}, lessFile);
@@ -316,6 +331,22 @@ fn run(arena: std.mem.Allocator, args: []const []const u8) !u8 {
         return listSelected(arena, plans.items);
     }
 
+    // The build setting of each root: its mopm.toml's [build] (the current directory's for a file) under the flags.
+    const root_defines = try arena.alloc([]const []const u8, o.paths.items.len);
+    for (root_defines) |*d| d.* = &.{};
+    if (to_run > 0) {
+        for (o.paths.items, root_defines) |p, *d| {
+            const st = std.fs.cwd().statFile(p) catch continue;
+            switch (try core.build_setting.resolveDir(arena, if (st.kind == .directory) p else ".", o.setting, mojo_cmd.Os.host(), .test_file)) {
+                .ok => |setting| d.* = try core.build_setting.defines(arena, setting),
+                .refused => |why| {
+                    try err.print("mopm test: {s}\n", .{why});
+                    return 2;
+                },
+            }
+        }
+    }
+
     var tc: ?autolink.Toolchain = null;
     if (to_run > 0) {
         switch (try autolink.prepare(arena, .build, o.prefix, getEnv(arena, "CONDA_PREFIX"), getEnv(arena, "MODULAR_HOME"))) {
@@ -328,23 +359,29 @@ fn run(arena: std.mem.Allocator, args: []const []const u8) !u8 {
     }
 
     const opt_level = o.opt_level orelse 1;
-    var flag_list = std.ArrayList([]const u8).init(arena);
-    try flag_list.appendSlice(&.{ "-D", "ASSERT=all", "--optimization-level", try std.fmt.allocPrint(arena, "{d}", .{opt_level}) });
     // A package's tests import the package by name (`from my_pkg import f`, as `mopm new` writes them): its
     // sources are on the import path. The package root is each directory given, or the current one for a file.
+    var include_list = std.ArrayList([]const u8).init(arena);
     for (o.paths.items) |p| {
         const st = std.fs.cwd().statFile(p) catch continue;
         const src_dir = try std.fs.path.join(arena, &.{ if (st.kind == .directory) p else ".", "src" });
         const src_st = std.fs.cwd().statFile(src_dir) catch continue;
         if (src_st.kind != .directory) continue;
         var seen = false;
-        for (flag_list.items) |f| seen = seen or std.mem.eql(u8, f, src_dir);
-        if (!seen) try flag_list.appendSlice(&.{ "-I", src_dir });
+        for (include_list.items) |f| seen = seen or std.mem.eql(u8, f, src_dir);
+        if (!seen) try include_list.appendSlice(&.{ "-I", src_dir });
     }
-    const flags = flag_list.items;
+    // Per root: `-D ASSERT=all`, the root's setting's defines, `--optimization-level`, then every root's `-I`.
+    const root_flags = try arena.alloc([]const []const u8, o.paths.items.len);
+    for (root_defines, root_flags) |d, *f| {
+        var list = std.ArrayList([]const u8).init(arena);
+        try list.appendSlice(try core.build_setting.testFlags(arena, d, opt_level));
+        try list.appendSlice(include_list.items);
+        f.* = list.items;
+    }
     for (plans.items) |*plan| {
         if (plan.runs == 0) continue;
-        const bin = (try buildFile(arena, tc.?, plan.s.f, plan.s.src, plan.s.sc, flags)) orelse {
+        const bin = (try buildFile(arena, tc.?, plan.s.f, plan.s.src, plan.s.sc, root_flags[plan.s.f.root])) orelse {
             failed = true;
             plan.state = .compile_error;
             continue;

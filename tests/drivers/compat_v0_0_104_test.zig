@@ -1,4 +1,7 @@
-//! The previous release (v0.0.104, d0b9020) and this code, each way, in one process: no socket, no child process.
+//! The previous release (v0.0.104, d0b9020) and this code, each way. Publishing runs in one process: no socket, no child process.
+//! Signing in, the previous release's side (three of the last four tests), runs its `login` as a program, because that function is private to its file and
+//! reaches only the real network and the real standard streams: `:prev_mopm_account` (tests/compat/prev_account.zig) calls the
+//! release's `main` unchanged, against the fake registry or a stand-in on a loopback port picked by the system.
 //!
 //! The previous release's command line and registry are its own code, byte for byte: the files that the live tree still holds
 //! unchanged are read from there, the others are vendored under tests/compat/v0.0.104 (README.md there), and BUCK lays both out as
@@ -24,6 +27,8 @@ const old = @import("prev_cli");
 const fixture = @import("fake_fixture");
 const prev = @import("prev_fake");
 const inproc = @import("inproc_world.zig");
+const h = @import("harness.zig");
+const v2 = core.registry_v2;
 
 /// The current client and registry; the current client and the previous registry; the previous client and the current registry.
 const NewNew = inproc.Wire(gp.Net, fixture.Fx, fixture.Reply);
@@ -364,4 +369,320 @@ test "the current client refuses an oversized set after the read of /health alon
     try std.testing.expectEqual(@as(usize, 1), w.seen.items.len - r.from);
     try std.testing.expectEqualStrings("/api/v2/health", w.seen.items[r.from].path);
     try std.testing.expect(!inproc.fileExists(dir.dir, "state.json"));
+}
+
+// ---------------------------------------------------------------------------
+// Signing in (docs/design/central-login-and-notifications.md, section 7, "The cross-version test")
+// ---------------------------------------------------------------------------
+
+/// The body the previous release's `login` starts with (its registry_cmd.zig writes `{"client":"mopm <version>"}`): no `sign_in`.
+const prev_start_body = "{\"client\":\"mopm " ++ "0.0.104" ++ "\"}";
+const day: i64 = 24 * 60 * 60;
+
+/// The previous release's `login`, started: the program and the first line it printed.
+const PrevLogin = struct { child: std.process.Child, first: []const u8 };
+/// How the previous release's `login` ended: its exit status, the rest of its standard output, and its standard error.
+const PrevRan = struct { code: u8, out: []const u8, err: []const u8 };
+
+/// Starts the previous release's `mopm login --registry <base> --config-dir <conf>` and reads the line that names the code.
+fn startPrevLogin(a: Allocator, base: []const u8, conf: []const u8) !PrevLogin {
+    const exe = try h.toolPath(a, "PREV_MOPM_ACCOUNT");
+    const argv = try a.dupe([]const u8, &.{ exe, "login", "--registry", base, "--config-dir", conf });
+    var child = std.process.Child.init(argv, a);
+    child.stdout_behavior = .Pipe;
+    child.stderr_behavior = .Pipe;
+    try child.spawn();
+    return .{ .child = child, .first = try h.readLine(a, child.stdout.?) };
+}
+
+fn finishPrevLogin(a: Allocator, login: *PrevLogin) !PrevRan {
+    const out = try login.child.stdout.?.reader().readAllAlloc(a, 1 << 20);
+    const err = try login.child.stderr.?.reader().readAllAlloc(a, 1 << 20);
+    const term = try login.child.wait();
+    return .{ .code = switch (term) {
+        .Exited => |c| c,
+        else => 255,
+    }, .out = out, .err = err };
+}
+
+/// The code in the previous release's first line when it is `To log in to beta, open <uri> and enter the code <code>`, else null.
+fn promptCode(line: []const u8, uri: []const u8) ?[]const u8 {
+    const head = "To log in to beta, open ";
+    const mid = " and enter the code ";
+    if (!std.mem.startsWith(u8, line, head)) return null;
+    const rest = line[head.len..];
+    if (!std.mem.startsWith(u8, rest, uri) or !std.mem.startsWith(u8, rest[uri.len..], mid)) return null;
+    const code = rest[uri.len + mid.len ..];
+    return if (code.len == 0) null else code;
+}
+
+/// The members of the JSON object `v`, sorted and joined with commas.
+fn keysOf(a: Allocator, v: std.json.Value) ![]const u8 {
+    if (v != .object) return "(not an object)";
+    const keys = try a.dupe([]const u8, v.object.keys());
+    std.mem.sort([]const u8, keys, {}, struct {
+        fn lt(_: void, x: []const u8, y: []const u8) bool {
+            return std.mem.lessThan(u8, x, y);
+        }
+    }.lt);
+    return std.mem.join(a, ",", keys);
+}
+
+/// Whether the fake registry at `fake.base` runs GitHub's flow for a start with `start_body`, as the previous release reads it: the
+/// start answers the five members it reads, with GitHub's approval page (`<base>/device`) and its ten minutes; GitHub's approval of the
+/// code by the account `alice` is taken; and the poll then answers `approved` with the six members of today's answer, a session of
+/// `alice`. Null when all of this holds, else the first difference. The device row it opens is left approved.
+fn githubFlowProblem(a: Allocator, fake: h.Fake, start_body: []const u8) !?[]const u8 {
+    const started = try h.request(a, "POST", fake.base, "/api/v1/auth/device", start_body, null);
+    if (started.status != 200) return try h.fmt(a, "the start answered HTTP {d}: {s}", .{ started.status, started.body });
+    const start = try h.parseJson(a, started.body);
+    const start_keys = try keysOf(a, start);
+    if (!std.mem.eql(u8, start_keys, "device_code,expires_in,interval,user_code,verification_uri")) return try h.fmt(a, "the start answered the members {s}", .{start_keys});
+    const uri = h.jsonString(start, "verification_uri") orelse "(not a string)";
+    const github_page = try h.fmt(a, "{s}/device", .{fake.base});
+    if (!std.mem.eql(u8, uri, github_page)) return try h.fmt(a, "verification_uri is {s}, not GitHub's {s}", .{ uri, github_page });
+    const expires_in = start.object.get("expires_in").?;
+    if (expires_in != .integer or expires_in.integer != 600) return try h.fmt(a, "expires_in is not GitHub's 600: {s}", .{started.body});
+
+    const approve = try h.fmt(a, "{{\"user_code\":\"{s}\",\"decision\":\"approve\",\"handle\":\"alice\"}}", .{h.jsonString(start, "user_code") orelse ""});
+    const approved = try h.request(a, "POST", fake.base, "/_fake/device", approve, null);
+    if (approved.status != 200) return try h.fmt(a, "GitHub's approval of the code was refused: {s}", .{approved.body});
+
+    const poll_body = try h.fmt(a, "{{\"device_code\":\"{s}\"}}", .{h.jsonString(start, "device_code") orelse ""});
+    const polled = try h.request(a, "POST", fake.base, "/api/v1/auth/device/poll", poll_body, null);
+    if (polled.status != 200) return try h.fmt(a, "the poll answered HTTP {d}: {s}", .{ polled.status, polled.body });
+    const poll = try h.parseJson(a, polled.body);
+    const poll_keys = try keysOf(a, poll);
+    if (!std.mem.eql(u8, poll_keys, "expires_at,fresh_until,handle,status,token,token_kind")) return try h.fmt(a, "the poll answered the members {s}", .{poll_keys});
+    for ([_][2][]const u8{ .{ "status", "approved" }, .{ "token_kind", "session" }, .{ "handle", "alice" } }) |kv| {
+        const got = h.jsonString(poll, kv[0]) orelse "(not a string)";
+        if (!std.mem.eql(u8, got, kv[1])) return try h.fmt(a, "the poll's {s} is {s}, not {s}", .{ kv[0], got, kv[1] });
+    }
+    return null;
+}
+
+/// The session `token` of the fake registry at `fake.base` is GitHub's: it names `alice` on `/me` until 30 days have passed (the login
+/// service's sessions last 14), and is refused as expired after. Moves the fake's clock past those 30 days.
+fn expectGithubSession(a: Allocator, fake: h.Fake, token: []const u8) !void {
+    for ([_]i64{ 0, 30 * day - 60 }) |advance| {
+        _ = try fake.control(a, "/clock", try h.fmt(a, "{{\"advance_seconds\":{d}}}", .{advance}));
+        const me = try h.request(a, "GET", fake.base, "/api/v1/me", null, token);
+        try std.testing.expectEqual(@as(u16, 200), me.status);
+        try std.testing.expectEqualStrings("alice", h.jsonString(try h.parseJson(a, me.body), "handle") orelse "(none)");
+    }
+    _ = try fake.control(a, "/clock", "{\"advance_seconds\":120}");
+    const late = try h.request(a, "GET", fake.base, "/api/v1/me", null, token);
+    try std.testing.expectEqual(@as(u16, 401), late.status);
+    try expectContains(late.body, "token_expired");
+}
+
+test "the previous release signs in through GitHub against a registry whose stage has central_sign_in on, and gets the approved reply it decodes today" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    try verifySnapshot(a);
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const work = try h.tmpPath(a, &tmp);
+    const fake_exe = try h.toolPath(a, "MOPM_FAKE_REGISTRY");
+
+    // The stage as it is today (central_sign_in off), then with central_sign_in on: the release sees the same registry.
+    for ([_][]const u8{ "{\"sign_in\":false}", "{\"sign_in\":true}" }, [_][]const u8{ "off", "on" }) |central, name| {
+        var fake = try h.Fake.start(a, fake_exe, try h.join(a, &.{ work, name, "fake" }));
+        defer fake.close();
+        _ = try fake.control(a, "/central", central);
+
+        // The registry's answers to the release's own start body are GitHub's flow, member for member.
+        try std.testing.expectEqualStrings("(no difference)", (try githubFlowProblem(a, fake, prev_start_body)) orelse "(no difference)");
+
+        // The release's `login`, as a person runs it: it prints GitHub's page and a code; the person approves the code at GitHub.
+        const conf = try h.join(a, &.{ work, name, "conf" });
+        var login = try startPrevLogin(a, fake.base, conf);
+        const code = promptCode(login.first, try h.fmt(a, "{s}/device", .{fake.base})) orelse {
+            // Not GitHub's page, or no code: nothing to approve, so stop the program rather than let it poll out its ten minutes.
+            _ = login.child.kill() catch {};
+            std.debug.print("the first line of the previous release's login is not GitHub's prompt: {s}\n", .{login.first});
+            return error.NotGithubPrompt;
+        };
+        _ = try fake.control(a, "/device", try h.fmt(a, "{{\"user_code\":\"{s}\",\"decision\":\"approve\",\"handle\":\"alice\"}}", .{code}));
+        const ran = try finishPrevLogin(a, &login);
+        try std.testing.expectEqualStrings("", ran.err);
+        try std.testing.expectEqualStrings("Logged in to beta as alice.\n", ran.out);
+        try std.testing.expectEqual(@as(u8, 0), ran.code);
+
+        // It stored the session the approved answer carried; that session is GitHub's, 30 days.
+        const entry = (try core.credentials.load(a, conf, try fake.api(a))) orelse return error.NoCredentialsStored;
+        try std.testing.expectEqualStrings("alice", entry.handle);
+        try std.testing.expect(std.mem.startsWith(u8, entry.token, "mopm_"));
+        try expectGithubSession(a, fake, entry.token);
+    }
+}
+
+test "a registry that runs the login service's flow for a start is caught by the check the previous release's sign-in is held to" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const work = try h.tmpPath(a, &tmp);
+    var fake = try h.Fake.start(a, try h.toolPath(a, "MOPM_FAKE_REGISTRY"), try h.join(a, &.{ work, "fake" }));
+    defer fake.close();
+    _ = try fake.control(a, "/central", "{\"sign_in\":true}");
+    const asks = "{\"client\":\"mopm 0.0.104\",\"sign_in\":[\"login_service\"]}";
+    // A start that asks for the login service, on a stage with central_sign_in on, gets its flow: had the registry answered the
+    // release's start so, the test above would fail with this difference.
+    const want = try h.fmt(a, "verification_uri is {s}/login-service/device, not GitHub's {s}/device", .{ fake.base, fake.base });
+    try std.testing.expectEqualStrings(want, (try githubFlowProblem(a, fake, asks)) orelse "(no difference)");
+    // With central_sign_in off the same start is GitHub's flow.
+    _ = try fake.control(a, "/central", "{\"sign_in\":false}");
+    try std.testing.expectEqualStrings("(no difference)", (try githubFlowProblem(a, fake, asks)) orelse "(no difference)");
+}
+
+/// A stand-in for a later registry that denies every login with a `reason`: its config.json (naming itself), a start of GitHub's
+/// shape (user code `ABCD-1234`, interval 1 second), and `poll_body` to every poll. Served on a loopback port from a thread until
+/// `stop`.
+const Denier = struct {
+    server: std.net.Server,
+    base: []const u8,
+    poll_body: []const u8,
+    polls: std.atomic.Value(u32) = std.atomic.Value(u32).init(0),
+    stopping: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
+    thread: ?std.Thread = null,
+
+    /// `a` must outlive `stop`.
+    fn start(a: Allocator, poll_body: []const u8) !*Denier {
+        const addr = try std.net.Address.parseIp("127.0.0.1", 0);
+        const d = try a.create(Denier);
+        d.* = .{ .server = try addr.listen(.{ .reuse_address = true }), .base = "", .poll_body = poll_body };
+        d.base = try h.fmt(a, "http://127.0.0.1:{d}", .{d.server.listen_address.getPort()});
+        d.thread = try std.Thread.spawn(.{}, serve, .{d});
+        return d;
+    }
+
+    /// Ends the thread (a connection of its own wakes its accept) and closes the port.
+    fn stop(d: *Denier) void {
+        d.stopping.store(true, .release);
+        if (std.net.tcpConnectToAddress(d.server.listen_address)) |c| c.close() else |_| {}
+        if (d.thread) |t| t.join();
+        d.server.deinit();
+    }
+
+    fn serve(d: *Denier) void {
+        while (true) {
+            const conn = d.server.accept() catch return;
+            if (d.stopping.load(.acquire)) {
+                conn.stream.close();
+                return;
+            }
+            d.answer(conn) catch {};
+            conn.stream.close();
+        }
+    }
+
+    fn answer(d: *Denier, conn: std.net.Server.Connection) !void {
+        var arena_state = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+        defer arena_state.deinit();
+        const a = arena_state.allocator();
+        var buf: [8192]u8 = undefined;
+        var http = std.http.Server.init(conn, &buf);
+        var req = try http.receiveHead();
+        // The head lives in `buf`, which reading the body may reuse: keep the target first.
+        const target = try a.dupe(u8, req.head.target);
+        if (req.head.content_length != null) _ = try (try req.reader()).readAllAlloc(a, 1 << 20);
+        var status: std.http.Status = .ok;
+        const body = if (std.mem.eql(u8, target, "/index/config.json"))
+            try h.fmt(a, "{{\"api_url\":\"{s}/api/v1\",\"api_v2_url\":\"{s}/api/v2\",\"channel_url\":\"{s}/channel/\",\"index_version\":1,\"index_versions\":[1,2],\"min_cli_version\":\"0.0.1\",\"read_only\":false,\"stage\":\"beta\"}}", .{ d.base, d.base, d.base })
+        else if (req.head.method == .POST and std.mem.eql(u8, target, "/api/v1/auth/device"))
+            try h.fmt(a, "{{\"device_code\":\"0123456789abcdef0123\",\"user_code\":\"ABCD-1234\",\"verification_uri\":\"{s}/device\",\"expires_in\":600,\"interval\":1}}", .{d.base})
+        else if (req.head.method == .POST and std.mem.eql(u8, target, "/api/v1/auth/device/poll")) blk: {
+            _ = d.polls.fetchAdd(1, .seq_cst);
+            break :blk d.poll_body;
+        } else blk: {
+            status = .not_found;
+            break :blk "{\"error\":\"route_not_found\"}";
+        };
+        try req.respond(body, .{ .status = status, .keep_alive = false, .extra_headers = &.{.{ .name = "content-type", .value = "application/json" }} });
+    }
+};
+
+test "the previous release, given a denied with a reason it does not know, prints 'the login was denied' and exits 1" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    try verifySnapshot(a);
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const work = try h.tmpPath(a, &tmp);
+
+    // The release reads no `reason`: every one is unknown to it. Today's (`github_denied`, `two_factor_required`), the login service's
+    // (`login_denied`, `login_unavailable`, `github_linked_elsewhere`), the one that retires GitHub sign-in for it (`update_required`),
+    // one no release names, and a `reason` that is not a string.
+    const reasons = [_][]const u8{
+        "\"github_denied\"",
+        "\"two_factor_required\"",
+        "\"login_denied\"",
+        "\"login_unavailable\"",
+        "\"github_linked_elsewhere\"",
+        "\"update_required\"",
+        "\"a_reason_no_release_names\"",
+        "{\"code\":7}",
+    };
+    for (reasons, 0..) |reason, i| {
+        const d = try Denier.start(a, try h.fmt(a, "{{\"status\":\"denied\",\"reason\":{s}}}", .{reason}));
+        defer d.stop();
+        const conf = try h.join(a, &.{ work, try h.fmt(a, "conf{d}", .{i}) });
+        var login = try startPrevLogin(a, d.base, conf);
+        const ran = try finishPrevLogin(a, &login);
+        try std.testing.expectEqualStrings(try h.fmt(a, "To log in to beta, open {s}/device and enter the code ABCD-1234", .{d.base}), login.first);
+        try std.testing.expectEqualStrings("mopm: the login was denied\n", ran.err);
+        try std.testing.expectEqualStrings("", ran.out);
+        try std.testing.expectEqual(@as(u8, 1), ran.code);
+        // One poll answered it; nothing was stored.
+        try std.testing.expectEqual(@as(u32, 1), d.polls.load(.seq_cst));
+        try std.testing.expect((try core.credentials.load(a, conf, try h.fmt(a, "{s}/api/v1", .{d.base}))) == null);
+    }
+}
+
+test "the current release against the previous fake registry sends sign_in, gets GitHub's flow, and signs in" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    try verifySnapshot(a);
+
+    var w: NewOld = undefined;
+    try NewOld.open(a, &w, names);
+    defer w.close();
+    const net = w.net();
+
+    // The start a client that can show the login service's flow sends, through this release's request types.
+    const started = try v2.sendOnce(v2.StartDeviceLogin, a, net, inproc.api_url, null, .{ .body = .{ .client = "mopm 0.0.0", .sign_in = &.{"login_service"} } });
+    try std.testing.expectEqual(@as(u16, 200), started.status);
+    try std.testing.expectEqual(@as(usize, 1), w.seen.items.len);
+    try std.testing.expectEqualStrings("/api/v1/auth/device", w.seen.items[0].path);
+    try std.testing.expectEqualStrings("{\"client\":\"mopm 0.0.0\",\"sign_in\":[\"login_service\"]}", w.seen.items[0].body);
+
+    // The previous registry ignores `sign_in`: GitHub's approval page and its ten minutes.
+    const start = try v2.decode(v2.StartDeviceLogin, a, started.body);
+    try std.testing.expectEqualStrings(inproc.base ++ "/device", start.verification_uri);
+    try std.testing.expectEqual(@as(i64, 600), start.expires_in);
+
+    // Undecided, the poll is pending; approved at GitHub by `alice`, it is approved with a session, no `reason` and no `link`.
+    const poll_params = v2.PollDeviceLogin.Params{ .body = .{ .device_code = start.device_code } };
+    const waiting = try v2.decode(v2.PollDeviceLogin, a, (try v2.sendOnce(v2.PollDeviceLogin, a, net, inproc.api_url, null, poll_params)).body);
+    try std.testing.expectEqual(v2.DevicePollResponseStatus.pending, waiting.status);
+    const approve = try std.fmt.allocPrint(a, "{{\"user_code\":\"{s}\",\"decision\":\"approve\",\"handle\":\"alice\"}}", .{start.user_code});
+    try std.testing.expectEqual(@as(u16, 200), (try w.fx.call(.POST, "/_fake/device", approve, null)).status);
+    const polled = try v2.sendOnce(v2.PollDeviceLogin, a, net, inproc.api_url, null, poll_params);
+    try std.testing.expectEqual(@as(u16, 200), polled.status);
+    const state = try v2.decode(v2.PollDeviceLogin, a, polled.body);
+    try std.testing.expectEqual(v2.DevicePollResponseStatus.approved, state.status);
+    try std.testing.expectEqual(@as(?v2.DevicePollResponseTokenKind, .session), state.token_kind);
+    try std.testing.expectEqualStrings("alice", state.handle.?);
+    try std.testing.expect(state.reason == null);
+    try std.testing.expect(state.link == null);
+
+    // Signed in: the previous registry knows the session as `alice`'s.
+    const me = try w.fx.call(.GET, "/api/v1/me", "", state.token.?);
+    try std.testing.expectEqual(@as(u16, 200), me.status);
+    try std.testing.expectEqualStrings("alice", inproc.stringKey(me.value, "handle") orelse "(none)");
 }

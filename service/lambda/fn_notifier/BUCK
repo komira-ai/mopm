@@ -54,6 +54,15 @@ export_file(
     visibility = ["//service/infra/stacks:"],
 )
 
+# The table of the alarms and their kinds: the stacks' test of the registration records
+# (service/infra/stacks/test/registration.test.ts) holds each record's kinds to the kinds it publishes.
+export_file(
+    name = "alarm.rs",
+    src = "src/alarm.rs",
+    mode = "reference",
+    visibility = ["//service/infra/stacks:"],
+)
+
 # This package's files, for //:hygiene (a package boundary hides them from the root package's glob).
 filegroup(
     name = "lint_files",
