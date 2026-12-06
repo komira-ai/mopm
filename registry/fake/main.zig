@@ -158,4 +158,6 @@ test {
     _ = @import("namespaces.zig");
     _ = @import("namespaces_test.zig");
     _ = @import("namespaces_publish_test.zig");
+    _ = @import("login_service.zig");
+    _ = @import("login_service_test.zig");
 }

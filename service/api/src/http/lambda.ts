@@ -4,10 +4,14 @@ import {
   CI_PUBLISHERS_ENV,
   parseCiPublishers,
   DeviceLogin,
+  type DeviceLoginCentral,
   DynamoAuthStore,
   DynamoNamespaceStore,
+  type FetchLike,
   GithubJwtVerifier,
   HttpGitHubApi,
+  HttpLoginService,
+  IdentityTokenVerifier,
   type NamespaceAccess,
   OrgMembers,
   OrgRegistration,
@@ -16,7 +20,7 @@ import {
   TokenService,
 } from '../auth';
 import { DynamoStore, tablesFor, type DocClient } from '../dynamo-store';
-import { readCentral, type Central } from '../central-settings';
+import { centralAppName, NOT_HOOKED_IN, readCentral, type Central } from '../central-settings';
 import { publishTablesFor } from '../publish/dynamo-publish-store';
 import { documentClient, flagsFor, namespaceAccessFor, publishApiFor, stageOf } from '../publish/wiring';
 import { TokenServiceV2 } from '../auth/tokens-v2';
@@ -41,7 +45,7 @@ interface Configured {
   deps: RouterDeps;
   flags: Flags;
   envReadOnly: boolean;
-  /** The stage's central settings, read from the `stage_settings` item at the cold start. Nothing acts on them yet. */
+  /** The stage's central settings, read from the `stage_settings` item at the cold start; the device login takes them (configureAuth). */
   central: Central;
 }
 
@@ -60,10 +64,33 @@ export const OIDC_AUDIENCES: Record<Stage, readonly string[]> = {
 export const oidcAudiences = (stage: Stage): string[] => [...OIDC_AUDIENCES[stage]];
 
 /**
+ * The login service's flow of a stage with a `central` block: its client, the stage's app name, and the identity-token verifier
+ * of its issuer and app. Undefined for a stage without the block.
+ */
+export function deviceLoginCentral(stage: Stage, central: Central, fetchFn: FetchLike): DeviceLoginCentral | undefined {
+  if (!central.hookedIn) return undefined;
+  const { settings } = central;
+  return {
+    settings,
+    appName: centralAppName(stage),
+    loginService: new HttpLoginService({ issuerUrl: settings.issuerUrl, fetchFn }),
+    verifier: new IdentityTokenVerifier({ settings, fetchFn, now: () => new Date() }),
+  };
+}
+
+/**
  * Wires login, tokens and CI exchange. Needs only the table names (from the stage) and the name of the OAuth secret;
  * the secret itself is read when a device login first needs it, so a stage without it still serves everything else.
+ * `central` gives the stage's central settings when the device login is first built (after the cold start has read them).
  */
-export function configureAuth(stage: Stage, doc: DocClient, env: NodeJS.ProcessEnv, read: SecretReader = readSecretFromAws): AuthServices | undefined {
+export function configureAuth(
+  stage: Stage,
+  doc: DocClient,
+  env: NodeJS.ProcessEnv,
+  read: SecretReader = readSecretFromAws,
+  central: () => Central = () => NOT_HOOKED_IN,
+  fetchFn: FetchLike = globalThis.fetch as unknown as FetchLike,
+): AuthServices | undefined {
   // Parsed before anything else: a CI_PUBLISHERS value on a stage that may not have one stops the function from starting,
   // whether or not auth is otherwise wired (the check is the code's, not only the infrastructure's).
   const ciPublishers = parseCiPublishers(stage, env[CI_PUBLISHERS_ENV]);
@@ -78,8 +105,13 @@ export function configureAuth(stage: Stage, doc: DocClient, env: NodeJS.ProcessE
   const services = async () => {
     const clientId = await secret.clientId();
     if (device?.clientId !== clientId) {
-      const github = new HttpGitHubApi(clientId);
-      device = { clientId, svc: new DeviceLogin({ store, namespaces, github, require2fa }), registration: new OrgRegistration({ store, namespaces, github }) };
+      const github = new HttpGitHubApi(clientId, fetchFn);
+      const hook = deviceLoginCentral(stage, central(), fetchFn);
+      device = {
+        clientId,
+        svc: new DeviceLogin({ store, namespaces, github, require2fa, ...(hook ? { central: hook } : {}) }),
+        registration: new OrgRegistration({ store, namespaces, github }),
+      };
     }
     return device;
   };
@@ -138,6 +170,8 @@ export function configureV2(stage: Stage, doc: DocClient, env: NodeJS.ProcessEnv
  * fails the start. A failed start is not kept: the next invocation starts again.
  */
 async function configure(): Promise<Configured> {
+  // Read below, after the environment; the device login takes it when it is first built, after this start has finished.
+  let central: Central = NOT_HOOKED_IN;
   const stage = stageOf(process.env) as Stage;
   const doc = documentClient();
   const flags = flagsFor(process.env, doc, stage);
@@ -145,24 +179,21 @@ async function configure(): Promise<Configured> {
   const store = new DynamoStore(doc, tablesFor(stage));
   const access = namespaceAccessFor(doc, stage);
   const publish = publishApiFor(process.env, doc, stage, flags, access);
-  return {
-    deps: {
-      store,
-      stage,
-      version: process.env.MOPM_VERSION ?? 'dev',
-      commit: process.env.MOPM_COMMIT ?? 'dev',
-      readOnly: envReadOnly,
-      publish,
-      auth: configureAuth(stage, doc, process.env),
-      v2: configureV2(stage, doc, process.env, store, access, publish?.creates),
-      ...(process.env.MOPM_API_DOMAIN && process.env.MOPM_CHANNEL_DOMAIN
-        ? { indexConfig: { apiDomain: process.env.MOPM_API_DOMAIN, channelDomain: process.env.MOPM_CHANNEL_DOMAIN } }
-        : {}),
-    },
-    flags,
-    envReadOnly,
-    central: await readCentral(doc, publishTablesFor(stage).config),
+  const deps: RouterDeps = {
+    store,
+    stage,
+    version: process.env.MOPM_VERSION ?? 'dev',
+    commit: process.env.MOPM_COMMIT ?? 'dev',
+    readOnly: envReadOnly,
+    publish,
+    auth: configureAuth(stage, doc, process.env, readSecretFromAws, () => central),
+    v2: configureV2(stage, doc, process.env, store, access, publish?.creates),
+    ...(process.env.MOPM_API_DOMAIN && process.env.MOPM_CHANNEL_DOMAIN
+      ? { indexConfig: { apiDomain: process.env.MOPM_API_DOMAIN, channelDomain: process.env.MOPM_CHANNEL_DOMAIN } }
+      : {}),
   };
+  central = await readCentral(doc, publishTablesFor(stage).config);
+  return { deps, flags, envReadOnly, central };
 }
 
 export const handler = async (event: GatewayEvent) => {

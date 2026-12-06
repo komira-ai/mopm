@@ -2,6 +2,7 @@ import {
   AuthError,
   type Authenticator,
   type DeviceLogin,
+  type DeviceStartInput,
   type OidcExchange,
   type OidcExchangeInput,
   type OrgRegistration,
@@ -73,7 +74,7 @@ export async function routeAuth(req: AuthRequest, services: AuthServices | undef
   let op: (s: AuthServices) => Promise<AuthResult>;
 
   if (post && seg.length === 2 && seg[0] === 'auth' && seg[1] === 'device') {
-    op = async (s) => ({ status: 200, body: await (await s.devices()).start(jsonBody(req.body) as { client: string }) });
+    op = async (s) => ({ status: 200, body: await (await s.devices()).start(jsonBody(req.body) as unknown as DeviceStartInput) });
   } else if (post && seg.length === 3 && seg[0] === 'auth' && seg[1] === 'device' && seg[2] === 'poll') {
     op = async (s) => ({ status: 200, body: await (await s.devices()).poll(jsonBody(req.body) as { device_code: string }) });
   } else if (post && seg.length === 3 && seg[0] === 'auth' && seg[1] === 'oidc' && seg[2] === 'exchange') {

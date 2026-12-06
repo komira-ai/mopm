@@ -12,6 +12,7 @@ const keys = @import("keys.zig");
 const names = @import("names.zig");
 const ns_errors = @import("ns_errors.zig");
 const files = @import("files.zig");
+const login_service = @import("login_service.zig");
 
 // ---------------------------------------------------------------------------
 // Bearer tokens
@@ -81,15 +82,13 @@ pub fn startDeviceLogin(ctx: *Ctx, _: []const []const u8) anyerror!Response {
     const obj = ctx.object() orelse return resp.invalid(ctx.arena, "the body is not a JSON object");
     const client = util.getStr(obj, "client") orelse return resp.invalid(ctx.arena, "'client' must be a string");
     if (client.len == 0 or client.len > 80) return resp.invalid(ctx.arena, "'client' must be 1 to 80 characters");
+    if (login_service.wantsLoginService(obj) and ctx.state.central_sign_in) return login_service.start(ctx);
     const login = try openDevice(ctx.state, null, null);
     return deviceStarted(ctx, .ok, login);
 }
 
-/// A new device row. A login passes no namespace and no account; the registration of an organization namespace passes
-/// the namespace it asks for and the account that asked.
-pub fn openDevice(s: *st.State, org_namespace: ?[]const u8, account: ?*st.User) std.mem.Allocator.Error!*st.DeviceLogin {
-    var code_bytes: [20]u8 = undefined;
-    std.crypto.random.bytes(&code_bytes);
+/// A fresh user code, `AAAA-0000`.
+pub fn newUserCode(s: *st.State) std.mem.Allocator.Error![]const u8 {
     var user_bytes: [4]u8 = undefined;
     std.crypto.random.bytes(&user_bytes);
     var user_code: [9]u8 = undefined;
@@ -98,9 +97,17 @@ pub fn openDevice(s: *st.State, org_namespace: ?[]const u8, account: ?*st.User) 
         user_code[5 + i] = '0' + (user_bytes[i] >> 3) % 10;
     }
     user_code[4] = '-';
+    return s.alloc.dupe(u8, &user_code);
+}
+
+/// A new device row. A login passes no namespace and no account; the registration of an organization namespace passes
+/// the namespace it asks for and the account that asked.
+pub fn openDevice(s: *st.State, org_namespace: ?[]const u8, account: ?*st.User) std.mem.Allocator.Error!*st.DeviceLogin {
+    var code_bytes: [20]u8 = undefined;
+    std.crypto.random.bytes(&code_bytes);
     return s.addLogin(.{
         .device_code = try std.fmt.allocPrint(s.alloc, "{s}", .{std.fmt.fmtSliceHexLower(&code_bytes)}),
-        .user_code = try s.alloc.dupe(u8, &user_code),
+        .user_code = try newUserCode(s),
         .expires_at = s.now() + st.device_secs,
         .org_namespace = if (org_namespace) |n| try s.alloc.dupe(u8, n) else null,
         .account = account,
@@ -126,6 +133,7 @@ pub fn pollDeviceLogin(ctx: *Ctx, _: []const []const u8) anyerror!Response {
     const login = s.loginByDeviceCode(code) orelse return resp.fail(ctx.arena, .device_code_unknown, &.{});
     // The device row of an organization registration is polled at `pollNamespace`, by the account that started it.
     if (login.org_namespace != null) return resp.fail(ctx.arena, .device_code_unknown, &.{});
+    if (login.via != .github) return login_service.poll(ctx, login);
     switch (login.decision) {
         .denied => return resp.json(ctx.arena, .ok, .{ .status = "denied" }),
         .pending => {
@@ -140,16 +148,21 @@ pub fn pollDeviceLogin(ctx: *Ctx, _: []const []const u8) anyerror!Response {
                 if (try s.loginNamespace(login.user.?) != null) try files.rewrite(ctx.arena, s);
                 break :blk fresh;
             };
-            return resp.json(ctx.arena, .ok, .{
-                .status = "approved",
-                .token = t.secret,
-                .token_kind = "session",
-                .expires_at = try util.rfc3339(ctx.arena, t.expires_at),
-                .fresh_until = try util.rfc3339(ctx.arena, t.fresh_until),
-                .handle = t.user.handle,
-            });
+            return approvedAnswer(ctx, t);
         },
     }
+}
+
+/// The `approved` answer of a device poll for the session `t`.
+pub fn approvedAnswer(ctx: *Ctx, t: *const st.Token) anyerror!Response {
+    return resp.json(ctx.arena, .ok, .{
+        .status = "approved",
+        .token = t.secret,
+        .token_kind = "session",
+        .expires_at = try util.rfc3339(ctx.arena, t.expires_at),
+        .fresh_until = try util.rfc3339(ctx.arena, t.fresh_until),
+        .handle = t.user.handle,
+    });
 }
 
 // ---------------------------------------------------------------------------
