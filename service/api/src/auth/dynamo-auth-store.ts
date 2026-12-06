@@ -2,7 +2,7 @@ import { GetCommand, PutCommand, QueryCommand, TransactWriteCommand, UpdateComma
 import type { DocClient } from '../dynamo-store';
 import { transactionLost } from './dynamo-namespace-store';
 import { decideLink, noUserRow } from './login-links';
-import type { AuthStore, DeviceLoginRecord, LinkOutcome, LoginLink, TokenRecord, TrustedPublisher, UserRecord } from './types';
+import type { AuthStore, DeviceLinkUpdate, DeviceLoginRecord, LinkOutcome, LoginLink, TokenRecord, TrustedPublisher, UserRecord } from './types';
 
 /** Table names (service/infra/stacks/lib/config.ts: `mopm-<stage>-<table>`). */
 export interface AuthTables {
@@ -91,7 +91,7 @@ const tokenFromItem = (i: Item): TokenRecord => {
  * AuthStore on DynamoDB. Deviations a reader needs to know:
  * - No row is ever deleted by this adapter's normal paths: the tables deny DeleteItem to every role but the
  *   takedown/cleanup roles (data-stack.ts), and this Lambda's role is not one of them. A finished device login is
- *   marked consumed (its GitHub device code is removed from the row) and TTL removes the row later.
+ *   marked consumed (its upstream device codes and person are removed from the row) and TTL removes the row later.
  * - listTokens and getUserToken read the by-account index, which is eventually consistent: a token created a moment
  *   ago may be missing from a list for a short time.
  * - removeTrustedPublisher is a real delete and so needs a role the table policy exempts; no route in the Lambda
@@ -345,16 +345,50 @@ export class DynamoAuthStore implements AuthStore {
     }
   }
 
+  async setDeviceLink(id: string, link: DeviceLinkUpdate): Promise<void> {
+    try {
+      await this.doc.send(
+        new UpdateCommand({
+          TableName: this.tables.device_logins,
+          Key: { id },
+          UpdateExpression: 'SET #l = :l, #g = :g, #e = :e, #ei = :ei, #n = :n, #p = :p REMOVE #ld',
+          ConditionExpression: 'attribute_exists(#id) AND attribute_not_exists(#c)',
+          ExpressionAttributeNames: {
+            '#l': 'login',
+            '#g': 'github_device_code',
+            '#e': 'expires_at',
+            '#ei': 'expires_at_iso',
+            '#n': 'interval',
+            '#p': 'last_polled_at',
+            '#ld': 'login_device_code',
+            '#id': 'id',
+            '#c': 'consumed_at',
+          },
+          ExpressionAttributeValues: {
+            ':l': link.login,
+            ':g': link.github_device_code,
+            ':e': epochSeconds(link.expires_at),
+            ':ei': link.expires_at,
+            ':n': link.interval,
+            ':p': link.last_polled_at,
+          },
+        }),
+      );
+    } catch (err) {
+      if (!conditionFailed(err)) throw err;
+    }
+  }
+
   async deleteDeviceLogin(id: string): Promise<void> {
     try {
       await this.doc.send(
         new UpdateCommand({
           TableName: this.tables.device_logins,
           Key: { id },
-          // Consumed: no longer pollable, and GitHub's device code leaves the row now. TTL removes the row.
-          UpdateExpression: 'SET #c = :t REMOVE #g',
+          // Consumed: no longer pollable, and the upstream device codes and the person leave the row now. TTL removes the row.
+          UpdateExpression: 'SET #c = :t REMOVE #g, #ld, #l',
           ConditionExpression: 'attribute_exists(#id)',
-          ExpressionAttributeNames: { '#c': 'consumed_at', '#g': 'github_device_code', '#id': 'id' },
+          ExpressionAttributeNames: { '#c': 'consumed_at', '#g': 'github_device_code', '#ld': 'login_device_code', '#l': 'login', '#id': 'id' },
           ExpressionAttributeValues: { ':t': new Date().toISOString() },
         }),
       );

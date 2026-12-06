@@ -5,10 +5,14 @@ import {
   CI_PUBLISHERS_ENV,
   parseCiPublishers,
   DeviceLogin,
+  type DeviceLoginCentral,
   DynamoAuthStore,
   DynamoNamespaceStore,
+  type FetchLike,
   GithubJwtVerifier,
   HttpGitHubApi,
+  HttpLoginService,
+  IdentityTokenVerifier,
   type NamespaceAccess,
   OrgMembers,
   OrgRegistration,
@@ -18,7 +22,7 @@ import {
   TokenService,
 } from '../auth';
 import { DynamoStore, tablesFor, type DocClient } from '../dynamo-store';
-import { readCentral, type Central } from '../central-settings';
+import { centralAppName, NOT_HOOKED_IN, readCentral, type Central } from '../central-settings';
 import { publishTablesFor } from '../publish/dynamo-publish-store';
 import { SqsQueue, type AwsOptions } from '../publish/aws';
 import { documentClient, flagsFor, namespaceAccessFor, publishApiFor, regionOf, stageOf } from '../publish/wiring';
@@ -44,7 +48,7 @@ interface Configured {
   deps: RouterDeps;
   flags: Flags;
   envReadOnly: boolean;
-  /** The stage's central settings, read from the `stage_settings` item at the cold start. They decide whether the account notices are sent. */
+  /** The stage's central settings, read from the `stage_settings` item at the cold start; the device login takes them (configureAuth), and they decide whether the account notices are sent (hookInNotices). */
   central: Central;
 }
 
@@ -63,14 +67,32 @@ export const OIDC_AUDIENCES: Record<Stage, readonly string[]> = {
 export const oidcAudiences = (stage: Stage): string[] => [...OIDC_AUDIENCES[stage]];
 
 /**
+ * The login service's flow of a stage with a `central` block: its client, the stage's app name, and the identity-token verifier
+ * of its issuer and app. Undefined for a stage without the block.
+ */
+export function deviceLoginCentral(stage: Stage, central: Central, fetchFn: FetchLike): DeviceLoginCentral | undefined {
+  if (!central.hookedIn) return undefined;
+  const { settings } = central;
+  return {
+    settings,
+    appName: centralAppName(stage),
+    loginService: new HttpLoginService({ issuerUrl: settings.issuerUrl, fetchFn }),
+    verifier: new IdentityTokenVerifier({ settings, fetchFn, now: () => new Date() }),
+  };
+}
+
+/**
  * Wires login, tokens and CI exchange. Needs only the table names (from the stage) and the name of the OAuth secret;
  * the secret itself is read when a device login first needs it, so a stage without it still serves everything else.
+ * `central` gives the stage's central settings when the device login is first built (after the cold start has read them).
  */
 export function configureAuth(
   stage: Stage,
   doc: DocClient,
   env: NodeJS.ProcessEnv,
   read: SecretReader = readSecretFromAws,
+  central: () => Central = () => NOT_HOOKED_IN,
+  fetchFn: FetchLike = globalThis.fetch as unknown as FetchLike,
   notices?: AccountNotices,
 ): AuthServices | undefined {
   // Parsed before anything else: a CI_PUBLISHERS value on a stage that may not have one stops the function from starting,
@@ -87,8 +109,13 @@ export function configureAuth(
   const services = async () => {
     const clientId = await secret.clientId();
     if (device?.clientId !== clientId) {
-      const github = new HttpGitHubApi(clientId);
-      device = { clientId, svc: new DeviceLogin({ store, namespaces, github, require2fa }), registration: new OrgRegistration({ store, namespaces, github }) };
+      const github = new HttpGitHubApi(clientId, fetchFn);
+      const hook = deviceLoginCentral(stage, central(), fetchFn);
+      device = {
+        clientId,
+        svc: new DeviceLogin({ store, namespaces, github, require2fa, ...(hook ? { central: hook } : {}) }),
+        registration: new OrgRegistration({ store, namespaces, github }),
+      };
     }
     return device;
   };
@@ -150,14 +177,16 @@ export function configureV2(
 }
 
 /**
- * Gives the stage's notices their queue: only when the stage is hooked in to the central services and the environment names the
- * queue (MOPM_NOTIFY_QUEUE_URL). Otherwise the notices stay as they are and send nothing.
+ * Gives the stage's notices their queue, `mopm-<stage>-notify` (found by its name when the first notice is sent): only when the
+ * stage is hooked in to the central services. Otherwise the notices stay as they are and send nothing.
  */
-export function hookInNotices(notices: StageNotices, central: Central, env: NodeJS.ProcessEnv, aws: Partial<AwsOptions> = {}): void {
-  const url = env.MOPM_NOTIFY_QUEUE_URL;
-  if (!central.hookedIn || !url) return;
-  notices.hookIn(new SqsQueue(url, { region: regionOf(env), ...aws }));
+export function hookInNotices(notices: StageNotices, central: Central, stage: Stage, env: NodeJS.ProcessEnv, aws: Partial<AwsOptions> = {}): void {
+  if (!central.hookedIn) return;
+  notices.hookIn(new SqsQueue(notifyQueueName(stage), { region: regionOf(env), ...aws }));
 }
+
+/** The account notices queue of a stage; the API stack makes it with this name. */
+export const notifyQueueName = (stage: Stage) => `mopm-${stage}-notify`;
 
 /**
  * The cold start: everything from the environment first, so a refused environment is refused before any read; then the
@@ -165,6 +194,8 @@ export function hookInNotices(notices: StageNotices, central: Central, env: Node
  * fails the start. A failed start is not kept: the next invocation starts again.
  */
 async function configure(): Promise<Configured> {
+  // Read below, after the environment; the device login takes it when it is first built, after this start has finished.
+  let central: Central = NOT_HOOKED_IN;
   const stage = stageOf(process.env) as Stage;
   const doc = documentClient();
   const flags = flagsFor(process.env, doc, stage);
@@ -173,26 +204,22 @@ async function configure(): Promise<Configured> {
   const access = namespaceAccessFor(doc, stage);
   const publish = publishApiFor(process.env, doc, stage, flags, access);
   const notices = new StageNotices();
-  const result: Configured = {
-    deps: {
-      store,
-      stage,
-      version: process.env.MOPM_VERSION ?? 'dev',
-      commit: process.env.MOPM_COMMIT ?? 'dev',
-      readOnly: envReadOnly,
-      publish,
-      auth: configureAuth(stage, doc, process.env, undefined, notices),
-      v2: configureV2(stage, doc, process.env, store, access, publish?.creates, notices),
-      ...(process.env.MOPM_API_DOMAIN && process.env.MOPM_CHANNEL_DOMAIN
-        ? { indexConfig: { apiDomain: process.env.MOPM_API_DOMAIN, channelDomain: process.env.MOPM_CHANNEL_DOMAIN } }
-        : {}),
-    },
-    flags,
-    envReadOnly,
-    central: await readCentral(doc, publishTablesFor(stage).config),
+  const deps: RouterDeps = {
+    store,
+    stage,
+    version: process.env.MOPM_VERSION ?? 'dev',
+    commit: process.env.MOPM_COMMIT ?? 'dev',
+    readOnly: envReadOnly,
+    publish,
+    auth: configureAuth(stage, doc, process.env, readSecretFromAws, () => central, undefined, notices),
+    v2: configureV2(stage, doc, process.env, store, access, publish?.creates, notices),
+    ...(process.env.MOPM_API_DOMAIN && process.env.MOPM_CHANNEL_DOMAIN
+      ? { indexConfig: { apiDomain: process.env.MOPM_API_DOMAIN, channelDomain: process.env.MOPM_CHANNEL_DOMAIN } }
+      : {}),
   };
-  hookInNotices(notices, result.central, process.env);
-  return result;
+  central = await readCentral(doc, publishTablesFor(stage).config);
+  hookInNotices(notices, central, stage, process.env);
+  return { deps, flags, envReadOnly, central };
 }
 
 export const handler = async (event: GatewayEvent) => {

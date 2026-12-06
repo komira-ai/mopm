@@ -11,7 +11,7 @@ import type { Clock } from './tokens';
  * set is read from `{central_issuer_url}/.well-known/identity-jwks.json` for every token, and a key set that cannot be read
  * refuses the token (fail closed). Built on node:crypto, as the CI token verifier (oidc.ts) is.
  *
- * Nothing calls it yet: the login service's device flow (the same section) is what will.
+ * The login service's device flow (device-login.ts) verifies the token it gets for an approved person with it.
  */
 
 /** Where the issuer serves its identity-token keys, after `central_issuer_url`. */

@@ -521,14 +521,13 @@ describe.each(STAGES)('ApiStack %s', (stage) => {
     for (const other of [validate, group, index]) expect(flatten(other.Resource)).not.toContain('notify');
   });
 
-  test('the handler is told the account notices queue by name, and may send to that queue only, with one SendMessage', () => {
+  test('the handler is given no setting for the account notices queue, finds it by its name, and may only look it up and send to it', () => {
     const env = (Object.values(t.findResources('AWS::Lambda::Function')) as any[]).find((f) => f.Properties.Handler === 'http/lambda.handler').Properties.Environment.Variables;
-    expect(flatten(env.MOPM_NOTIFY_QUEUE_URL)).toContain(`mopm-${stage}-notify`);
-    expect(flatten(env.MOPM_NOTIFY_QUEUE_URL)).toContain('https://sqs.');
+    expect(Object.keys(env).filter((k) => k.includes('NOTIFY'))).toEqual([]);
     const st = statements().filter((s) => s.Sid === 'QueueAccountNotices');
     expect(st).toHaveLength(1);
     expect(st[0].Effect).toBe('Allow');
-    expect(acts(st[0])).toEqual(['sqs:SendMessage']);
+    expect(acts(st[0])).toEqual(['sqs:GetQueueUrl', 'sqs:SendMessage']);
     expect(([] as any[]).concat(st[0].Resource)).toHaveLength(1);
   });
 

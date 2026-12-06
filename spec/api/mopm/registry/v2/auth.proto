@@ -44,6 +44,8 @@ message Health {
 message DeviceStartRequest {
   // Shown on the approval page, e.g. `mopm 0.1.0`.
   string client = 1 [(field) = {required: true, min_length: 1, max_length: 80}];
+  // The sign-in flows the client can show besides GitHub's. One value is defined: `login_service`, the environment's login service, whose link is a second code. The registry runs the login service's flow when the stage has `central_sign_in` on and the list holds `login_service`; every other start runs GitHub's flow. A value the registry does not know, or a `sign_in` that is not a list of strings, asks for nothing.
+  repeated string sign_in = 2;
 }
 
 message DeviceStartResponse {
@@ -73,6 +75,14 @@ message DevicePollResponse {
     TOKEN_KIND_UNSPECIFIED = 0;
     TOKEN_KIND_SESSION = 1;
   }
+  enum Reason {
+    REASON_UNSPECIFIED = 0;
+    REASON_GITHUB_DENIED = 1;
+    REASON_TWO_FACTOR_REQUIRED = 2;
+    REASON_LOGIN_DENIED = 3;
+    REASON_LOGIN_UNAVAILABLE = 4;
+    REASON_GITHUB_LINKED_ELSEWHERE = 5;
+  }
   Status status = 1 [(field) = {required: true}];
   int64 interval = 2 [(field) = {minimum: 1}];
   Token token = 3;
@@ -82,6 +92,20 @@ message DevicePollResponse {
   string handle = 7 [(field) = {min_length: 1}];
   // The user namespace of the account that approved (its login in lower case), when the login made it or found it. Absent when the login cannot be a namespace (see `MeV2.unavailable_namespace`).
   Namespace namespace = 8;
+  // Why the login was denied, on a `denied` answer. `github_denied`: the person denied at GitHub. `two_factor_required`: the GitHub account has no two-factor authentication. `login_denied`: the person denied at the login service. `login_unavailable`: the login service failed after the approval was redeemed; run `mopm login` again. `github_linked_elsewhere`: the GitHub account is linked to another person. A client treats a reason it does not know like an absent one (it prints `the login was denied`); `status` keeps its four values.
+  Reason reason = 9;
+  // On a `pending` answer that follows the login service's approval of a person not linked yet to a GitHub account: where to link one. The client shows it and keeps polling the same `device_code`.
+  DeviceLink link = 10;
+}
+
+// The second code of a login through the login service.
+message DeviceLink {
+  // The page to open.
+  string verification_uri = 1 [(field) = {required: true, format: "uri"}];
+  // The code to enter there.
+  string user_code = 2 [(field) = {required: true, min_length: 1}];
+  // Seconds the code lasts.
+  int64 expires_in = 3 [(field) = {required: true, minimum: 1, maximum: 600}];
 }
 
 // Two forms. `name` and `version`: a token for that one package version. `packages`: one token for every

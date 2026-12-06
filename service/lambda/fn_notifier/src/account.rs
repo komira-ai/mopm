@@ -129,7 +129,7 @@ pub fn parse(body: &str) -> Result<Event, EventError> {
 impl Event {
     pub fn kind(&self) -> &'static Kind {
         match self {
-            Event::Member { kind, .. } => *kind,
+            Event::Member { kind, .. } => kind,
             Event::Token { .. } => TOKEN_CREATED,
         }
     }

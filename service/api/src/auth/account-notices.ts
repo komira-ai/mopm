@@ -20,7 +20,7 @@ export interface NoticeQueue {
 
 /**
  * The notices of a stage. It sends nothing, and logs nothing, until `hookIn` gives it a queue (the cold start does that only
- * for a stage that is hooked in to the central services and has the queue's URL).
+ * for a stage that is hooked in to the central services).
  */
 export class StageNotices implements AccountNotices {
   private queue: NoticeQueue | undefined;

@@ -122,6 +122,34 @@ const CHECKS: Record<string, Check> = {
     await s.setDevicePolled(h(77), '2026-10-14T12:00:09.000Z', 15); // unknown id: nothing
     eq(await s.getDeviceLogin(h(77)), undefined);
   },
+  "a row of the login service's flow round-trips, and the link's update puts GitHub's flow, the person and the new deadline on it": async (s) => {
+    const l = login({ github_device_code: undefined, login_device_code: 'ls-device-code-0123456789' });
+    delete l.github_device_code;
+    await s.putDeviceLogin(l);
+    eq(await s.getDeviceLogin(l.id), l);
+    await s.setDeviceLink(l.id, {
+      login: 'https://login.example.com#u_1',
+      github_device_code: 'gh-device-code-0123456789',
+      expires_at: '2026-10-14T12:15:00.000Z',
+      interval: 5,
+      last_polled_at: '2026-10-14T12:05:00.000Z',
+    });
+    const { login_device_code: _gone, ...rest } = l;
+    eq(await s.getDeviceLogin(l.id), {
+      ...rest,
+      login: 'https://login.example.com#u_1',
+      github_device_code: 'gh-device-code-0123456789',
+      expires_at: '2026-10-14T12:15:00.000Z',
+      interval: 5,
+      last_polled_at: '2026-10-14T12:05:00.000Z',
+    });
+    await s.deleteDeviceLogin(l.id);
+    // A consumed row, or one never stored, takes no link.
+    await s.setDeviceLink(l.id, { login: 'x', github_device_code: 'y', expires_at: '2026-10-14T12:20:00.000Z', interval: 5, last_polled_at: '2026-10-14T12:06:00.000Z' });
+    eq(await s.getDeviceLogin(l.id), undefined);
+    await s.setDeviceLink(h(78), { login: 'x', github_device_code: 'y', expires_at: '2026-10-14T12:20:00.000Z', interval: 5, last_polled_at: '2026-10-14T12:06:00.000Z' });
+    eq(await s.getDeviceLogin(h(78)), undefined);
+  },
   'trusted publishers are per package, listed, and removable by id': async (s) => {
     await s.addTrustedPublisher(tp({ id: 'tp1' }));
     await s.addTrustedPublisher(tp({ id: 'tp2', environment: 'release' }));
@@ -214,6 +242,33 @@ describe('the DynamoDB adapter under the Lambda grants', () => {
     expect(JSON.stringify(rows)).not.toContain('gh-device-code');
     expect(typeof rows[0]!.expires_at).toBe('number'); // the TTL attribute
     expect(doc.commands).not.toContain('DeleteCommand');
+  });
+
+  test("consuming a row of the login service's flow drops its code and the person, and keeps the row for TTL", async () => {
+    const { doc, store } = lambdaStore();
+    const l = login({ login_device_code: 'ls-device-code-0123456789' });
+    delete l.github_device_code;
+    await store.putDeviceLogin(l);
+    await store.deleteDeviceLogin(l.id);
+    await store.putDeviceLogin(login({ id: h(10) }));
+    await store.setDeviceLink(h(10), { login: 'https://login.example.com#u_1', github_device_code: 'gh2', expires_at: '2026-10-14T12:15:00.000Z', interval: 5, last_polled_at: '2026-10-14T12:05:00.000Z' });
+    eq(doc.dump('device_logins').find((r) => r.id === h(10))!.expires_at, Math.floor(Date.parse('2026-10-14T12:15:00.000Z') / 1000));
+    await store.deleteDeviceLogin(h(10));
+    const rows = doc.dump('device_logins');
+    eq(rows.length, 2);
+    for (const row of rows) {
+      expect(Object.keys(row).filter((k) => ['github_device_code', 'login_device_code', 'login'].includes(k))).toEqual([]);
+      expect(typeof row.consumed_at).toBe('string');
+    }
+    expect(doc.commands).not.toContain('DeleteCommand');
+  });
+
+  test('a link update that fails for a reason other than the row being gone is an error', async () => {
+    const doc = new FakeAuthDoc({ pageSize: 2, grants: { ...LAMBDA_GRANTS, device_logins: { actions: ['dynamodb:GetItem', 'dynamodb:PutItem'] } } });
+    const store = new DynamoAuthStore(doc, authTablesFor('t'));
+    await expect(store.setDeviceLink('d1', { login: 'x', github_device_code: 'y', expires_at: '2026-10-14T12:15:00.000Z', interval: 5, last_polled_at: '2026-10-14T12:05:00.000Z' })).rejects.toMatchObject({
+      name: 'AccessDeniedException',
+    });
   });
 
   test('stored rows keep secrets out: a token row has the hash and prefix, no secret field', async () => {

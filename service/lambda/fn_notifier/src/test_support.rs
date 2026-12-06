@@ -166,7 +166,7 @@ pub fn sqs_record(body: &str) -> Value {
         "receiptHandle": "handle-1",
         "body": body,
         "eventSource": "aws:sqs",
-        "eventSourceARN": "arn:aws:sqs:us-east-1:123456789012:mopm-beta-notify"
+        "eventSourceARN": "arn:aws:sqs:us-east-1:account:mopm-beta-notify"
     })
 }
 

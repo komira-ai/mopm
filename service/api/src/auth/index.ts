@@ -8,6 +8,8 @@ export * from './owned-packages';
 export * from './github';
 export * from './tokens';
 export * from './device-login';
+export * from './identity-token';
+export * from './login-service';
 export * from './oidc';
 export * from './ci-publishers';
 export * from './namespaces';

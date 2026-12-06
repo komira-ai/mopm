@@ -19,10 +19,13 @@ pub const commands = [_]spec.Command{
         .name = "api start-device-login",
         .Op = v2.StartDeviceLogin,
         .summary = "Start a device login and print its codes (one step of 'mopm login').",
-        .usage = "usage: mopm api start-device-login [--registry <prod|gamma|beta|url>] [--config-dir <dir>] [--json]\n",
-        .help = "usage: mopm api start-device-login [--registry <prod|gamma|beta|url>] [--config-dir <dir>] [--json]\n\nStart a device login and print its codes (one step of 'mopm login').\n\nReturns a user code to show the person and a device code to poll with.\nThe approval page shows the requesting client and expires in ten\nminutes. Throttled per IP and per device code.\n\noptions:\n  --registry <prod|gamma|beta|url>\n      the registry (default prod)\n  --config-dir <dir>\n      where 'mopm login' keeps credentials.json (default ~/.config/mopm)\n  --json\n      print the registry's answer as JSON instead of text\n\nSends POST /api/v2/auth/device (startDeviceLogin).\n",
+        .usage = "usage: mopm api start-device-login [--sign-in <sign_in>...] [--registry <prod|gamma|beta|url>] [--config-dir <dir>] [--json]\n",
+        .help = "usage: mopm api start-device-login [--sign-in <sign_in>...] [--registry <prod|gamma|beta|url>] [--config-dir <dir>] [--json]\n\nStart a device login and print its codes (one step of 'mopm login').\n\nReturns a user code to show the person and a device code to poll with.\nThe approval page shows the requesting client and expires in ten\nminutes. Throttled per IP and per device code.\n\noptions:\n  --sign-in <sign_in>...\n      The sign-in flows the client can show besides GitHub's. One value is defined: `login_service`, the environment's login service, whose link is a second code. The registry runs the login service's flow when the stage has `central_sign_in` on and the list holds `login_service`; every other start runs GitHub's flow. A value the registry does not know, or a `sign_in` that is not a list of strings, asks for nothing.\n  --registry <prod|gamma|beta|url>\n      the registry (default prod)\n  --config-dir <dir>\n      where 'mopm login' keeps credentials.json (default ~/.config/mopm)\n  --json\n      print the registry's answer as JSON instead of text\n\nSends POST /api/v2/auth/device (startDeviceLogin).\n",
         .token = false,
         .body = .flags,
+        .flags = &.{
+            .{ .flag = "--sign-in", .meta = "<sign_in>...", .key = "sign_in", .in = .body, .kind = .string, .repeated = true },
+        },
         .set = &.{
             .{ .key = "client", .json = "\"mopm {cli_version}\"" },
         },

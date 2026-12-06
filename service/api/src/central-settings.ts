@@ -5,7 +5,9 @@ import type { DocClient } from './dynamo-store';
  * How the stage hooks into its environment's central services (docs/design/central-login-and-notifications.md, section 2):
  * the six `central_*` attributes of the `stage_settings` item of the stage's config table. The API stack writes them,
  * all together, only when service/config/<stage>.json has a `central` block (service/infra/stacks/lib/stage-settings.ts);
- * the Rust functions read the same attributes (service/lambda/web/src/settings.rs). The API uses them to decide whether to send the account notices (src/http/lambda.ts).
+ * the Rust functions read the same attributes (service/lambda/web/src/settings.rs). The API's device login takes the login
+ * service's flow from them (src/http/lambda.ts, configureAuth), and
+ * the account notices are sent only when they are present (src/http/lambda.ts, hookInNotices).
  */
 
 /** The key of the settings item in the config table. */
@@ -33,6 +35,9 @@ export interface CentralSettings {
 export type Central = { hookedIn: false } | { hookedIn: true; settings: CentralSettings };
 
 export const NOT_HOOKED_IN: Central = { hookedIn: false };
+
+/** The stage's app name in the environment's registry: `mopm` for prod, `mopm-<stage>` for the others (section 2). */
+export const centralAppName = (stage: string): string => (stage === 'prod' ? 'mopm' : `mopm-${stage}`);
 
 /** The API cannot start: the item's central attributes are partial or malformed, or the item could not be read. */
 export class CentralSettingsError extends Error {

@@ -224,14 +224,18 @@ export class SqsFifoQueue implements Queue {
   }
 }
 
-/** SendMessage to a standard queue: the body only, no group or deduplication id. */
+/**
+ * SendMessage to a standard queue named `queueName`: the body only, no group or deduplication id. The queue's URL is found by its
+ * name (GetQueueUrl) at the first send and kept; a failed lookup is a failed send, and the next send looks it up again.
+ */
 export class SqsQueue {
   private readonly host: string;
   private readonly http: HttpFn;
   private readonly creds: () => AwsCredentials;
   private readonly now: () => Date;
+  private url: string | undefined;
   constructor(
-    private readonly queueUrl: string,
+    private readonly queueName: string,
     private readonly o: AwsOptions,
   ) {
     this.host = `sqs.${o.region}.amazonaws.com`;
@@ -240,13 +244,13 @@ export class SqsQueue {
     this.now = o.now ?? (() => new Date());
   }
 
-  async send(messageBody: string): Promise<void> {
-    const body = JSON.stringify({ QueueUrl: this.queueUrl, MessageBody: messageBody });
+  private async call(target: string, payload: Record<string, unknown>): Promise<string> {
+    const body = JSON.stringify(payload);
     const headers = signRequest({
       method: 'POST',
       host: this.host,
       path: '/',
-      headers: { 'content-type': 'application/x-amz-json-1.0', 'x-amz-target': 'AmazonSQS.SendMessage' },
+      headers: { 'content-type': 'application/x-amz-json-1.0', 'x-amz-target': `AmazonSQS.${target}` },
       body,
       region: this.o.region,
       service: 'sqs',
@@ -254,7 +258,22 @@ export class SqsQueue {
       now: this.now(),
     });
     const r = await this.http(`https://${this.host}/`, { method: 'POST', headers, body });
-    if (r.status !== 200) throw new AwsError('sqs', r.status, await r.text());
+    const text = await r.text();
+    if (r.status !== 200) throw new AwsError('sqs', r.status, text);
+    return text;
+  }
+
+  /** The queue's URL: the one found before, or GetQueueUrl now. */
+  private async queueUrl(): Promise<string> {
+    if (this.url !== undefined) return this.url;
+    const url = (JSON.parse(await this.call('GetQueueUrl', { QueueName: this.queueName })) as { QueueUrl?: unknown }).QueueUrl;
+    if (typeof url !== 'string' || url === '') throw new Error(`sqs GetQueueUrl of ${this.queueName} answered no URL`);
+    this.url = url;
+    return url;
+  }
+
+  async send(messageBody: string): Promise<void> {
+    await this.call('SendMessage', { QueueUrl: await this.queueUrl(), MessageBody: messageBody });
   }
 }
 

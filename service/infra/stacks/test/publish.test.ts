@@ -251,11 +251,11 @@ describe.each(STAGES)('PublishStack %s', (stage) => {
     expect(JSON.stringify(env.MOPM_GROUP_QUEUE_URL)).toContain('GroupQueue');
   });
 
-  test('the API stack sends to the validate queue (commits), the group queue (group commits) and the index queue (yank rebuilds) and the account notices queue, send-only, and nowhere else', () => {
+  test('the API stack sends to the validate queue (commits), the group queue (group commits), the index queue (yank rebuilds) and the account notices queue (also looked up by name), and nowhere else', () => {
     const st = Object.values(api.findResources('AWS::IAM::Policy')).flatMap((r: any) => r.Properties.PolicyDocument.Statement as any[]);
     const q = st.filter((s) => ([] as string[]).concat(s.Action).some((a) => a.startsWith('sqs:')));
     expect(q.map((x) => x.Sid).sort()).toEqual(['QueueAccountNotices', 'QueueCommits', 'QueueGroupCommits', 'QueueIndexRebuilds']);
-    for (const x of q) expect(([] as string[]).concat(x.Action)).toEqual(['sqs:SendMessage']);
+    for (const x of q) expect(([] as string[]).concat(x.Action)).toEqual(x.Sid === 'QueueAccountNotices' ? ['sqs:GetQueueUrl', 'sqs:SendMessage'] : ['sqs:SendMessage']);
     // Each statement names its own queue, and the group's names the group queue only.
     expect(res(q.find((x) => x.Sid === 'QueueGroupCommits'))).toContain(`mopm-${stage}-group.fifo`);
     expect(res(q.find((x) => x.Sid === 'QueueCommits'))).not.toContain('group');

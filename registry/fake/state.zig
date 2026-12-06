@@ -13,6 +13,9 @@ pub const day: i64 = 24 * 60 * 60;
 /// A session token is fresh for 15 minutes and lives for 30 days.
 pub const fresh_secs: i64 = 15 * 60;
 pub const session_secs: i64 = 30 * day;
+/// A session minted through the login service lives 14 days; its device login lasts 5 minutes.
+pub const login_service_session_secs: i64 = 14 * day;
+pub const login_service_device_secs: i64 = 5 * 60;
 /// A device login expires after ten minutes; poll no faster than every 5 s.
 pub const device_secs: i64 = 10 * 60;
 pub const poll_interval: i64 = 5;
@@ -340,10 +343,20 @@ pub const Invitation = struct {
 
 pub const Decision = enum { pending, approved, denied };
 
+/// Which step of which sign-in a device row is at: GitHub's flow (a plain login, or the registration of an organization
+/// namespace), the login service's approval, or the link of a GitHub account that follows it.
+pub const DeviceVia = enum { github, login_service, link };
+
+/// A person of the login service (its `sub`) and the one GitHub account linked to them.
+pub const LoginLink = struct { person: []const u8, user: *User };
+
 pub const DeviceLogin = struct {
     device_code: []const u8,
     user_code: []const u8,
     expires_at: i64,
+    via: DeviceVia = .github,
+    /// The person (`sub`) the login service approved, kept on the row through the link step.
+    person: ?[]const u8 = null,
     decision: Decision = .pending,
     /// Who approved it.
     user: ?*User = null,
@@ -368,6 +381,13 @@ pub const State = struct {
     /// The `interval` a device login tells the client to poll at (seconds).
     poll_secs: i64 = poll_interval,
     read_only: bool = false,
+    /// The stage's `central_sign_in` (`/_fake/central`): on, a start whose `sign_in` holds `login_service` runs the login
+    /// service's flow.
+    central_sign_in: bool = false,
+    /// While true, an approved login-service row answers `denied` with reason `login_unavailable` (`/_fake/login_service`).
+    fail_after_redemption: bool = false,
+    /// The links of people to GitHub accounts.
+    login_links: std.ArrayListUnmanaged(LoginLink) = .{},
     /// The per-project byte limit; `/_fake/limits` lowers it.
     project_bytes: u64 = max_project,
     /// Added to the wall clock: `/_fake/clock` moves time forward.
@@ -560,6 +580,11 @@ pub const State = struct {
 
     /// A session token for `user`, fresh unless `fresh` is false.
     pub fn newSession(s: *State, user: *User, fresh: bool) Allocator.Error!*Token {
+        return s.newSessionFor(user, fresh, session_secs);
+    }
+
+    /// A session token for `user` that lives `secs`.
+    pub fn newSessionFor(s: *State, user: *User, fresh: bool, secs: i64) Allocator.Error!*Token {
         const now_ = s.now();
         return s.addToken(.{
             .id = try util.newId(s.alloc, "ses"),
@@ -567,9 +592,17 @@ pub const State = struct {
             .kind = .session,
             .user = user,
             .created_at = now_,
-            .expires_at = now_ + session_secs,
+            .expires_at = now_ + secs,
             .fresh_until = if (fresh) now_ + fresh_secs else now_,
         });
+    }
+
+    /// The GitHub account linked to `person`.
+    pub fn linkedUser(s: *const State, person: []const u8) ?*User {
+        for (s.login_links.items) |l| {
+            if (std.mem.eql(u8, l.person, person)) return l.user;
+        }
+        return null;
     }
 
     pub fn loginByDeviceCode(s: *State, code: []const u8) ?*DeviceLogin {

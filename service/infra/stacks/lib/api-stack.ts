@@ -348,8 +348,6 @@ export class ApiStack extends Stack {
         MOPM_INDEX_QUEUE_URL: `https://sqs.${this.region}.amazonaws.com/${this.account}/${indexQueueName(c.stage)}`,
         // A group's commit queues its validation on the group queue (its own queue, so a group never takes a single publish's slot).
         MOPM_GROUP_QUEUE_URL: `https://sqs.${this.region}.amazonaws.com/${this.account}/${groupQueueName(c.stage)}`,
-        // Account notices (a member added or removed, an API token created) go to the notifier's queue; the API sends only on a stage with a `central` block.
-        MOPM_NOTIFY_QUEUE_URL: `https://sqs.${this.region}.amazonaws.com/${this.account}/${notifyQueueName(c.stage)}`,
         ...(props.limits?.ratePerAccountPerDay !== undefined ? { MOPM_RATE_PER_ACCOUNT_DAY: String(props.limits.ratePerAccountPerDay) } : {}),
         ...(props.limits?.ratePerTokenPerDay !== undefined ? { MOPM_RATE_PER_TOKEN_DAY: String(props.limits.ratePerTokenPerDay) } : {}),
         ...(props.limits?.groupRatePerAccountPerDay !== undefined ? { MOPM_GROUP_RATE_PER_ACCOUNT_DAY: String(props.limits.groupRatePerAccountPerDay) } : {}),
@@ -438,8 +436,10 @@ export class ApiStack extends Stack {
     );
     this.handler.addToRolePolicy(
       new iam.PolicyStatement({
+        // Account notices (a member added or removed, an API token created) go to the notifier's queue, found by its name
+        // (mopm-<stage>-notify, src/http/lambda.ts in service/api); the API sends only on a stage with a `central` block.
         sid: 'QueueAccountNotices',
-        actions: ['sqs:SendMessage'],
+        actions: ['sqs:GetQueueUrl', 'sqs:SendMessage'],
         resources: [this.formatArn({ service: 'sqs', resource: notifyQueueName(c.stage) })],
       }),
     );
