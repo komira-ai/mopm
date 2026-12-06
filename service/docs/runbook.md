@@ -524,7 +524,7 @@ setting is a flag; the AWS credentials are the SDK's standard variables.
 
 ```text
 node dist/ops/delete-global-names/bin.js --stage=<beta|gamma|prod> --bucket=<channel bucket> --distribution=<channel CloudFront id> \
-  --config-url=https://<api host>/index/config.json [--region=<region>] [--apply=<digest>]
+  --config-url=https://<api host>/index/config.json [--region=<region>] [--names-file=<path>] [--apply=<digest>]
 ```
 
 Without npm, Buck2 builds the same three things the command needs: the bundle (`//service/api:dist`), the `node_modules` it
@@ -555,6 +555,15 @@ name's audit record, and when that name has no version 1 index file, its rewritt
   invalidation per run, `/<subdir>/mojo-*` for each subdir that lost a file (also when the run stops part way): a path per file would
   pass the number of paths CloudFront lets be in progress. The wildcard also refreshes the kept `kci_` files, which only costs a fetch. If a version appears while it deletes the
   rows, it stops before the package row (exit status 2).
+- **`--names-file=<path>` deletes exactly the flat names the file lists**, `kci_` names included (to take down names the run
+  without it keeps). The file has one flat name per line, sorted, each once; lines that start with `#` are ignored. With it the
+  work list is exactly those names: no other flat name is listed or touched, the dry run prints one `name` line per listed name
+  and no `kept` line, and the digest covers the stage and those names. Give the same file to the dry run and to `--apply`; the
+  apply deletes in the order and steps above. An empty file, an unsorted one, a repeated name, or a line (a blank one included)
+  that is not a flat name is refused before the stage is read (exit status 1, the message names the line). A listed name that
+  the stage does not hold (no package row, no root `.conda` file and no version 1 index file) refuses the dry run and the apply
+  (exit status 2, a `refused` line naming the `missing` names, nothing deleted): the run never shrinks its work list. Before an
+  `--apply` of `kci_` names, the stage's takedown role must allow deleting them.
 - It never retries: a step that fails stops the run (exit status 1) with the package row still there. Run the dry run again, read it,
   and apply its new digest: it lists only what is left and finishes it. A run with nothing left does nothing.
 - The bucket is versioned with no expiry for package files, so a deleted `.conda` file stays restorable as a non-current version; the
