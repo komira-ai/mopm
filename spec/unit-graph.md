@@ -571,7 +571,8 @@ setting in the profile and no flag is no define: the command is the one above.
   unit whose profile says `aws-lambda`, or a program for `aws-lambda` or
   `cloud-run` in a graph of `osx-arm64` (the graph's subdir is the system the
   unit is built for; a test is not refused for it). Exit status 4, `error:
-  <reason>`, before any input is checked or program run.
+  <reason>`, after the graph and the unit are found and before any source,
+  dependency or toolchain file is read or any program run.
 
 The flags are not in the graph. As with `--target-cpu`, a caller that builds one
 unit with two settings must keep the flags in its own action key and name the

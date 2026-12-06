@@ -189,3 +189,47 @@ test "the flags under a profile: a host off a machine and an unknown place are t
     // The same unit on Linux is built.
     try std.testing.expectEqualStrings("-D MOPM_RUNS_ON=cloud-run", try definesOf(a, try graphOf(a, "linux-aarch64", "cloud-run", null), id_bin, .{}));
 }
+
+test "a program or test unit with no profile has no setting of its own; the flags alone give its defines" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    const g = try graphOf(a, "linux-64", "machine", "owned");
+    const units = try a.dupe(ug.Unit, g.units);
+    for (units) |*u| u.profile = null;
+    var bare = g;
+    bare.units = units;
+    try std.testing.expectEqualStrings("", try definesOf(a, bare, id_bin, .{}));
+    try std.testing.expectEqualStrings("-D MOPM_RUNS_ON=aws-lambda", try definesOf(a, bare, id_test, .{ .runs_on = "aws-lambda" }));
+    // With no profile there is no -D ASSERT either: the defines come right after `build`.
+    var d = dirs;
+    var why: []const u8 = "";
+    d.defines = try unit_run.settingDefines(a, bare, bare.find(id_bin).?, .{ .runs_on = "aws-lambda" }, &why);
+    try std.testing.expectEqualStrings(
+        "/t/mojo_compile --runpath=$ORIGIN/lib --source-root=/g/src -- build -D MOPM_RUNS_ON=aws-lambda -I/g/deps/app /g/src/src/main.mojo -o /o/app",
+        try std.mem.join(a, " ", (try unit_run.argv(a, bare, bare.find(id_bin).?, d)).argv),
+    );
+}
+
+test "absolute: the defines are kept with the directories the build runs with" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.makePath("w");
+    try tmp.dir.makePath("tc");
+    const root = try tmp.dir.realpathAlloc(a, ".");
+    const join = std.fs.path.join;
+    const d = unit_run.Dirs{
+        .src = try join(a, &.{ root, "w" }),
+        .deps = try join(a, &.{ root, "deps" }),
+        .toolchain = try join(a, &.{ root, "tc" }),
+        .natives = try join(a, &.{ root, "natives" }),
+        .out = try join(a, &.{ root, "out" }),
+        .stage = try join(a, &.{ root, "stage" }),
+        .defines = &.{ "-D", "MOPM_RUNS_ON=machine", "-D", "MOPM_HOST=shared" },
+    };
+    const abs = try unit_run.absolute(a, d);
+    try std.testing.expectEqualStrings("-D MOPM_RUNS_ON=machine -D MOPM_HOST=shared", try std.mem.join(a, " ", abs.defines));
+}
