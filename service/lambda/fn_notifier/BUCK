@@ -1,0 +1,63 @@
+# fn_notifier: the stage's alarm notifier, a Rust Lambda that takes the SNS topic `mopm-<stage>-alarms` and publishes the
+# alarms' transitions to the notification service (docs/design/central-login-and-notifications.md, section 4.1). Built from
+# Cargo.toml by buildrules' cargo_package: the library, the executable `fn_notifier` (`bootstrap` in the deployment
+# package). See README.md.
+#
+#   :release   the function's executable
+#   :test      the unit tests of the library (against a fake DynamoDB and a fake SQS on loopback, and scripted answers of
+#              the login service and the notification service), and the integration tests (the process entry against a
+#              fake Lambda runtime API and DynamoDB; the executable run as a process), one marker each
+#   :e2e_test  runs the release executable against a loopback server that plays the Lambda runtime API and DynamoDB
+#   :zip       the deployment package; not built unless :test and :e2e_test passed on that binary
+#   :lint      clippy, -D warnings
+#   :fmt       rustfmt
+#
+# The runtime test reads the stage_settings item as the API stack writes it (service/lambda/web/tests/fixtures/
+# stage_settings_item.json) and the role's grants (tests/fixtures/role_grants.json, which the stack's test holds the role
+# to) with `include_str!`; `extra_srcs` makes them inputs.
+load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64")
+load("@buildrules//rules/zig:zig.bzl", "zig_test")
+load("//:buildrules.bzl", "cargo_package")
+load("//tools/lambda:lambda.bzl", "lambda_zip")
+
+cargo_package(
+    path = ".",
+    extra_srcs = [
+        "//service/lambda/web:stage_settings_item.json",
+        ":role_grants.json",
+    ],
+)
+
+zig_test(  # buck-only: no build.zig counterpart; it runs the Rust executable of :release
+    name = "e2e_test",
+    src = "e2e_test.zig",
+    env_tools = {"BOOTSTRAP": ":release"},
+    busybox = "buildrules//rules/pins:busybox",
+    exec_compatible_with = LINUX_X86_64,
+    zig = "buildrules//rules/pins:zig",
+)
+
+lambda_zip(
+    name = "zip",
+    bootstrap = ":release",
+    welded_tests = [":e2e_test", ":test"],
+    visibility = ["PUBLIC"],
+)
+
+# The role's grants on the stage's tables, in the format of mopm_testing's `Grants`: this package's tests hold the fake
+# DynamoDB to them, and the stack's test (service/infra/stacks/test/notifier.test.ts) holds the role the stack creates to
+# them.
+export_file(
+    name = "role_grants.json",
+    src = "tests/fixtures/role_grants.json",
+    mode = "reference",
+    visibility = ["//service/infra/stacks:"],
+)
+
+# This package's files, for //:hygiene (a package boundary hides them from the root package's glob).
+filegroup(
+    name = "lint_files",
+    srcs = glob(["**"]) + [],
+    copy = True,
+    visibility = ["//:"],
+)

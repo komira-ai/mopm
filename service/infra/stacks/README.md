@@ -40,20 +40,28 @@ Account ids come from the CDK environment at deploy time and are never committed
 - **Rust functions.** `RustFunction` (`lib/rust-function.ts`) is one Rust Lambda: `provided.al2023` on x86_64, named
   `mopm-<stage>-<function>`, code from `<rustZipDir>/<function>.zip`, no environment variable, and a role of its own with only
   the grants it is given, GetItem of the config table's `stage_settings` item, and writing to its own log group. Given
-  `rustZipDir`, the API stack writes the `stage_settings` item (`lib/stage-settings.ts`) and declares three functions:
+  `rustZipDir`, the API stack writes the `stage_settings` item (`lib/stage-settings.ts`) and declares these functions:
   `web-login` (`<rustZipDir>/web-login.zip`), on GET `/api/v2/auth/web/start` and `/api/v2/auth/web/callback`, with the grants of
   `service/lambda/fn_web_login/tests/fixtures/role_grants.json` and GetSecretValue on the stage's OAuth app and edge-origin
   secrets; `web-session` (`<rustZipDir>/web-session.zip`), on GET `/api/v2/auth/web/session` and POST `/api/v2/auth/web/logout`,
   with GetItem and UpdateItem on `tokens`, GetItem on `users` and GetSecretValue on the stage's edge-origin secret; and
   `tutorial-sandbox` (`<rustZipDir>/tutorial-sandbox.zip`), on POST `/api/v2/tutorial/sandbox`, with GetItem and UpdateItem on
   `tokens`, GetItem on `users` (the grants of `service/lambda/fn_tutorial_sandbox/tests/fixtures/grants.json`, which its tests
-  run under) and GetSecretValue on the edge-origin and E2B secrets. The E2B secret `mopm/<stage>/e2b` is created with it
+  run under) and GetSecretValue on the edge-origin and E2B secrets; and `notifier` (`<rustZipDir>/notifier.zip`), which has no
+  route: it takes the messages of the SNS topic `mopm-<stage>-alarms` (made by the publish stack, which every one of its alarms
+  tells on `ALARM` and on `OK`; the subscription and the invoke permission are declared by hand, naming the topic by ARN). Its
+  timeout is 60 seconds, its asynchronous invoke retries twice, and a failed one lands in its dead-letter queue
+  `mopm-<stage>-notifier-dlq`, whose alarm `mopm-<stage>-notifier-dlq-depth` has no action. Its role adds GetItem, PutItem and
+  UpdateItem on the `config` table for partition keys `alarm_episode#*` only (the grants of
+  `service/lambda/fn_notifier/tests/fixtures/role_grants.json`), the send to its dead-letter queue, and GetSecretValue on
+  `mopm/<stage>/app-credential-key`, which is created empty like the E2B secret and read by that role alone. It is deployed on
+  every stage whatever the `central` block says. The E2B secret `mopm/<stage>/e2b` is created with it
   (`CfnSecret`: no value, nothing generated), with a resource policy of one Deny of GetSecretValue to every principal but that
   function's role. `rustZipDir` is the CDK context `-c rustZipDir=<dir>` (`bin/stacks.ts`); without it no function is created, and a deploy
   removes the ones the stage has. The deploy workflow passes the directory of the one build per commit
-  (`//service/infra/stacks:function_zips`: the three zips and `sums`, one `sha256sum` line per zip). `bin/function-zips.ts`
+  (`//service/infra/stacks:function_zips`: the zips and `sums`, one `sha256sum` line per zip). `bin/function-zips.ts`
   (logic in `lib/function-zips.ts`, run from this directory with `npx ts-node --prefer-ts-exts`) checks it:
-  `check-zips --zip-dir <dir>` before the deploy (`sums` lists exactly the three zips and each hashes to its line), and
+  `check-zips --zip-dir <dir>` before the deploy (`sums` lists exactly the functions' zips and each hashes to its line), and
   `check-deployed --stage <stage> --zip-dir <dir> --account <id> --region <region>` after it (each `mopm-<stage>-<function>` has
   the `CodeSha256` of its zip, read with `aws lambda get-function-configuration` through the account's CDK lookup role, the one
   bootstrap role that reads and that the deploy role may assume; exit 1 names each difference). The data stack has the `web_logins` table the sign-in uses.

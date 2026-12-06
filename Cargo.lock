@@ -971,6 +971,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "fn_notifier"
+version = "0.0.0"
+dependencies = [
+ "aws-config",
+ "aws-lc-rs",
+ "aws-sdk-dynamodb",
+ "aws-sdk-secretsmanager",
+ "aws-sdk-sqs",
+ "base64 0.23.1",
+ "jiff",
+ "lambda_runtime",
+ "mopm_aws",
+ "mopm_ports",
+ "mopm_testing",
+ "mopm_web",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "fn_tutorial_sandbox"
 version = "0.0.0"
 dependencies = [

@@ -85,7 +85,9 @@ const clone = (v: any) => JSON.parse(JSON.stringify(v));
 /** The template of `t` with the resource policy of the E2B secret changed by `f`. */
 function withPolicy(t: Template, f: (props: any) => void): any {
   const json = clone(t.toJSON());
-  const [, p] = Object.entries(json.Resources).find(([, r]: [string, any]) => r.Type === 'AWS::SecretsManager::ResourcePolicy') as [string, any];
+  // The E2B secret's policy (the stack holds another secret with a policy of its own: the notifier's).
+  const [secretId] = Object.entries(json.Resources).find(([, r]: [string, any]) => r.Type === 'AWS::SecretsManager::Secret' && /\/e2b$/.test(r.Properties.Name)) as [string, any];
+  const [, p] = Object.entries(json.Resources).find(([, r]: [string, any]) => r.Type === 'AWS::SecretsManager::ResourcePolicy' && r.Properties.SecretId?.Ref === secretId) as [string, any];
   f(p.Properties);
   return json;
 }
@@ -155,7 +157,8 @@ describe.each(STAGES)('the tutorial-sandbox function on %s', (stage) => {
 
   test('the secret\'s policy is one Deny of GetSecretValue to everyone but the function\'s role, with blockPublicPolicy', () => {
     expect(e2bSecretProblems(t.toJSON(), stage)).toEqual([]);
-    const p = Object.values(t.findResources('AWS::SecretsManager::ResourcePolicy')) as any[];
+    const e2bId = Object.entries(t.findResources('AWS::SecretsManager::Secret')).find(([, s]: [string, any]) => s.Properties.Name === `mopm/${stage}/e2b`)![0];
+    const p = Object.values(t.findResources('AWS::SecretsManager::ResourcePolicy')).filter((x: any) => x.Properties.SecretId?.Ref === e2bId) as any[];
     expect(p).toHaveLength(1);
     expect(p[0].Properties.BlockPublicPolicy).toBe(true);
     expect(p[0].Properties.ResourcePolicy.Statement).toEqual([

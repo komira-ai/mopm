@@ -39,8 +39,9 @@ describe('stageStacksFromContext reads the CDK context', () => {
       .sort();
   const base = { stage: 'beta', hostedZoneId: DUMMY_ZONE_ID };
 
-  test('rustZipDir creates exactly the three Rust functions', () => {
+  test('rustZipDir creates exactly the Rust functions', () => {
     expect(rustNames(from({ ...base, rustZipDir: RUST_ZIP_STUB_DIR }))).toEqual([
+      'mopm-beta-notifier',
       'mopm-beta-tutorial-sandbox',
       'mopm-beta-web-login',
       'mopm-beta-web-session',

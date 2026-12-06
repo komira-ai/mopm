@@ -1635,6 +1635,7 @@ _LINT_PACKAGES = [
     "service/lambda/aws",
     "service/lambda/core",
     "service/lambda/e2b",
+    "service/lambda/fn_notifier",
     "service/lambda/fn_tutorial_sandbox",
     "service/lambda/fn_web_login",
     "service/lambda/fn_web_session",

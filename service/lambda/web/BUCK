@@ -1,4 +1,4 @@
-# mopm_web: what the website's three functions share (cookies, the edge-header, session and CSRF checks, the error
+# mopm_web: what the website's functions and the notifier share (cookies, the edge-header, session and CSRF checks, the error
 # envelope, the API Gateway adapter, the stage and its settings). Built from Cargo.toml by buildrules' cargo_package. See
 # README.md.
 #
@@ -16,13 +16,18 @@ cargo_package(
 )
 
 # The stage_settings item as the API stack writes it (tests/fixtures/stage_settings_item.json, DynamoDB JSON): the stack's
-# test (service/infra/stacks/test/stage-settings.test.ts) holds its writer to it, and the tests of fn_web_session and
-# fn_tutorial_sandbox read it through the DynamoDB config adapter into StageSettings.
+# test (service/infra/stacks/test/stage-settings.test.ts) holds its writer to it, and the tests of fn_web_session,
+# fn_tutorial_sandbox and fn_notifier read it through the DynamoDB config adapter into StageSettings.
 export_file(
     name = "stage_settings_item.json",
     src = "tests/fixtures/stage_settings_item.json",
     mode = "reference",
-    visibility = ["//service/infra/stacks:", "//service/lambda/fn_tutorial_sandbox:", "//service/lambda/fn_web_session:"],
+    visibility = [
+        "//service/infra/stacks:",
+        "//service/lambda/fn_notifier:",
+        "//service/lambda/fn_tutorial_sandbox:",
+        "//service/lambda/fn_web_session:",
+    ],
 )
 
 # The same item for a stage whose configuration has a full `central` block (docs/design/central-login-and-notifications.md,

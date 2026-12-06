@@ -98,9 +98,9 @@ describe.each(STAGES)('the web-session function on %s', (stage) => {
     const a = iam(off);
     const b = iam(on);
     for (const [id, r] of Object.entries(a)) expect(b[id]).toEqual(r);
-    // The web-login and tutorial-sandbox functions' own roles are held by web-login.test.ts and tutorial-sandbox.test.ts.
+    // The web-login, tutorial-sandbox and notifier functions' own roles are held by web-login.test.ts, tutorial-sandbox.test.ts and notifier.test.ts.
     const added = Object.entries(b).filter(
-      ([id]) => !(id in a) && !id.startsWith('WebSession') && !id.startsWith('WebLogin') && !id.startsWith('TutorialSandbox'),
+      ([id]) => !(id in a) && !id.startsWith('WebSession') && !id.startsWith('WebLogin') && !id.startsWith('TutorialSandbox') && !id.startsWith('Notifier'),
     );
     // What remains is the stage_settings writer's: its policy (PutStageSettings only) and the role of the function behind it.
     expect(added.map(([, r]) => r.Type).sort()).toEqual(['AWS::IAM::Policy', 'AWS::IAM::Role']);

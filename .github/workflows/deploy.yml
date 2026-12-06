@@ -61,7 +61,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # The one build of the three Rust Lambda zips for this promotion, and its sums (function-zips.yml).
+      # The one build of the Rust Lambda zips for this promotion, and its sums (function-zips.yml).
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{ inputs.function_zips }}
@@ -73,7 +73,7 @@ jobs:
       - name: Install CDK dependencies
         working-directory: service/infra/stacks
         run: npm ci --ignore-scripts --no-audit --no-fund
-      # Before any AWS credential exists (and so before anything deploys): the sums name exactly the three zips and each zip in the directory hashes to its line.
+      # Before any AWS credential exists (and so before anything deploys): the sums name exactly the functions' zips and each zip in the directory hashes to its line.
       - name: Check the function zips against their sums
         working-directory: service/infra/stacks
         env:
@@ -144,7 +144,7 @@ jobs:
           echo "::add-mask::$CDK_DEFAULT_ACCOUNT"
           # The stack definitions are the source of truth for hosts; service/config/<stage>.json
           # mirrors them (a test keeps the two equal) and is what e2e reads.
-          # rustZipDir turns the three Rust functions on, from the zips every stage shares.
+          # rustZipDir turns the Rust functions on, from the zips every stage shares.
           npx cdk deploy --all --require-approval never \
             --context "stage=${STAGE}" \
             --context "version=sha-${GITHUB_SHA::12}" \

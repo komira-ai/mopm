@@ -1,6 +1,6 @@
 # mopm_web
 
-What the website's three functions share (`web-login`, `web-session`, `tutorial-sandbox`;
+What the website's functions and the notifier share (`notifier`, `web-login`, `web-session`, `tutorial-sandbox`;
 `docs/design/tutorial-sign-in.md`, sections 2, 2.1 and 5). It is a library: it routes nothing and deploys
 nothing. Each function's binary wires these pieces to `lambda_runtime`.
 

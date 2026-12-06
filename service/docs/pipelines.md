@@ -6,7 +6,7 @@ design depends on.
 
 | file | runs on | purpose |
 |---|---|---|
-| `function-zips.yml` | `workflow_call` (its job runs on `main` only) | Builds the three Rust Lambda zips (`web-login`, `web-session`, `tutorial-sandbox`) once, on the build farm (`//service/infra/stacks:function_zips`), and uploads them with their `sums` as the artifact `function-zips`. Built with `--remote-only` (no action runs on the runner); the farm's worker properties reach buildrules through `.buckconfig`'s `[buildrules_re]` mapping. Fails when the farm is not configured. Holds `id-token: write` for the farm login only; no environment, no secret. |
+| `function-zips.yml` | `workflow_call` (its job runs on `main` only) | Builds the Rust Lambda zips (`notifier`, `web-login`, `web-session`, `tutorial-sandbox`) once, on the build farm (`//service/infra/stacks:function_zips`), and uploads them with their `sums` as the artifact `function-zips`. Built with `--remote-only` (no action runs on the runner); the farm's worker properties reach buildrules through `.buckconfig`'s `[buildrules_re]` mapping. Fails when the farm is not configured. Holds `id-token: write` for the farm login only; no environment, no secret. |
 | `deploy.yml` | `workflow_call` only | `cdk deploy` of `service/infra/stacks` to one stage, with the zips of the `function-zips` artifact it is given (`function_zips` input): it checks them against `sums` before the deploy and each function's `CodeSha256` against `sums` after it. Builds no zip. Credentials only from `refs/heads/main`. |
 | `e2e.yml` | `workflow_call`, `workflow_dispatch` | Smoke/e2e against one stage, with the e2e role. Same ref rule. |
 | `promote.yml` | push to `main` (paths `service/**`, `site/**`, the docs the site renders, the sources of the zips (`tools/lambda/**`, `Cargo.toml`, `Cargo.lock`, `buildrules.lock.bzl`, `third_party/buildrules/**`) and its own file and the three workflows it calls) and `workflow_dispatch`; automatic, no manual approval | zip build (`function-zips`), beta deploy, e2e, gamma deploy, e2e, prod deploy, prod smoke, all at one commit SHA. |
@@ -45,10 +45,10 @@ that SHA. A `concurrency` group (`cancel-in-progress: false`) queues pushes so t
 fails if the triggers are anything but `push` (branches `main`) and `workflow_dispatch`, if the concurrency group is missing or cancels in progress, or if the chain, the called files or the stages in `promote.yml` change, or if a promotion job gains an
 `if:` or `continue-on-error`.
 
-The first job, `function-zips`, builds the three Rust Lambda zips once per commit, on the build farm, and uploads them as one artifact
+The first job, `function-zips`, builds the Rust Lambda zips once per commit, on the build farm, and uploads them as one artifact
 with a `sums` file (`<sha256>  <name>.zip`, one line per zip). `beta-deploy` `needs:` it, and every deploy is given the artifact's name
 (`with: function_zips`). A deploy downloads that artifact, checks the zips against `sums`, passes the directory to the CDK app as the
-context `rustZipDir` (which turns the three Rust functions on), and after `cdk deploy` compares each function's `CodeSha256` (the base64
+context `rustZipDir` (which turns the Rust functions on), and after `cdk deploy` compares each function's `CodeSha256` (the base64
 sha256 of the zip it was given; read through the stage's CDK lookup role, as the deploy role may only assume the CDK bootstrap roles) with `sums`, failing on any difference. Beta, gamma and prod therefore run the same bytes, and no deploy
 builds a zip. `deploy.yml` has no manual trigger: a deploy with no zips would make CDK delete the Rust functions, so a manual deploy is a
 manual run of `promote.yml`, which starts at beta. `//:workflows` holds all of this: the job's shape and permissions, the artifact name

@@ -240,6 +240,18 @@ export const edgeOriginSecretName = (s: Stage) => `mopm/${s}/edge-origin`;
  */
 export const e2bSecretName = (s: Stage) => `mopm/${s}/e2b`;
 
+/**
+ * The secret holding a stage's app credential key (the ES256 private key the notifier signs its app credential with,
+ * docs/design/central-login-and-notifications.md, section 4.1). The API stack creates it empty (lib/api-stack.ts): the operator
+ * writes the key, and only the notifier function may read it. The function reads it on a stage with a `central` block only.
+ */
+export const appCredentialKeySecretName = (s: Stage) => `mopm/${s}/app-credential-key`;
+
+/** The SNS topic every alarm of the publish stack sends to, on `ALARM` and on `OK`; the notifier subscribes to it. */
+export const alarmsTopicName = (s: Stage) => `mopm-${s}-alarms`;
+/** The notifier's dead-letter queue (standard): messages SNS could not get handled, and those the function sets aside itself. */
+export const notifierDlqName = (s: Stage) => `mopm-${s}-notifier-dlq`;
+
 /** FIFO queues of the publish pipeline (the API stack builds the validate queue's URL from the name, so the names live here). */
 export const validateQueueName = (s: Stage) => `mopm-${s}-validate.fifo`;
 export const validateDlqName = (s: Stage) => `mopm-${s}-validate-dlq.fifo`;

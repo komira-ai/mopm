@@ -1,9 +1,9 @@
 name: promote
 
 # function zips -> beta deploy -> e2e -> gamma deploy -> e2e -> prod deploy -> prod smoke.
-# Every stage runs the same commit (the one this run was started on). The first job builds the three Rust Lambda zips once, on the build
+# Every stage runs the same commit (the one this run was started on). The first job builds the Rust Lambda zips once, on the build
 # farm, and uploads them as one artifact; every deploy takes that artifact and checks each deployed function's CodeSha256 against its
-# sums, so the three stages run the same bytes. A red e2e
+# sums, so the stages run the same bytes. A red e2e
 # blocks the next stage through needs:. Deploys are fully automated by CEO decision:
 # no manual approvals; the e2e suites are the gates. A push to main that touches
 # service/**, site/** (or the docs the site renders), the sources of the zips (the Rust workspace and tools/lambda) or the workflows used

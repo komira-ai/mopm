@@ -7,7 +7,7 @@ import { Stage, StageConfig, assertStage } from './config';
 import { rustFunctionName } from './rust-function';
 
 /** The Rust functions, by name without the stage: the zips are `<name>.zip`, the Lambdas `mopm-<stage>-<name>`. */
-export const RUST_FUNCTIONS: readonly string[] = ['web-login', 'web-session', 'tutorial-sandbox'];
+export const RUST_FUNCTIONS: readonly string[] = ['notifier', 'web-login', 'web-session', 'tutorial-sandbox'];
 
 export const SUMS_FILE = 'sums';
 
