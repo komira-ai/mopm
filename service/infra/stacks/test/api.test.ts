@@ -498,10 +498,10 @@ describe.each(STAGES)('ApiStack %s', (stage) => {
     expect(flatten(s3[0].Resource)).toContain('/quarantine/*');
     expect(flatten(s3[0].Resource)).toContain(`mopm-${stage}-channel-${DUMMY_ACCOUNT}`);
     const q = statements().filter((s) => acts(s).some((a) => a.startsWith('sqs:')));
-    // Four statements, send-only: the validate queue (publish), the group queue (a group's commit), the index queue (yank and unyank rebuild repodata)
-    // and the account notices queue.
+    // Four statements: the validate queue (publish), the group queue (a group's commit), the index queue (yank and unyank rebuild repodata), each
+    // send-only, and the account notices queue, which the handler also looks up by its name.
     expect(q).toHaveLength(4);
-    for (const st of q) expect(acts(st)).toEqual(['sqs:SendMessage']);
+    for (const st of q) expect(acts(st)).toEqual(st.Sid === 'QueueAccountNotices' ? ['sqs:GetQueueUrl', 'sqs:SendMessage'] : ['sqs:SendMessage']);
     const validate = q.find((st) => st.Sid === 'QueueCommits') ?? q[0];
     const group = q.find((st) => st.Sid === 'QueueGroupCommits');
     const index = q.find((st) => st.Sid === 'QueueIndexRebuilds');
