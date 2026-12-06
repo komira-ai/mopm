@@ -431,8 +431,15 @@ async fn the_notification_has_the_fixed_text_and_none_of_the_message_or_the_toke
     rig.notifier.handle_event(&sqs_event(&body)).await.unwrap();
     let sent = rig.http.requests();
     let text = String::from_utf8(sent[1].body.clone()).unwrap();
-    for leaked in [secret, "ab12cd34", "mopm_0123"] {
-        assert!(!text.contains(leaked), "{leaked}");
+    for (part, leaked) in [
+        ("the secret", secret),
+        ("the hash", "ab12cd34"),
+        ("the prefix", "mopm_0123"),
+    ] {
+        assert!(
+            !text.contains(leaked),
+            "the notification holds {part} of the token"
+        );
     }
     let n = body_json(&sent[1]);
     assert_eq!(n["title"], "An API token was created for your account");
