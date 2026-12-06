@@ -16,6 +16,10 @@ const Allocator = std.mem.Allocator;
 const Sha256 = std.crypto.hash.sha2.Sha256;
 const unit_graph = @import("unit_graph.zig");
 const conda = @import("conda.zig");
+const build_setting = @import("build_setting.zig");
+const manifest = @import("manifest.zig");
+const metadata = @import("metadata.zig");
+const mojo_cmd = @import("mojo_cmd.zig");
 
 pub const Refused = error{Refused};
 
@@ -38,7 +42,54 @@ pub const Dirs = struct {
     /// Only a test or a binary is code generation; a `.mojoc` holds none and `mojo precompile`
     /// rejects the option, so a library gets no CPU argument whatever this is.
     target_cpu: ?[]const u8 = null,
+    /// The build setting's defines (`settingDefines`): right after `-D ASSERT` on a test's or binary's `mojo build`, never
+    /// on a library's `mojo precompile`. None: the command as it was before the setting.
+    defines: []const []const u8 = &.{},
 };
+
+/// `--runs-on` and `--host` of `mopm unit build|test`, as given.
+pub const SettingFlags = build_setting.Flags;
+
+/// The defines of unit `idx`: its profile's `runs_on` and `host` under `flags`, merged by the resolver of `mopm build`
+/// and `mopm test` (src/core/build_setting.zig), for the system of the graph's subdir. A `lib`, `prebuilt` or `native`
+/// unit has none, whatever the flags. A refusal (`why` set) names the unit for a profile mopm would not write, else it
+/// is the resolver's message.
+pub fn settingDefines(arena: Allocator, g: unit_graph.Graph, idx: usize, flags: SettingFlags, why: *[]const u8) (Refused || Allocator.Error)![]const []const u8 {
+    const u = g.units[idx];
+    const use: build_setting.Use = if (std.mem.eql(u8, u.kind, "bin")) .program else if (std.mem.eql(u8, u.kind, "test")) .test_file else return &.{};
+    const from_profile = try profileSetting(arena, u, why);
+    const os: mojo_cmd.Os = switch (metadata.Os.ofSubdir(g.toolchain.subdir)) {
+        .linux => .linux,
+        .macos => .macos,
+    };
+    return switch (try build_setting.resolve(arena, from_profile, flags, os, use)) {
+        .ok => |setting| build_setting.defines(arena, setting),
+        .refused => |msg| {
+            why.* = msg;
+            return error.Refused;
+        },
+    };
+}
+
+/// The setting `u`'s profile names, checked as the manifest checks `[build]`: null for none.
+fn profileSetting(arena: Allocator, u: unit_graph.Unit, why: *[]const u8) (Refused || Allocator.Error)!?build_setting.Setting {
+    const p = u.profile orelse return null;
+    var host: ?manifest.Host = null;
+    if (p.host) |text| {
+        host = std.meta.stringToEnum(manifest.Host, text) orelse return refuse(arena, why, "{s}: the profile's host \"{s}\" is not a host mopm knows; mopm writes \"shared\" or \"owned\"", .{ u.id, text });
+    }
+    const text = p.runs_on orelse {
+        if (p.host) |h| return refuse(arena, why, "{s}: the profile's host \"{s}\" is only for runs_on \"machine\"", .{ u.id, h });
+        return null;
+    };
+    const runs_on = manifest.RunsOn.fromSpelling(text) orelse return refuse(arena, why, "{s}: the profile's runs_on \"{s}\" is not a place mopm knows; mopm writes \"aws-lambda\", \"cloud-run\" or \"machine\"", .{ u.id, text });
+    if (runs_on != .machine) {
+        if (p.host) |h| return refuse(arena, why, "{s}: the profile's host \"{s}\" is only for runs_on \"machine\"", .{ u.id, h });
+    } else if (host == null) {
+        return refuse(arena, why, "{s}: the profile's runs_on \"machine\" has no host; mopm writes host \"shared\" or \"owned\" with it", .{u.id});
+    }
+    return .{ .runs_on = runs_on, .host = host };
+}
 
 pub const wrapper_name = "mojo_compile";
 pub const closure_file = "CLOSURE_SHA256";
@@ -206,6 +257,9 @@ pub fn argv(arena: Allocator, g: unit_graph.Graph, idx: usize, d: Dirs) !Plan {
         if (u.profile) |p| {
             try a.append("-D");
             try a.append(try std.fmt.allocPrint(arena, "ASSERT={s}", .{p.assert}));
+        }
+        try a.appendSlice(d.defines);
+        if (u.profile) |p| {
             try a.append("--optimization-level");
             try a.append(try std.fmt.allocPrint(arena, "{d}", .{p.opt}));
             if (p.debug) try a.append("-g");
@@ -336,6 +390,7 @@ pub fn absolute(arena: Allocator, d: Dirs) !Dirs {
         .out = try cwd.realpathAlloc(arena, d.out),
         .stage = try cwd.realpathAlloc(arena, d.stage),
         .target_cpu = d.target_cpu,
+        .defines = d.defines,
     };
 }
 

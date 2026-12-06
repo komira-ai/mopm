@@ -84,8 +84,10 @@ name alone is enough to stage and import a library.
 }
 ```
 
-`unit_graph` is the format version: 6, always. A reader refuses another format
-(`mopm unit`: `<file> is unit graph format <n>; this mopm reads 6`). Format 6
+`unit_graph` is the format version: 7 for a graph in which a `bin` or `test`
+unit's profile has `runs_on` ("Build setting", below), and 6 for every other
+graph, byte for byte what mopm wrote before the setting. A reader refuses another
+format (`mopm unit`: `<file> is unit graph format <n>; this mopm reads 6 and 7`). Format 6
 is the first with full names: the unit ids and `package` carry the full name,
 and each unit has `import`. It includes the `native` unit and the `built` native
 entry ("Member natives", below), `system_libs` and the `loads` of a unit
@@ -128,7 +130,7 @@ lock whose recorded hash is not the one this mopm computes.
 | `loads` | `test` and `bin`: the conda names of the system libraries the unit loads at run time, sorted, run dependencies included; each is an entry of the graph's `system_libs` (left out when empty, see "System libraries") |
 | `artifact` | `prebuilt`: `url`, `sha256`, `size` of the `.conda` for `M` (from the lock) |
 | `mojoc` | `prebuilt`: the `.mojoc` inside that package |
-| `profile` | `opt`, `assert`, `debug`: the compiler profile of a `lib`, `test` or `bin` |
+| `profile` | `opt`, `assert`, `debug`: the compiler profile of a `lib`, `test` or `bin`; and `runs_on`, `host` of a `test` or `bin` whose package has `[build]` (left out otherwise, see "Build setting") |
 | `outputs` | the file names the unit produces: `<import>.mojoc`, `<test stem>.pass`, a binary's name |
 | `key` | see below |
 
@@ -427,7 +429,7 @@ A refusal is one line on standard error, `error: <reason>`.
 
     mopm unit build --unit <id> --graph <file> --out <dir> --toolchain <dir>
                     [--src <dir>] [--deps <dir>] [--natives <dir>] [--stage <dir>]
-                    [--target-cpu <level>]
+                    [--target-cpu <level>] [--runs-on <place>] [--host <host>]
     mopm unit test  (the same options)
 
 `unit build` builds one `lib`, `test` or `bin` unit. A `native` unit is the build system's to compile and is refused, like a `prebuilt` one. `unit test` builds one
@@ -442,6 +444,7 @@ A refusal is one line on standard error, `error: <reason>`.
 | `--stage` (`<out>.stage`) | scratch: the tree the compiler sees |
 | `--out` | the outputs |
 | `--target-cpu` (none) | the CPU level, see "Target CPU" below |
+| `--runs-on`, `--host` (none) | the build setting over the unit's profile, see "Build setting" below |
 
 Before any program runs, mopm checks every declared input and stops with exit
 status 4 and `error: <reason>` on the first that fails: the toolchain's
@@ -463,7 +466,7 @@ arguments are
     [--runpath=$ORIGIN/lib]  --source-root=<root>  --  <mojo arguments>
 
 - a `lib`: `<root>` is `<stage>/src/<import>`, the package directory, and the command is `precompile -I<dep dir>... <stage>/src/<import> -o <out>/<import>.mojoc`. The wrapper runs the compiler from the parent of the root and names the package by its basename, so the `.mojoc` records `<import>/<file>.mojo` and no staged path: one package staged at two paths gives the same bytes
-- a `test` or `bin`: `<root>` is `<stage>/src`, and the command is `build -D ASSERT=<assert> --optimization-level <opt> [-g]
+- a `test` or `bin`: `<root>` is `<stage>/src`, and the command is `build -D ASSERT=<assert> [-D MOPM_RUNS_ON=<place> [-D MOPM_HOST=<host>]] --optimization-level <opt> [-g]
   -I<dep dir>... <stage>/src/<file> -o <out>/<name> [-Xlinker <natives>/<soname>]...`,
   with the shared libraries also copied to `<out>/lib/` beside the binary
   (`--runpath=$ORIGIN/lib`: no absolute path is baked in); a static archive is
@@ -536,3 +539,40 @@ for every level (a `lib` and its key do not change), and we did not write a
 manifest because the outputs are the files the graph names, and a new file
 would change the set that a caller declares and verifies. A caller that
 does not pass the level through its key will reuse a v1 binary for a v3 request.
+
+## Build setting
+
+    mopm unit build ... [--runs-on <aws-lambda|cloud-run|machine>] [--host <shared|owned>]
+    mopm unit test  ... (the same)
+
+Where a program runs (docs/design/build-settings.md). `mopm plan --unit-graph`
+writes the root package's `[build]` into the profile of each of its `bin` and
+`test` units, as written: `"runs_on": "machine", "host": "owned"`, or
+`"runs_on": "aws-lambda"` with no `host` off a machine. A `lib` unit never has
+them, and a package without `[build]` has neither, so its graph is format 6 and
+its keys do not move. The profile is part of the unit's text, so the setting is
+part of a `bin` or `test` unit's `key`; a graph with it is format 7.
+
+`--runs-on` and `--host` are the per-build choice, and win over the profile with
+the rules of `mopm build`: `--runs-on` replaces the profile's whole setting (its
+`host` goes with it), and `--host` alone keeps the profile's `runs_on`. The
+merged setting is checked by the same resolver and gives the same defines
+(`spec/build-settings.md`): `-D MOPM_RUNS_ON=<place>` and, on a machine,
+`-D MOPM_HOST=<host>`, right after `-D ASSERT` on the unit's `build`. A `lib`
+unit gets none whatever the flags, as `mojo precompile` gets no define. No
+setting in the profile and no flag is no define: the command is the one above.
+
+- An unknown place or host, `--host` with a `--runs-on` other than `machine`,
+  or `--runs-on machine` without `--host` is a usage error (exit status 2,
+  `mopm unit: <reason>`) before any input is read.
+- A profile mopm would not write (an unknown `runs_on` or `host`, a `host` off a
+  machine, `machine` with no `host`) is refused, naming the unit, whatever the
+  flags; so is a merged setting the resolver refuses, such as `--host owned` on a
+  unit whose profile says `aws-lambda`, or a program for `aws-lambda` or
+  `cloud-run` in a graph of `osx-arm64` (the graph's subdir is the system the
+  unit is built for; a test is not refused for it). Exit status 4, `error:
+  <reason>`, before any input is checked or program run.
+
+The flags are not in the graph. As with `--target-cpu`, a caller that builds one
+unit with two settings must keep the flags in its own action key and name the
+outputs by the action, not by the unit `key`.

@@ -28,6 +28,10 @@ pub const usage =
     \\  --target-cpu <l>   the CPU level a test or binary is compiled for: x86-64,
     \\                     x86-64-v2, x86-64-v3 or x86-64-v4 (armv8.0-a..armv8.4-a are
     \\                     named and refused: no verified Mojo spelling); none: no CPU argument
+    \\  --runs-on <place>  where a test or binary runs: aws-lambda, cloud-run or machine;
+    \\                     over the unit's profile, whose host it drops (none: the profile's)
+    \\  --host <host>      shared or owned, for runs-on machine; alone, it keeps the
+    \\                     profile's runs_on
     \\
 ;
 
@@ -44,6 +48,8 @@ pub const Args = struct {
     natives: []const u8 = "natives",
     stage: ?[]const u8 = null,
     target_cpu: ?[]const u8 = null,
+    /// `--runs-on`, `--host`: over the unit's profile.
+    setting: core.unit_run.SettingFlags = .{},
 };
 
 /// The options of `unit <verb>`; null on a usage error.
@@ -77,6 +83,10 @@ pub fn parseArgs(args: []const []const u8) ?Args {
             a.stage = v;
         } else if (std.mem.eql(u8, args[i], "--target-cpu")) {
             a.target_cpu = v;
+        } else if (std.mem.eql(u8, args[i], "--runs-on")) {
+            a.setting.runs_on = v;
+        } else if (std.mem.eql(u8, args[i], "--host")) {
+            a.setting.host = v;
         } else return null;
     }
     a.unit = unit orelse return null;
@@ -100,6 +110,17 @@ pub fn cpuOf(arena: Allocator, a: Args, why: *[]const u8) error{Usage}!?[]const 
     };
 }
 
+/// Why `--runs-on` and `--host` are wrong for any unit, or null: a place or host mopm does not know, `--host` with a
+/// `--runs-on` other than `machine`, or `--runs-on machine` without `--host`, in the resolver's words. A lone `--host` is
+/// completed by the unit's profile, so it is checked against the profile when the unit is built.
+pub fn settingProblem(arena: Allocator, flags: core.unit_run.SettingFlags) Allocator.Error!?[]const u8 {
+    const assumed: ?core.build_setting.Setting = if (flags.runs_on == null) .{ .runs_on = .machine, .host = .shared } else null;
+    return switch (try core.build_setting.resolve(arena, assumed, flags, .linux, .test_file)) {
+        .ok => null,
+        .refused => |why| why,
+    };
+}
+
 pub fn main(arena: Allocator, args: []const []const u8) u8 {
     const a = parseArgs(args) orelse {
         std.io.getStdErr().writeAll(usage) catch {};
@@ -110,6 +131,10 @@ pub fn main(arena: Allocator, args: []const []const u8) u8 {
         say("{s}\n", .{why});
         return exit_usage;
     };
+    if (settingProblem(arena, a.setting) catch return 1) |problem| {
+        say("{s}\n", .{problem});
+        return exit_usage;
+    }
     return run(arena, a, cpu) catch |e| {
         say("{s}\n", .{@errorName(e)});
         return 1;
@@ -119,8 +144,8 @@ pub fn main(arena: Allocator, args: []const []const u8) u8 {
 /// Why a graph of format `format` cannot be read, or null when this mopm reads it.
 pub fn formatProblem(arena: Allocator, path: []const u8, format: u32) Allocator.Error!?[]const u8 {
     const g = core.unit_graph;
-    if (format == g.format_version) return null;
-    return try std.fmt.allocPrint(arena, "{s} is unit graph format {d}; this mopm reads {d}", .{ path, format, g.format_version });
+    if (format == g.format_version or format == g.format_setting) return null;
+    return try std.fmt.allocPrint(arena, "{s} is unit graph format {d}; this mopm reads {d} and {d}", .{ path, format, g.format_version, g.format_setting });
 }
 
 /// Why a graph file cannot be used, or null: a unit has no `import`, the directory its sources are staged in and the
@@ -170,11 +195,20 @@ fn run(arena: Allocator, a: Args, cpu: ?[]const u8) !u8 {
         return exit_refused;
     };
     if (a.verb == .@"test") {
-        if (try testLoadsProblem(arena, g.units[idx])) |why| {
-            std.io.getStdErr().writer().print("error: {s}\n", .{why}) catch {};
+        if (try testLoadsProblem(arena, g.units[idx])) |problem| {
+            std.io.getStdErr().writer().print("error: {s}\n", .{problem}) catch {};
             return exit_refused;
         }
     }
+    var why: []const u8 = "";
+    // The setting is checked against the unit's profile before any input is: a refusal starts no program.
+    const defines = core.unit_run.settingDefines(arena, g, idx, a.setting, &why) catch |e| {
+        if (e == error.Refused) {
+            std.io.getStdErr().writer().print("error: {s}\n", .{why}) catch {};
+            return exit_refused;
+        }
+        return e;
+    };
     const dirs = core.unit_run.Dirs{
         .src = a.src,
         .deps = a.deps,
@@ -183,8 +217,8 @@ fn run(arena: Allocator, a: Args, cpu: ?[]const u8) !u8 {
         .out = a.out,
         .stage = a.stage orelse try std.fmt.allocPrint(arena, "{s}.stage", .{std.mem.trimRight(u8, a.out, "/")}),
         .target_cpu = cpu,
+        .defines = defines,
     };
-    var why: []const u8 = "";
     return core.unit_run.run(arena, g, idx, if (a.verb == .build) .build else .run_test, dirs, &why) catch |e| {
         if (e == error.Refused) {
             std.io.getStdErr().writer().print("error: {s}\n", .{why}) catch {};
