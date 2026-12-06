@@ -119,6 +119,32 @@ test every rejection.
 Errors follow the catalogue in `openapi.yaml` (`errors.zig` is generated from
 it); every answer carries `x-mopm-request-id`.
 
+## Sign-in through the login service
+
+The stand-in for the login service's device flow (docs/design/central-login-and-notifications.md 3.2 and 3.3; `login_service.zig`),
+for testing a command line that sends `sign_in` in the start body. It is off until `/_fake/central` sets `{"sign_in": true}`;
+off, a start behaves as it always has and `sign_in` is ignored. `startDeviceLogin` reads the optional `sign_in`; it asks for the login service only when it is an array holding the string
+`"login_service"` (anything else, a non-array, other items or unknown names, asks for nothing and is never refused). With the switch on and the ask made, the start
+opens a login-service row: the same answer shape, `verification_uri` `{base_url}/login-service/device`, `expires_in` 300, `interval`
+the fake's poll interval. Every other start is GitHub's row, 600 seconds, as before.
+
+`pollDeviceLogin` of a login-service row answers, as the person's decision (`/_fake/device` with a `person`) and the links stand:
+
+| the row | answer |
+|---|---|
+| undecided | `pending` (`expired` once its 300 seconds have passed) |
+| denied | `denied`, reason `login_denied`; the row ends |
+| approved while `fail_after_redemption` is true | `denied`, reason `login_unavailable`; the row ends |
+| approved, the person is linked to an account | `approved` with a session for that account, as a login gives it (and its user namespace), living 14 days |
+| approved, the person is not linked | `pending` with `link` (`verification_uri` `{base_url}/device`, a new `user_code`, `expires_in` 600): the row is now the link's, with its own 600 seconds, and keeps the person |
+
+The link row polls `pending` or `expired` as a GitHub row does; its code is approved with a `handle` (the GitHub account is made on first
+use) or denied (`denied`, reason `github_denied`). Once approved: if that account is linked to another person the answer is `denied`, reason
+`github_linked_elsewhere`, and nothing is written; if the person is already linked to another account (another link step finished first) the answer is
+`approved` as that linked account and nothing is written; otherwise the person and the account are linked and the answer is `approved`, a 14-day session. A repeat poll of an approved row answers the same token. A
+person links one account and an account one person; the links live in memory and there is no control to remove one. A GitHub row (a
+plain start) keeps its 30-day session and a `denied` with no `reason`. The fake models no two-factor flag.
+
 ## Test controls (`/_fake/...`)
 
 Not part of the contract. Each is a POST with a JSON object body.
@@ -127,7 +153,9 @@ Not part of the contract. Each is a POST with a JSON object body.
 |---|---|---|
 | `/_fake/users` | `{"handle"}` | a GitHub account the fake knows (made on first use) |
 | `/_fake/session` | `{"handle", "fresh"?}` | a session token, as a login gives (it makes the account's user namespace, as a login does); `"fresh": false` makes it stale |
-| `/_fake/device` | `{"user_code", "decision": "approve" \| "deny", "handle"?}` | the person's answer to a device login (`handle` required) or to the registration of an organization namespace (`handle` optional: without it the account that started the registration approves; another handle is an approval by another GitHub account) |
+| `/_fake/device` | `{"user_code", "decision": "approve" \| "deny", "handle"?, "person"?}` | the person's answer to a device login (`handle` required), to the registration of an organization namespace (`handle` optional: without it the account that started the registration approves; another handle is an approval by another GitHub account), or to a login-service row (see "Sign-in through the login service"): approving needs the `person` (a `sub`) and no `handle`; the link code that row later shows is approved with a `handle`, as a GitHub login is |
+| `/_fake/central` | `{"sign_in"}` | the stage's `central_sign_in`, off by default (see "Sign-in through the login service") |
+| `/_fake/login_service` | `{"fail_after_redemption"}` | while true, an approved login-service row answers `denied` with reason `login_unavailable` and ends |
 | `/_fake/clock` | `{"advance_seconds"}` | moves the fake's clock forward (expiry of tokens, sessions, logins) |
 | `/_fake/mode` | `{"read_only"}` | read-only mode, as a stage can be |
 | `/_fake/limits` | `{"project_bytes"}` | the per-package byte limit (default 10 GB), to reach `limit_exceeded` with small files |

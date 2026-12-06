@@ -112,7 +112,9 @@ paths:
       description: |
         Returns a user code to show the person and a device code to poll with.
         The approval page shows the requesting client and expires in ten
-        minutes. Throttled per IP and per device code.
+        minutes. Throttled per IP and per device code. With `sign_in` holding
+        `login_service` on a stage that has it on, the login is the login
+        service's; otherwise GitHub's.
       security: []
       requestBody:
         required: true
@@ -138,7 +140,8 @@ paths:
         Poll no faster than `interval` seconds. While the person has not
         decided, `status` is `pending`. `approved` carries a session token;
         the session is fresh (see `fresh_until`) so that the CLI can mint an
-        API token right after login.
+        API token right after login. `denied` may carry a `reason`; a
+        `pending` answer may carry a `link` to show.
       security: []
       requestBody:
         required: true
@@ -1227,6 +1230,14 @@ components:
           type: string
           minLength: 1
           maxLength: 80
+        sign_in:
+          description: |
+            The sign-in flows the client can show besides GitHub's. One value is defined: `login_service`, the
+            environment's login service, whose link is a second code. The registry runs the login service's flow when
+            the stage has `central_sign_in` on and the list holds `login_service`; every other start runs GitHub's
+            flow. A value the registry does not know, or a `sign_in` that is not a list of strings, asks for nothing.
+          type: array
+          items: { type: string }
     DeviceStartResponse:
       type: object
       required: [device_code, user_code, verification_uri, expires_in, interval]
@@ -1254,11 +1265,35 @@ components:
         expires_at: { $ref: "#/components/schemas/Timestamp" }
         fresh_until: { $ref: "#/components/schemas/Timestamp" }
         handle: { type: string, minLength: 1 }
+        reason:
+          description: |
+            Why the login was denied, on a `denied` answer. `github_denied`: the person denied at GitHub.
+            `two_factor_required`: the GitHub account has no two-factor authentication. `login_denied`: the person
+            denied at the login service. `login_unavailable`: the login service failed after the approval was redeemed;
+            run `mopm login` again. `github_linked_elsewhere`: the GitHub account is linked to another person. A client
+            treats a reason it does not know like an absent one (it prints `the login was denied`); `status` keeps its
+            four values.
+          type: string
+          enum: [github_denied, two_factor_required, login_denied, login_unavailable, github_linked_elsewhere]
+        link:
+          description: |
+            On a `pending` answer that follows the login service's approval of a person not linked yet to a GitHub
+            account: where to link one. The client shows it (open `verification_uri` and enter `user_code`) and keeps
+            polling the same `device_code`.
+          $ref: "#/components/schemas/DeviceLink"
       if:
         properties:
           status: { const: approved }
       then:
         required: [token, token_kind, expires_at, fresh_until, handle]
+    DeviceLink:
+      type: object
+      description: The second code of a login through the login service.
+      required: [verification_uri, user_code, expires_in]
+      properties:
+        verification_uri: { type: string, format: uri, description: The page to open. }
+        user_code: { type: string, minLength: 1, description: The code to enter there. }
+        expires_in: { type: integer, minimum: 1, maximum: 600, description: Seconds the code lasts. }
     OidcExchangeRequest:
       type: object
       description: |

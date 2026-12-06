@@ -59,12 +59,20 @@ export interface TokenRecord {
   issued_to?: string;
 }
 
-/** A login that was started and not yet finished. The caller's device_code is never stored, only its hash. */
+/**
+ * A login that was started and not yet finished. The caller's device_code is never stored, only its hash. A row runs one
+ * upstream flow at a time: GitHub's (`github_device_code`), or the login service's (`login_device_code`) until the login service
+ * approves a person not linked yet, when the row runs GitHub's flow to link them (`login` and `github_device_code`).
+ */
 export interface DeviceLoginRecord {
   /** SHA-256 of the device code handed to the CLI. */
   id: string;
   /** GitHub's own device code: server side only. */
-  github_device_code: string;
+  github_device_code?: string;
+  /** The login service's own device code, while the row runs its flow: server side only. */
+  login_device_code?: string;
+  /** The person the login service approved, `<iss>#<sub>` of the verified identity token, whom GitHub's flow on the row links. */
+  login?: string;
   client: string;
   created_at: string;
   expires_at: string;
@@ -74,6 +82,16 @@ export interface DeviceLoginRecord {
   org_namespace?: string;
   /** With `org_namespace`: the GitHub id of the account that started it, the only one that may poll it. */
   account_id?: number;
+}
+
+/** What the link's update writes on a device row (AuthStore.setDeviceLink). */
+export interface DeviceLinkUpdate {
+  /** `<iss>#<sub>` of the verified identity token. */
+  login: string;
+  github_device_code: string;
+  expires_at: string;
+  interval: number;
+  last_polled_at: string;
 }
 
 /**
@@ -142,6 +160,11 @@ export interface AuthStore {
   putDeviceLogin(rec: DeviceLoginRecord): Promise<void>;
   getDeviceLogin(id: string): Promise<DeviceLoginRecord | undefined>;
   setDevicePolled(id: string, at: string, interval: number): Promise<void>;
+  /**
+   * The login service approved a person not linked yet: the row now runs GitHub's flow for them. Writes `link`'s members and
+   * drops the login service's device code. A row that is gone or consumed takes nothing.
+   */
+  setDeviceLink(id: string, link: DeviceLinkUpdate): Promise<void>;
   deleteDeviceLogin(id: string): Promise<void>;
 
   addTrustedPublisher(tp: TrustedPublisher): Promise<void>;

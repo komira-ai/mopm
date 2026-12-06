@@ -1,5 +1,5 @@
 import { decideLink, noUserRow } from './login-links';
-import type { AuthStore, DeviceLoginRecord, LinkOutcome, LoginLink, TokenRecord, TrustedPublisher, UserRecord } from './types';
+import type { AuthStore, DeviceLinkUpdate, DeviceLoginRecord, LinkOutcome, LoginLink, TokenRecord, TrustedPublisher, UserRecord } from './types';
 
 const copy = <T>(v: T): T => structuredClone(v);
 
@@ -64,6 +64,13 @@ export class MemoryAuthStore implements AuthStore {
     if (l) {
       l.last_polled_at = at;
       l.interval = interval;
+    }
+  }
+  async setDeviceLink(id: string, link: DeviceLinkUpdate) {
+    const l = this.logins.get(id);
+    if (l) {
+      Object.assign(l, copy(link));
+      delete l.login_device_code;
     }
   }
   async deleteDeviceLogin(id: string) {

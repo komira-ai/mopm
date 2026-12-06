@@ -4,7 +4,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const http = @import("http.zig");
 
-pub const sources_sha256 = "757394756b51088abee648c0b87606499b8d4f70c2a660e9f0c52105ada63120";
+pub const sources_sha256 = "c4e9db5338d370dab0b7e0db4c96d7673caf18fab8389e02643e4351f250eaab";
 
 pub const base_path = "/api/v2";
 
@@ -922,6 +922,8 @@ pub const HealthImpl = enum {
 pub const DeviceStartRequest = struct {
     /// Shown on the approval page, e.g. `mopm 0.1.0`.
     client: []const u8,
+    /// The sign-in flows the client can show besides GitHub's. One value is defined: `login_service`, the environment's login service, whose link is a second code. The registry runs the login service's flow when the stage has `central_sign_in` on and the list holds `login_service`; every other start runs GitHub's flow. A value the registry does not know, or a `sign_in` that is not a list of strings, asks for nothing.
+    sign_in: ?[]const []const u8 = null,
 };
 
 pub const DeviceStartResponse = struct {
@@ -948,6 +950,10 @@ pub const DevicePollResponse = struct {
     handle: ?[]const u8 = null,
     /// The user namespace of the account that approved (its login in lower case), when the login made it or found it. Absent when the login cannot be a namespace (see `MeV2.unavailable_namespace`).
     namespace: ?Namespace = null,
+    /// Why the login was denied, on a `denied` answer. `github_denied`: the person denied at GitHub. `two_factor_required`: the GitHub account has no two-factor authentication. `login_denied`: the person denied at the login service. `login_unavailable`: the login service failed after the approval was redeemed; run `mopm login` again. `github_linked_elsewhere`: the GitHub account is linked to another person. A client treats a reason it does not know like an absent one (it prints `the login was denied`); `status` keeps its four values.
+    reason: ?DevicePollResponseReason = null,
+    /// On a `pending` answer that follows the login service's approval of a person not linked yet to a GitHub account: where to link one. The client shows it and keeps polling the same `device_code`.
+    link: ?DeviceLink = null,
 };
 
 pub const DevicePollResponseStatus = enum {
@@ -995,6 +1001,42 @@ pub const DevicePollResponseTokenKind = enum {
     pub fn jsonStringify(self: DevicePollResponseTokenKind, jw: anytype) !void {
         try jw.write(@tagName(self));
     }
+};
+
+pub const DevicePollResponseReason = enum {
+    github_denied,
+    two_factor_required,
+    login_denied,
+    login_unavailable,
+    github_linked_elsewhere,
+    /// A value this client does not know.
+    unknown,
+
+    pub fn jsonParse(a: Allocator, source: anytype, options: std.json.ParseOptions) std.json.ParseError(@TypeOf(source.*))!DevicePollResponseReason {
+        const value = try std.json.innerParse(std.json.Value, a, source, options);
+        return jsonParseFromValue(a, value, options);
+    }
+
+    pub fn jsonParseFromValue(_: Allocator, value: std.json.Value, _: std.json.ParseOptions) std.json.ParseFromValueError!DevicePollResponseReason {
+        switch (value) {
+            .string => |s| return std.meta.stringToEnum(DevicePollResponseReason, s) orelse .unknown,
+            else => return error.UnexpectedToken,
+        }
+    }
+
+    pub fn jsonStringify(self: DevicePollResponseReason, jw: anytype) !void {
+        try jw.write(@tagName(self));
+    }
+};
+
+/// The second code of a login through the login service.
+pub const DeviceLink = struct {
+    /// The page to open.
+    verification_uri: []const u8,
+    /// The code to enter there.
+    user_code: []const u8,
+    /// Seconds the code lasts.
+    expires_in: i64,
 };
 
 /// Two forms. `name` and `version`: a token for that one package version. `packages`: one token for every

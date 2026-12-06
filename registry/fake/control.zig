@@ -60,15 +60,20 @@ pub fn handle(ctx: *Ctx) anyerror!Response {
         s.v1_creation = util.getBool(obj, "enabled") orelse return resp.invalid(ctx.arena, "'enabled' must be a boolean");
         return resp.json(ctx.arena, .ok, .{});
     }
-    // {"user_code", "decision": "approve"|"deny", "handle"?}: the person's answer on the approval page. A login needs the
+    // {"user_code", "decision": "approve"|"deny", "handle"?, "person"?}: the person's answer on the approval page. A login needs the
     // handle; the registration of an organization namespace is approved by the account that started it unless a
-    // handle names another GitHub account.
+    // handle names another GitHub account. On a row of the login service's approval (the start of a sign-in with
+    // "login_service") approving takes the "person" (the login service's `sub`) and no handle; once that person has no
+    // link, the row is the link's, and its new user_code is approved with a handle.
     if (std.mem.eql(u8, path, "/device")) {
         const code = util.getStr(obj, "user_code") orelse return resp.invalid(ctx.arena, "'user_code' must be a string");
         const login = s.loginByUserCode(code) orelse return resp.invalid(ctx.arena, "no device login has that user code");
         const decision = util.getStr(obj, "decision") orelse return resp.invalid(ctx.arena, "'decision' must be a string");
         if (std.mem.eql(u8, decision, "approve")) {
-            if (util.getStr(obj, "handle")) |who| {
+            if (login.via == .login_service) {
+                const person = util.getStr(obj, "person") orelse return resp.invalid(ctx.arena, "approving a login-service row needs a 'person'");
+                login.person = try s.alloc.dupe(u8, person);
+            } else if (util.getStr(obj, "handle")) |who| {
                 login.user = try s.ensureUser(who);
             } else if (login.account) |starter| {
                 login.user = starter;
@@ -77,6 +82,18 @@ pub fn handle(ctx: *Ctx) anyerror!Response {
         } else if (std.mem.eql(u8, decision, "deny")) {
             login.decision = .denied;
         } else return resp.invalid(ctx.arena, "'decision' is approve or deny");
+        return resp.json(ctx.arena, .ok, .{});
+    }
+    // {"sign_in"}: the stage's `central_sign_in` (off by default). On, a start whose body's `sign_in` holds "login_service"
+    // runs the login service's flow.
+    if (std.mem.eql(u8, path, "/central")) {
+        s.central_sign_in = util.getBool(obj, "sign_in") orelse return resp.invalid(ctx.arena, "'sign_in' must be a boolean");
+        return resp.json(ctx.arena, .ok, .{});
+    }
+    // {"fail_after_redemption"}: while true, an approved login-service row answers `denied` with reason `login_unavailable`
+    // and ends, as when the login service has redeemed the approval and mopm cannot finish.
+    if (std.mem.eql(u8, path, "/login_service")) {
+        s.fail_after_redemption = util.getBool(obj, "fail_after_redemption") orelse return resp.invalid(ctx.arena, "'fail_after_redemption' must be a boolean");
         return resp.json(ctx.arena, .ok, .{});
     }
     // {"advance_seconds"}: move the fake's clock forward.
