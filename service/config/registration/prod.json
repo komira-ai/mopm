@@ -1,0 +1,19 @@
+{
+  "name": "mopm",
+  "environment_id": "<the environment>",
+  "organization_id": "<the registry's organization>",
+  "display_name": "mopm",
+  "description": "The Mojo package manager's registry: packages, namespaces, publishing and the conda channel.",
+  "url": "https://mopm.dev/",
+  "owner": {"team": "<the organization that runs mopm>"},
+  "auth": {"credential_keys": [{"kty": "EC", "crv": "P-256", "x": "<43 characters>", "y": "<43 characters>"}]},
+  "notification_kinds": [
+    {"name": "dead_letters", "default_severity": "error", "description": "A queue message failed three times and waits in a dead-letter queue."},
+    {"name": "group_invariant", "default_severity": "critical", "description": "A committed group has a member a reader cannot account for."},
+    {"name": "group_pending_rows", "default_severity": "warning", "description": "A package holds 100 or more pending version rows."},
+    {"name": "group_stalled", "default_severity": "warning", "description": "A group shows no sign of life, or the sweeper gave up resending it."},
+    {"name": "native_mirror_failed", "default_severity": "error", "description": "The native mirror failed in its period."}
+  ],
+  "health_url": "https://api.mopm.dev/api/v1/health",
+  "settings": []
+}

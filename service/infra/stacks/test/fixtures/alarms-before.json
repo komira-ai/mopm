@@ -1,0 +1,105 @@
+{
+  "$comment": "The publish stack's eight alarms before they were given the alarms topic as an action (lib/publish-stack.ts at the parent of komira-ai/mopm#427), in the form the stack synthesizes them: `<stage>` stands for the stage, and a logical id is written without the 8-character hash CDK appends. test/alarms.test.ts holds each alarm to these properties exactly, apart from AlarmActions and OKActions.",
+  "alarms": {
+    "mopm-<stage>-native-mirror-failed": {
+      "AlarmName": "mopm-<stage>-native-mirror-failed",
+      "AlarmDescription": "The conda-forge name mirror job failed. The old list stays in use and ages; after a day publishers are warned it is stale. Look at the job's Lambda logs (conda.anaconda.org unreachable, or its shard index changed shape).",
+      "MetricName": "Errors",
+      "Namespace": "AWS/Lambda",
+      "Dimensions": [{ "Name": "FunctionName", "Value": { "Ref": "NativeMirror" } }],
+      "Statistic": "Sum",
+      "Period": 21600,
+      "Threshold": 1,
+      "EvaluationPeriods": 1,
+      "ComparisonOperator": "GreaterThanOrEqualToThreshold",
+      "TreatMissingData": "notBreaching"
+    },
+    "mopm-<stage>-validate-dlq-depth": {
+      "AlarmName": "mopm-<stage>-validate-dlq-depth",
+      "AlarmDescription": "A validate message failed 3 times and is in the dead-letter queue; look at the Lambda logs, then redrive or reject.",
+      "MetricName": "ApproximateNumberOfMessagesVisible",
+      "Namespace": "AWS/SQS",
+      "Dimensions": [{ "Name": "QueueName", "Value": { "Fn::GetAtt": ["ValidateDlq", "QueueName"] } }],
+      "Statistic": "Maximum",
+      "Period": 60,
+      "Threshold": 1,
+      "EvaluationPeriods": 1,
+      "ComparisonOperator": "GreaterThanOrEqualToThreshold",
+      "TreatMissingData": "notBreaching"
+    },
+    "mopm-<stage>-index-dlq-depth": {
+      "AlarmName": "mopm-<stage>-index-dlq-depth",
+      "AlarmDescription": "A index message failed 3 times and is in the dead-letter queue; look at the Lambda logs, then redrive or reject.",
+      "MetricName": "ApproximateNumberOfMessagesVisible",
+      "Namespace": "AWS/SQS",
+      "Dimensions": [{ "Name": "QueueName", "Value": { "Fn::GetAtt": ["IndexDlq", "QueueName"] } }],
+      "Statistic": "Maximum",
+      "Period": 60,
+      "Threshold": 1,
+      "EvaluationPeriods": 1,
+      "ComparisonOperator": "GreaterThanOrEqualToThreshold",
+      "TreatMissingData": "notBreaching"
+    },
+    "mopm-<stage>-group-dlq-depth": {
+      "AlarmName": "mopm-<stage>-group-dlq-depth",
+      "AlarmDescription": "A group message failed 3 times and is in the dead-letter queue; look at the Lambda logs, then redrive or reject.",
+      "MetricName": "ApproximateNumberOfMessagesVisible",
+      "Namespace": "AWS/SQS",
+      "Dimensions": [{ "Name": "QueueName", "Value": { "Fn::GetAtt": ["GroupDlq", "QueueName"] } }],
+      "Statistic": "Maximum",
+      "Period": 60,
+      "Threshold": 1,
+      "EvaluationPeriods": 1,
+      "ComparisonOperator": "GreaterThanOrEqualToThreshold",
+      "TreatMissingData": "notBreaching"
+    },
+    "mopm-<stage>-group-invariant": {
+      "AlarmName": "mopm-<stage>-group-invariant",
+      "AlarmDescription": "A reader found a committed group with a member it cannot account for; the group is hidden (API) or the build fails. Look at the logs for the group id.",
+      "MetricName": "group_invariant",
+      "Namespace": "Mopm/Registry",
+      "Statistic": "Sum",
+      "Period": 300,
+      "Threshold": 1,
+      "EvaluationPeriods": 1,
+      "ComparisonOperator": "GreaterThanOrEqualToThreshold",
+      "TreatMissingData": "notBreaching"
+    },
+    "mopm-<stage>-group-pending-rows": {
+      "AlarmName": "mopm-<stage>-group-pending-rows",
+      "AlarmDescription": "A package holds 100 or more pending version rows; groups that ended leave theirs behind. Look at the groups that created them.",
+      "MetricName": "group_pending_rows_per_package_max",
+      "Namespace": "Mopm/Registry",
+      "Statistic": "Maximum",
+      "Period": 300,
+      "Threshold": 100,
+      "EvaluationPeriods": 1,
+      "ComparisonOperator": "GreaterThanOrEqualToThreshold",
+      "TreatMissingData": "notBreaching"
+    },
+    "mopm-<stage>-group-oldest-active": {
+      "AlarmName": "mopm-<stage>-group-oldest-active",
+      "AlarmDescription": "A group that is validating or committed (and not yet visible) has shown no sign of life for 30 minutes. The sweeper resends a validate message after 35 minutes and a step of the chain after 10; look at the logs.",
+      "MetricName": "group_oldest_nonterminal_age_seconds",
+      "Namespace": "Mopm/Registry",
+      "Statistic": "Maximum",
+      "Period": 300,
+      "Threshold": 1800,
+      "EvaluationPeriods": 1,
+      "ComparisonOperator": "GreaterThanOrEqualToThreshold",
+      "TreatMissingData": "notBreaching"
+    },
+    "mopm-<stage>-group-stalled": {
+      "AlarmName": "mopm-<stage>-group-stalled",
+      "AlarmDescription": "A group stopped validating and the sweeper has resent its message as often as it will. A person decides: read it with the status mode of the group tool, then end it or leave it.",
+      "MetricName": "group_sweeper_gave_up",
+      "Namespace": "Mopm/Registry",
+      "Statistic": "Sum",
+      "Period": 300,
+      "Threshold": 1,
+      "EvaluationPeriods": 1,
+      "ComparisonOperator": "GreaterThanOrEqualToThreshold",
+      "TreatMissingData": "notBreaching"
+    }
+  }
+}

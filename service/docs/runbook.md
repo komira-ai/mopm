@@ -241,7 +241,8 @@ publish `published`. See "The sparse index writer" below.
   has no destination to give. A repeat is harmless, since one
   dedupe key makes one notification. The secret `mopm/<stage>/app-credential-key` is created empty with the stack; an operator writes
   the ES256 private key into it (`aws secretsmanager put-secret-value`) before the stage's `central` block is added, and only the
-  notifier's role may read it.
+  notifier's role may read it. The stage's record for the central registry, with the five alarm kinds and a placeholder for the
+  matching public key, is `service/config/registration/<stage>.json` (its README says what the administrator fills in).
 - **Quarantine** objects are deleted by the validator after the verdict; the bucket's lifecycle rule expires `quarantine/` after a day
   regardless. An upload that was never committed simply expires (its version stays a reservation that the next begin can use).
 - **Limits** (defaults in `service/api/src/publish/config.ts`; the API Lambda reads `MOPM_RATE_PER_ACCOUNT_DAY` and

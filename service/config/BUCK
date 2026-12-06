@@ -5,6 +5,14 @@
     visibility = ["//service/infra/stacks:", "//site:"],
 ) for stage in ["beta", "gamma", "prod"]]
 
+# The registration records (registration/README.md), for the stacks' test of them (service/infra/stacks/test/registration.test.ts):
+# the directory as it is, README included.
+filegroup(
+    name = "registration",
+    srcs = {f[len("registration/"):]: f for f in glob(["registration/*"])},
+    visibility = ["//service/infra/stacks:"],
+)
+
 # This package's files, for //:hygiene (the repository-wide scan reads every file, and a
 # package boundary hides these from the root package's glob). A copy of the tree, staged
 # by path from this package.
