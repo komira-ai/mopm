@@ -9,10 +9,11 @@ codes. The code is `src/cli/test_cmd.zig` and `src/core/test_*.zig`.
 mopm test [<path>...] [--prefix <dir>] [--timeout <seconds>] [--memory <MiB>]
           [--opt-level <0-3>] [--format human|json] [--junit <file>]
           [--allow-empty] [--strict-discovery] [--retries <n>] [--deny-flaky]
-          [<selection>] [-- <pattern>...]
-mopm test --list [--check [--strict-discovery] [--prefix <dir>]]
+          [<setting>] [<selection>] [-- <pattern>...]
+mopm test --list [--check [--strict-discovery] [--prefix <dir>] [<setting>]]
           [<selection>] [<path>...] [-- <pattern>...]
 <selection>: [--skip <pattern>]... [--exact] [--ignored | --include-ignored]
+<setting>: [--runs-on <aws-lambda|cloud-run|machine>] [--host <shared|owned>]
 ```
 
 ## What it does
@@ -32,7 +33,14 @@ mopm test --list [--check [--strict-discovery] [--prefix <dir>]]
    them exactly as `mopm build` does), plus `-D ASSERT=all` and
    `--optimization-level 1` (`--opt-level` changes the level), and `-I <root>/src` when the package has a `src/`
    directory, so that a test can import the package it belongs to (`from my_pkg import f`, as `mopm new` writes
-   it). The binary is
+   it). The build setting goes right after `-D ASSERT=all`: `-D MOPM_RUNS_ON=<place>` and, for `machine`,
+   `-D MOPM_HOST=<host>`, from `[build]` of the root's `mopm.toml` (the current directory's for a file given as a
+   path; none when there is no `mopm.toml`), with `--runs-on` and `--host` over it as for `mopm build`
+   ([configuration](configuration.md), `[build]`; every case in `spec/build-settings.md`). A refused setting stops
+   the run with exit status 2 before anything is built, and so does a `mopm.toml` mopm cannot read or refuses when
+   `--runs-on` or `--host` is given; without them such a file counts as no setting, as before. With no setting there is no
+   define. A test is not refused on macOS for `aws-lambda` or `cloud-run`: it does not start a place's entry. The
+   binary is
    `target/mopm/bin/<hash>/<stem>`.
 3. **Listing check.** Each binary runs once with `--skip-all`, and the names
    it lists are compared with the scan. For a generated harness a difference
@@ -241,7 +249,7 @@ stdout). Schema 1:
 |---|---|
 | 0 | every test that ran passed, FLAKY included (without `--deny-flaky`) |
 | 1 | a test did not pass (FAIL, CRASH, TIMEOUT, OOM), or FLAKY with `--deny-flaky` |
-| 2 | a usage error, a discovery error, a `--skip-all` listing that differs from the scan, a test file that did not build, or no test to run (unless `--allow-empty`) |
+| 2 | a usage error, a discovery error, a refused build setting (or a refused `mopm.toml` with `--runs-on` or `--host`), a `--skip-all` listing that differs from the scan, a test file that did not build, or no test to run (unless `--allow-empty`) |
 | 5 | a mopm or toolchain problem: no usable environment, a `--skip-all` listing mopm cannot read (a Mojo whose `TestSuite` prints another shape), or a process group that outlived its test |
 
 When several apply, the highest wins.

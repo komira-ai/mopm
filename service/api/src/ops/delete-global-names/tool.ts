@@ -13,8 +13,8 @@ import { zstdFrame } from '../../zstd';
  * (docs/design/namespaces.md, section 12.4). An operator runs it per stage, beta, then gamma, then prod, each after
  * reading its dry run (service/docs/runbook.md, "Deleting the global names").
  *
- * - A dry run unless `--apply=<digest>` is given. It lists the work from the stage itself (never from a file): every
- *   package whose name has no namespace, with its versions, owners and trusted publishers, the channel objects under each
+ * - A dry run unless `--apply=<digest>` is given. It lists the work from the stage itself: every package whose name
+ *   has no namespace (with `--names-file`, only the names the file lists; their rows and files still come from the stage), with its versions, owners and trusted publishers, the channel objects under each
  *   subdir at the bucket's root (`<subdir>/mojo-<name>-*.conda`) and the version 1 index file. It prints them per name,
  *   the totals and a digest of the whole listing.
  * - `--apply=<digest>` lists again and refuses unless the digest is the dry run's, and refuses unless the stage serves
@@ -24,7 +24,10 @@ import { zstdFrame } from '../../zstd';
  *   name out of the version 1 index and out of the root repodata; its channel objects; its version, owner and publisher
  *   rows; its package row last. A run that stops part way leaves the package row, so the next dry run lists the name
  *   again; it also lists by bucket prefix, so a name whose package row is gone but whose files are not is finished too.
- * - Names that start with `kci_` are kept: listed as kept, never touched, never part of the digest.
+ * - Without `--names-file`, names that start with `kci_` are kept: listed as kept, never touched, never part of the digest.
+ * - `--names-file=<path>` makes the work list exactly the flat names the file lists (parseNamesFile), `kci_` names included:
+ *   no name is kept and no other name is listed or touched. A listed name the stage does not hold refuses the run (exit
+ *   status 2) before anything else is printed or deleted, so the work list never shrinks below the file.
  *
  * Nothing here reads the environment: every setting is a flag (the AWS credentials are the SDK's standard variables).
  */
@@ -56,10 +59,12 @@ export interface DeleteArgs {
   region?: string;
   /** The digest of the dry run to apply. Absent: a dry run. */
   apply?: string;
+  /** The file of the flat names to delete (parseNamesFile). Absent: every flat name but the kept ones. */
+  namesFile?: string;
 }
 
 const USAGE =
-  'usage: delete-global-names --stage=<beta|gamma|prod> --bucket=<channel bucket> --distribution=<cloudfront id> --config-url=<url of /index/config.json> [--region=<region>] [--apply=<digest>]';
+  'usage: delete-global-names --stage=<beta|gamma|prod> --bucket=<channel bucket> --distribution=<cloudfront id> --config-url=<url of /index/config.json> [--region=<region>] [--names-file=<path>] [--apply=<digest>]';
 const DIGEST = /^[0-9a-f]{64}$/;
 
 /** The flags as DeleteArgs. Throws an Error that says what is wrong. No positional arguments: every setting is a flag. */
@@ -71,7 +76,7 @@ export function parseDeleteArgs(argv: readonly string[]): DeleteArgs {
     if (flags.has(m[1]!)) throw new Error(`${USAGE}\n--${m[1]} is given twice`);
     flags.set(m[1]!, m[2]!);
   }
-  const known = new Set(['stage', 'bucket', 'distribution', 'config-url', 'region', 'apply']);
+  const known = new Set(['stage', 'bucket', 'distribution', 'config-url', 'region', 'apply', 'names-file']);
   for (const k of flags.keys()) if (!known.has(k)) throw new Error(`${USAGE}\nunknown flag --${k}`);
   const stage = flags.get('stage') as Stage | undefined;
   if (!stage || !STAGES.includes(stage)) throw new Error(`${USAGE}\n--stage is beta, gamma or prod`);
@@ -79,6 +84,7 @@ export function parseDeleteArgs(argv: readonly string[]): DeleteArgs {
   const apply = flags.get('apply');
   if (apply !== undefined && !DIGEST.test(apply)) throw new Error(`${USAGE}\n--apply takes the 64 hex digits of a dry run's digest`);
   const region = flags.get('region');
+  const namesFile = flags.get('names-file');
   return {
     stage,
     bucket: flags.get('bucket')!,
@@ -86,7 +92,32 @@ export function parseDeleteArgs(argv: readonly string[]): DeleteArgs {
     configUrl: flags.get('config-url')!,
     ...(region ? { region } : {}),
     ...(apply ? { apply } : {}),
+    ...(namesFile ? { namesFile } : {}),
   };
+}
+
+/**
+ * The names of a `--names-file`: one flat name per line, in code-unit order, each once. A line that starts with `#` is
+ * ignored, and a newline may end the last line; any other line, a blank one included, must be a flat name exactly. Throws
+ * an Error naming the file and the line (counted from 1, `#` lines included) on anything else, and on a file that lists no
+ * name. It reads nothing: `path` is only for the message.
+ */
+export function parseNamesFile(path: string, text: string): string[] {
+  const lines = text === '' ? [] : text.replace(/\n$/, '').split('\n');
+  const names: string[] = [];
+  const seen = new Set<string>();
+  lines.forEach((line, i) => {
+    if (line.startsWith('#')) return;
+    const at = `--names-file ${path} line ${i + 1}`;
+    if (!FLAT_NAME.test(line)) throw new Error(`${at}: not a flat name: ${JSON.stringify(line)}`);
+    if (seen.has(line)) throw new Error(`${at}: ${line} is listed twice`);
+    const prev = names[names.length - 1];
+    if (prev !== undefined && line < prev) throw new Error(`${at}: ${line} comes before ${prev}: the names are sorted`);
+    seen.add(line);
+    names.push(line);
+  });
+  if (!names.length) throw new Error(`--names-file ${path} lists no names`);
+  return names;
 }
 
 /** What the stage says about the move to namespaces: both must hold before anything is deleted. */
@@ -130,8 +161,10 @@ export interface NameListing {
 export interface Listing {
   stage: Stage;
   names: NameListing[];
-  /** Flat names that start with KEPT_PREFIX: listed so the operator sees them, never deleted. */
+  /** Flat names that start with KEPT_PREFIX: listed so the operator sees them, never deleted. Empty with a names file. */
   kept: string[];
+  /** The listed names (a names file) the stage does not hold: when any, `names` is empty and the run is refused. */
+  missing: string[];
 }
 
 /**
@@ -139,8 +172,11 @@ export interface Listing {
  * bucket's root (in the four subdirs of version 1 and any other subdir a row names) and the version 1 index files; then
  * each name's rows and objects. Deterministic for one stage: names, subdirs and keys are in code-unit order (the default
  * sort of strings, independent of the locale), and rows in the order the store gives them.
+ *
+ * With `only` (the names of a names file, sorted) the work list is those names and no name is kept; a listed name that is
+ * none of the stage's flat names is `missing`, and then nothing more is read.
  */
-export async function listStage(stage: Stage, d: DeleteDeps): Promise<Listing> {
+export async function listStage(stage: Stage, d: DeleteDeps, only?: readonly string[]): Promise<Listing> {
   const fromRows = (await d.registry.listPackageNames()).filter((n) => FLAT_NAME.test(n));
   const rows = new Map<string, NameListing['versions']>();
   for (const name of fromRows) rows.set(name, await versionsOf(d, name));
@@ -161,9 +197,12 @@ export async function listStage(stage: Stage, d: DeleteDeps): Promise<Listing> {
   }
 
   const all = [...new Set([...fromRows, ...objects.keys(), ...indexed])].sort();
-  const kept = all.filter((n) => n.startsWith(KEPT_PREFIX));
+  const held = new Set(all);
+  const missing = only ? only.filter((n) => !held.has(n)) : [];
+  if (missing.length) return { stage, names: [], kept: [], missing };
+  const kept = only ? [] : all.filter((n) => n.startsWith(KEPT_PREFIX));
   const names: NameListing[] = [];
-  for (const name of all.filter((n) => !n.startsWith(KEPT_PREFIX))) {
+  for (const name of only ?? all.filter((n) => !n.startsWith(KEPT_PREFIX))) {
     const versions = rows.get(name) ?? (await versionsOf(d, name));
     names.push({
       name,
@@ -175,7 +214,7 @@ export async function listStage(stage: Stage, d: DeleteDeps): Promise<Listing> {
       ...(indexed.has(name) ? { index: indexKey(name) } : {}),
     });
   }
-  return { stage, names, kept };
+  return { stage, names, kept, missing };
 }
 
 const rowsOf = async (d: DeleteDeps, name: string): Promise<VersionRecord[]> => (await d.registry.versionsOf([name], API_ROWS_VIEW)).get(name)!;
@@ -197,9 +236,16 @@ export const digestOf = (l: Listing): string => createHash('sha256').update(cano
 const subdirsOf = (n: NameListing): string[] =>
   [...new Set([...n.versions.flatMap((v) => v.files), ...n.objects.map((o) => o.key)].map((k) => k.split('/')[0]!))].sort();
 
-/** Exit status: 0 done (or the dry run printed), 2 refused (nothing was deleted by this run since the refusal), 1 failed (main). */
-export async function runDelete(args: DeleteArgs, d: DeleteDeps): Promise<number> {
-  const listing = await listStage(args.stage, d);
+/**
+ * Exit status: 0 done (or the dry run printed), 2 refused (nothing was deleted by this run since the refusal), 1 failed (main).
+ * `names` are a names file's (parseNamesFile); absent, the work list is every flat name but the kept ones.
+ */
+export async function runDelete(args: DeleteArgs, d: DeleteDeps, names?: readonly string[]): Promise<number> {
+  const listing = await listStage(args.stage, d, names);
+  if (listing.missing.length) {
+    d.out({ kind: 'refused', reason: 'the stage does not hold every listed name: the work list is the file, never less', missing: listing.missing });
+    return 2;
+  }
   const digest = digestOf(listing);
   if (args.apply === undefined) return dryRun(listing, digest, d);
   if (args.apply !== digest) {

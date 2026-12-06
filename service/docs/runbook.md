@@ -241,7 +241,8 @@ publish `published`. See "The sparse index writer" below.
   has no destination to give. A repeat is harmless, since one
   dedupe key makes one notification. The secret `mopm/<stage>/app-credential-key` is created empty with the stack; an operator writes
   the ES256 private key into it (`aws secretsmanager put-secret-value`) before the stage's `central` block is added, and only the
-  notifier's role may read it.
+  notifier's role may read it. The stage's record for the central registry, with its eight kinds and a placeholder for the
+  matching public key, is `service/config/registration/<stage>.json` (its README says what the administrator fills in).
 - **The account notices queue.** The API sends one message to the standard queue `mopm-<stage>-notify` after a namespace member was
   added or removed and after an API token was created (docs/design/central-login-and-notifications.md, section 4.2), on a stage with a
   `central` block only; a stage without one sends nothing. The notifier takes the queue one message per invocation. A message it could
@@ -254,15 +255,11 @@ publish `published`. See "The sparse index writer" below.
   `mopm-<stage>-notify` (`aws sqs send-message`), and delete the dead letter. A repeat is harmless, since one dedupe key makes one
   notification. A failed send of the API is one log line, `account notice not sent`, naming the event and the error; the route's
   reply was not changed by it, and that notice is not sent again by anything.
-- **The record's `notification_kinds`.** The registry's record of mopm (an Update of it, not a file of this repository) lists all eight
-  kinds the notifier publishes: the five of the alarms, `dead_letters` (error, "A queue message failed three times and waits in a
-  dead-letter queue."), `group_invariant` (critical, "A committed group has a member a reader cannot account for."),
-  `group_pending_rows` (warning, "A package holds 100 or more pending version rows."), `group_stalled` (warning, "A group shows no
-  sign of life, or the sweeper gave up resending it.") and `native_mirror_failed` (error, "The native mirror failed in its period."),
-  and the three of the account notices, `namespace_member_added` (info, "An owner added a member to an organization namespace."),
-  `namespace_member_removed` (info, "An owner removed a member from an organization namespace.") and `api_token_created` (info,
-  "An API token was created for an account."). The Update is made by the operator before the first account notice of a stage is
-  published: the service refuses a kind its record does not list.
+- **The record's `notification_kinds`.** The registration records (`service/config/registration/<stage>.json`) list all eight kinds the
+  notifier publishes: the five of the alarms and the three of the account notices, `namespace_member_added`,
+  `namespace_member_removed` and `api_token_created` (info). A stage registered with the five alarm kinds only gets the three by an
+  Update of its record, made before the first account notice of that stage is published: the service answers 422 to a kind its record
+  does not list.
 - **Quarantine** objects are deleted by the validator after the verdict; the bucket's lifecycle rule expires `quarantine/` after a day
   regardless. An upload that was never committed simply expires (its version stays a reservation that the next begin can use).
 - **Limits** (defaults in `service/api/src/publish/config.ts`; the API Lambda reads `MOPM_RATE_PER_ACCOUNT_DAY` and
@@ -545,7 +542,7 @@ setting is a flag; the AWS credentials are the SDK's standard variables.
 
 ```text
 node dist/ops/delete-global-names/bin.js --stage=<beta|gamma|prod> --bucket=<channel bucket> --distribution=<channel CloudFront id> \
-  --config-url=https://<api host>/index/config.json [--region=<region>] [--apply=<digest>]
+  --config-url=https://<api host>/index/config.json [--region=<region>] [--names-file=<path>] [--apply=<digest>]
 ```
 
 Without npm, Buck2 builds the same three things the command needs: the bundle (`//service/api:dist`), the `node_modules` it
@@ -576,6 +573,15 @@ name's audit record, and when that name has no version 1 index file, its rewritt
   invalidation per run, `/<subdir>/mojo-*` for each subdir that lost a file (also when the run stops part way): a path per file would
   pass the number of paths CloudFront lets be in progress. The wildcard also refreshes the kept `kci_` files, which only costs a fetch. If a version appears while it deletes the
   rows, it stops before the package row (exit status 2).
+- **`--names-file=<path>` deletes exactly the flat names the file lists**, `kci_` names included (to take down names the run
+  without it keeps). The file has one flat name per line, sorted, each once; lines that start with `#` are ignored. With it the
+  work list is exactly those names: no other flat name is listed or touched, the dry run prints one `name` line per listed name
+  and no `kept` line, and the digest covers the stage and those names. Give the same file to the dry run and to `--apply`; the
+  apply deletes in the order and steps above. An empty file, an unsorted one, a repeated name, or a line (a blank one included)
+  that is not a flat name is refused before the stage is read (exit status 1, the message names the line). A listed name that
+  the stage does not hold (no package row, no root `.conda` file and no version 1 index file) refuses the dry run and the apply
+  (exit status 2, a `refused` line naming the `missing` names, nothing deleted): the run never shrinks its work list. Before an
+  `--apply` of `kci_` names, the stage's takedown role must allow deleting them.
 - It never retries: a step that fails stops the run (exit status 1) with the package row still there. Run the dry run again, read it,
   and apply its new digest: it lists only what is left and finishes it. A run with nothing left does nothing.
 - The bucket is versioned with no expiry for package files, so a deleted `.conda` file stays restorable as a non-current version; the
