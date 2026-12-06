@@ -379,11 +379,14 @@ tree(  # buck-only: the fake registry of v0.0.104 as its files lay out at the ta
     ),
 )
 
-tree(  # buck-only: the files of src/cli of v0.0.104 that its group publisher reaches, as they lay out at the tag
+tree(  # buck-only: the files of src/cli of v0.0.104 that its group publisher and its account commands reach, as they lay out at the tag, and the program that runs the account commands
     name = "prev_cli_tree",
     srcs = dict(
-        {"{}.zig".format(n): "src/cli/{}.zig".format(n) for n in _PREV_CLI_LIVE},
-        **{f[len("tests/compat/v0.0.104/cli/"):]: f for f in glob(["tests/compat/v0.0.104/cli/*.zig"])}
+        {"prev_account.zig": "tests/compat/prev_account.zig"},
+        **dict(
+            {"{}.zig".format(n): "src/cli/{}.zig".format(n) for n in _PREV_CLI_LIVE},
+            **{f[len("tests/compat/v0.0.104/cli/"):]: f for f in glob(["tests/compat/v0.0.104/cli/*.zig"])}
+        )
     ),
 )
 
@@ -392,6 +395,14 @@ zig_module(  # buck-only: the v0.0.104 client's group publisher and the files it
     src = ":prev_cli_tree[group_publish.zig]",
     imports = [":prev_cli_tree[{}.zig]".format(n) for n in _PREV_CLI_LIVE + ["group_stage_token", "publish_cmd", "registry_cmd", "group_plan", "group_publish_test"]],
     deps = [":mopm_core"],
+)
+
+zig_exe(  # buck-only: the v0.0.104 client's login, logout and whoami (its registry_cmd.zig `main`) as a program, for :compat_v0_0_104
+    name = "prev_mopm_account",
+    src = ":prev_cli_tree[prev_account.zig]",
+    imports = [":prev_cli_tree[{}.zig]".format(n) for n in _PREV_CLI_LIVE + ["group_plan", "group_publish", "group_publish_test", "group_stage_token", "publish_cmd", "registry_cmd"]],
+    deps = [":mopm_core"],
+    **_TOOLS
 )
 
 zig_module(  # buck-only: the v0.0.104 fake registry's handler with the fixture of tests/compat/prev_fake.zig, for :compat_v0_0_104
@@ -409,11 +420,19 @@ _COMPAT_DATA.update({"registry/fake/{}.zig".format(n): "registry/fake/{}.zig".fo
 _COMPAT_DATA.update({"src/cli/{}.zig".format(n): "src/cli/{}.zig".format(n) for n in _PREV_CLI_LIVE})
 _COMPAT_DATA["service/api/test/fixtures"] = "//service/api:request_goldens"
 
-zig_test(  # buck-only: the v0.0.104 client against this registry and this client against the v0.0.104 registry, both in process; the request bodies shared with the TypeScript registry's tests
+zig_test(  # buck-only: the v0.0.104 client against this registry and this client against the v0.0.104 registry, in process, and the v0.0.104 login as a program against the fake registry; the request bodies shared with the TypeScript registry's tests
     name = "compat_v0_0_104",
     src = "tests/drivers/compat_v0_0_104_test.zig",
-    imports = ["tests/drivers/inproc_world.zig"],
+    imports = [
+        "tests/drivers/harness.zig",
+        "tests/drivers/inproc_world.zig",
+    ],
     deps = [":mopm_core", ":cli_publish", ":fake_fixture", ":prev_cli", ":prev_fake"],
+    # The release's login runs as a program against the fake registry (or a stand-in) on a loopback port.
+    env_tools = {
+        "MOPM_FAKE_REGISTRY": ":mopm-fake-registry",
+        "PREV_MOPM_ACCOUNT": ":prev_mopm_account",
+    },
     # The files of the release, hashed by the test against its SHA256SUMS, and the request goldens the TypeScript registry's tests replay.
     data = _COMPAT_DATA,
     **_TOOLS
