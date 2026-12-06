@@ -95,6 +95,12 @@ pub fn registry_tables(stage: &str) -> Vec<TableDef> {
         sk: "namespace".into(),
         projected: None,
     };
+    let namespaces_by_member = IndexDef {
+        name: "by_member".into(),
+        pk: "member".into(),
+        sk: "namespace".into(),
+        projected: None,
+    };
     vec![
         table(&p, "packages", "name", None, None, vec![search]),
         table(&p, "versions", "name", Some("version"), None, vec![]),
@@ -135,6 +141,14 @@ pub fn registry_tables(stage: &str) -> Vec<TableDef> {
             None,
             None,
             vec![namespaces_by_account],
+        ),
+        table(
+            &p,
+            "namespace_members",
+            "namespace",
+            Some("member"),
+            None,
+            vec![namespaces_by_member],
         ),
         table(&p, "web_logins", "id", None, Some("expires_at"), vec![]),
     ]

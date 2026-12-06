@@ -224,6 +224,40 @@ export class SqsFifoQueue implements Queue {
   }
 }
 
+/** SendMessage to a standard queue: the body only, no group or deduplication id. */
+export class SqsQueue {
+  private readonly host: string;
+  private readonly http: HttpFn;
+  private readonly creds: () => AwsCredentials;
+  private readonly now: () => Date;
+  constructor(
+    private readonly queueUrl: string,
+    private readonly o: AwsOptions,
+  ) {
+    this.host = `sqs.${o.region}.amazonaws.com`;
+    this.http = o.http ?? defaultHttp;
+    this.creds = o.credentials ?? (() => credentialsFromEnv());
+    this.now = o.now ?? (() => new Date());
+  }
+
+  async send(messageBody: string): Promise<void> {
+    const body = JSON.stringify({ QueueUrl: this.queueUrl, MessageBody: messageBody });
+    const headers = signRequest({
+      method: 'POST',
+      host: this.host,
+      path: '/',
+      headers: { 'content-type': 'application/x-amz-json-1.0', 'x-amz-target': 'AmazonSQS.SendMessage' },
+      body,
+      region: this.o.region,
+      service: 'sqs',
+      creds: this.creds(),
+      now: this.now(),
+    });
+    const r = await this.http(`https://${this.host}/`, { method: 'POST', headers, body });
+    if (r.status !== 200) throw new AwsError('sqs', r.status, await r.text());
+  }
+}
+
 /**
  * The depth of a queue, for the operator's tool (src/ops/group-ops.ts): `GetQueueUrl` by name, then `GetQueueAttributes`.
  * Messages waiting, and messages being worked on (in flight): a queue is empty when both are 0.

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { CloudFrontInvalidator, S3Channel, sqsId, SqsFifoQueue, SqsQueueDepth, type HttpFn, type HttpResponse } from '../../src/publish/aws';
+import { CloudFrontInvalidator, S3Channel, sqsId, SqsFifoQueue, SqsQueue, SqsQueueDepth, type HttpFn, type HttpResponse } from '../../src/publish/aws';
 
 const CREDS = { accessKeyId: 'AKIDTEST', secretAccessKey: 'secret', sessionToken: 'SESSION' };
 const NOW = new Date('2026-10-14T12:00:00Z');
@@ -206,6 +206,41 @@ describe('SqsFifoQueue', () => {
   test('a refusal is an error (the caller\'s request then fails, or the validator message is retried)', async () => {
     const q = new SqsFifoQueue('u', opts(fakeHttp({ status: 400, body: 'AccessDenied' }).http));
     await expect(q.send({ body: 'b', groupId: 'g', dedupId: 'd' })).rejects.toThrow('sqs answered 400');
+  });
+});
+
+describe('SqsQueue', () => {
+  const STANDARD_URL = `https://sqs.us-east-1.amazonaws.com/${'1'.repeat(12)}/mopm-beta-notify`;
+
+  test('SendMessage over the JSON protocol to the queue URL, with the body alone: no group or deduplication id', async () => {
+    const { http, seen } = fakeHttp({ status: 200, body: '{"MessageId":"m"}' });
+    await new SqsQueue(STANDARD_URL, opts(http)).send('{"kind":"api_token_created"}');
+    expect(seen).toHaveLength(1);
+    const r = seen[0]!;
+    expect(r.url).toBe('https://sqs.us-east-1.amazonaws.com/');
+    expect(r.method).toBe('POST');
+    expect(r.headers['x-amz-target']).toBe('AmazonSQS.SendMessage');
+    expect(r.headers['content-type']).toBe('application/x-amz-json-1.0');
+    expect(r.body).toBe(JSON.stringify({ QueueUrl: STANDARD_URL, MessageBody: '{"kind":"api_token_created"}' }));
+    expect(signedHeaders(r.headers)).toEqual(expect.arrayContaining(['content-type', 'host', 'x-amz-target']));
+    expect(r.headers.authorization).toContain('/us-east-1/sqs/aws4_request');
+  });
+
+  test('an answer other than 200 rejects with the status and what the service said', async () => {
+    const q = new SqsQueue(STANDARD_URL, opts(fakeHttp({ status: 400, body: 'AccessDenied' }).http));
+    await expect(q.send('b')).rejects.toThrow('sqs answered 400: AccessDenied');
+  });
+
+  test('without injected credentials, clock or transport it reads the credentials from the environment and fails when there are none', async () => {
+    const saved = { id: process.env.AWS_ACCESS_KEY_ID, key: process.env.AWS_SECRET_ACCESS_KEY };
+    delete process.env.AWS_ACCESS_KEY_ID;
+    delete process.env.AWS_SECRET_ACCESS_KEY;
+    try {
+      await expect(new SqsQueue(STANDARD_URL, { region: 'us-east-1' }).send('b')).rejects.toThrow('no AWS credentials in the environment');
+    } finally {
+      if (saved.id !== undefined) process.env.AWS_ACCESS_KEY_ID = saved.id;
+      if (saved.key !== undefined) process.env.AWS_SECRET_ACCESS_KEY = saved.key;
+    }
   });
 });
 

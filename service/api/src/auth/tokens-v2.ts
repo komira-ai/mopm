@@ -1,4 +1,5 @@
 import { splitFullName } from '../names';
+import type { AccountNotices } from './account-notices';
 import { AuthError } from './errors';
 import type { NamespaceAccess } from './namespace-access';
 import { mintToken, type Clock, type CreateTokenInput, type TokenMeta } from './tokens';
@@ -14,6 +15,8 @@ export interface TokenServiceV2Deps {
   /** The full names of the packages in a namespace, sorted. */
   packagesIn: (namespace: string) => Promise<string[]>;
   now?: Clock;
+  /** Told of a token created, once its row is written. Absent: nothing is sent. */
+  notices?: AccountNotices;
 }
 
 const MAX_TOKENS_PER_USER = 50;
@@ -81,6 +84,7 @@ export class TokenServiceV2 {
       created_at: now.toISOString(),
       expires_at: new Date(now.getTime() + days * 86_400_000).toISOString(),
     });
+    await this.d.notices?.send({ kind: 'api_token_created', token_id: m.id, github_id });
     const r = m.record;
     return {
       id: r.id,

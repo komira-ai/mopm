@@ -5,7 +5,7 @@ import type { DocClient } from './dynamo-store';
  * How the stage hooks into its environment's central services (docs/design/central-login-and-notifications.md, section 2):
  * the six `central_*` attributes of the `stage_settings` item of the stage's config table. The API stack writes them,
  * all together, only when service/config/<stage>.json has a `central` block (service/infra/stacks/lib/stage-settings.ts);
- * the Rust functions read the same attributes (service/lambda/web/src/settings.rs). Nothing in the API acts on them yet.
+ * the Rust functions read the same attributes (service/lambda/web/src/settings.rs). The API uses them to decide whether to send the account notices (src/http/lambda.ts).
  */
 
 /** The key of the settings item in the config table. */

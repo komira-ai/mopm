@@ -242,6 +242,27 @@ publish `published`. See "The sparse index writer" below.
   dedupe key makes one notification. The secret `mopm/<stage>/app-credential-key` is created empty with the stack; an operator writes
   the ES256 private key into it (`aws secretsmanager put-secret-value`) before the stage's `central` block is added, and only the
   notifier's role may read it.
+- **The account notices queue.** The API sends one message to the standard queue `mopm-<stage>-notify` after a namespace member was
+  added or removed and after an API token was created (docs/design/central-login-and-notifications.md, section 4.2), on a stage with a
+  `central` block only; a stage without one sends nothing. The notifier takes the queue one message per invocation. A message it could
+  not handle is received again; after three receives the queue moves it to `mopm-<stage>-notifier-dlq` (the same queue and the same
+  alarm as above), and any other 4xx from the central services sends it there at once. The queue's visibility timeout is six minutes
+  and its retention four days. To read and send an account-event dead letter again: read it (`aws sqs receive-message`); the body of a
+  message the queue moved there after three receives is the notice itself, and the body of one the function set aside is the SQS
+  event, `{"Records":[record]}`, whose record's own `body` is the notice (`kind`, and the namespace, the account ids and `at`, or the
+  token's id and the account id; never the token). Fix the cause as for an alarm, then send the notice, as it is, to
+  `mopm-<stage>-notify` (`aws sqs send-message`), and delete the dead letter. A repeat is harmless, since one dedupe key makes one
+  notification. A failed send of the API is one log line, `account notice not sent`, naming the event and the error; the route's
+  reply was not changed by it, and that notice is not sent again by anything.
+- **The record's `notification_kinds`.** The registry's record of mopm (an Update of it, not a file of this repository) lists all eight
+  kinds the notifier publishes: the five of the alarms, `dead_letters` (error, "A queue message failed three times and waits in a
+  dead-letter queue."), `group_invariant` (critical, "A committed group has a member a reader cannot account for."),
+  `group_pending_rows` (warning, "A package holds 100 or more pending version rows."), `group_stalled` (warning, "A group shows no
+  sign of life, or the sweeper gave up resending it.") and `native_mirror_failed` (error, "The native mirror failed in its period."),
+  and the three of the account notices, `namespace_member_added` (info, "An owner added a member to an organization namespace."),
+  `namespace_member_removed` (info, "An owner removed a member from an organization namespace.") and `api_token_created` (info,
+  "An API token was created for an account."). The Update is made by the operator before the first account notice of a stage is
+  published: the service refuses a kind its record does not list.
 - **Quarantine** objects are deleted by the validator after the verdict; the bucket's lifecycle rule expires `quarantine/` after a day
   regardless. An upload that was never committed simply expires (its version stays a reservation that the next begin can use).
 - **Limits** (defaults in `service/api/src/publish/config.ts`; the API Lambda reads `MOPM_RATE_PER_ACCOUNT_DAY` and

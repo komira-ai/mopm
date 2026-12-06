@@ -15,6 +15,7 @@ use crate::dead_letters::{DeadLetters, QUEUE};
 use crate::episodes::Episodes;
 use crate::handler::{Live, Notifier};
 use crate::publish::Publisher;
+use crate::recipients::Recipients;
 use crate::tokens::ServiceTokens;
 
 /// Why the notifier cannot start.
@@ -79,7 +80,12 @@ pub async fn cold_start<H: HttpClient, C: Clock>(
     );
     Ok(Notifier::Live(Box::new(Live::new(
         name.stage.as_str(),
-        Episodes::new(aws.dynamo, name.stage.table("config")),
+        Episodes::new(aws.dynamo.clone(), name.stage.table("config")),
+        Recipients::new(
+            aws.dynamo,
+            name.stage.table("namespace_members"),
+            name.stage.table("users"),
+        ),
         dead_letters,
         Publisher::new(http, clock, tokens, &central.notifications_url),
     ))))

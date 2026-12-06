@@ -14,7 +14,7 @@ import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
 import * as sns from 'aws-cdk-lib/aws-sns';
 import * as sqs from 'aws-cdk-lib/aws-sqs';
 import { Construct } from 'constructs';
-import { StageConfig, alarmsTopicName, appCredentialKeySecretName, channelBucketName, e2bSecretName, edgeOriginSecretName, groupQueueName, indexQueueName, notifierDlqName, oauthSecretName, tableName, validateQueueName } from './config';
+import { StageConfig, alarmsTopicName, appCredentialKeySecretName, channelBucketName, e2bSecretName, edgeOriginSecretName, groupQueueName, indexQueueName, notifierDlqName, notifyQueueName, oauthSecretName, tableName, validateQueueName } from './config';
 import { assertRegion, lookupZone, removalPolicyFor } from './common';
 import { RustFunction, RustRoute, RustTableGrant } from './rust-function';
 import { StageSettingsWriter } from './stage-settings';
@@ -132,6 +132,8 @@ export const WRITE_GRANTS: Array<{ sid: string; actions: string[]; tables: strin
   { sid: 'ReadSwitches', actions: ['dynamodb:GetItem'], tables: ['config'] },
 ];
 
+/** The notifier's timeout: up to four HTTPS calls of 10 seconds each per message (a service token and a publish, each sent again once). */
+export const NOTIFIER_TIMEOUT_SECONDS = 60;
 /** The environment variable the handler reads its configured CI publishers from. The code refuses to load it on any stage but beta and prod (prod: rows that act for an account, `acts_for`, or publish in a namespace, `namespace`). */
 export const CI_PUBLISHERS_ENV = 'CI_PUBLISHERS';
 /** The web-session function's routes (docs/design/tutorial-sign-in.md, section 2). */
@@ -346,6 +348,8 @@ export class ApiStack extends Stack {
         MOPM_INDEX_QUEUE_URL: `https://sqs.${this.region}.amazonaws.com/${this.account}/${indexQueueName(c.stage)}`,
         // A group's commit queues its validation on the group queue (its own queue, so a group never takes a single publish's slot).
         MOPM_GROUP_QUEUE_URL: `https://sqs.${this.region}.amazonaws.com/${this.account}/${groupQueueName(c.stage)}`,
+        // Account notices (a member added or removed, an API token created) go to the notifier's queue; the API sends only on a stage with a `central` block.
+        MOPM_NOTIFY_QUEUE_URL: `https://sqs.${this.region}.amazonaws.com/${this.account}/${notifyQueueName(c.stage)}`,
         ...(props.limits?.ratePerAccountPerDay !== undefined ? { MOPM_RATE_PER_ACCOUNT_DAY: String(props.limits.ratePerAccountPerDay) } : {}),
         ...(props.limits?.ratePerTokenPerDay !== undefined ? { MOPM_RATE_PER_TOKEN_DAY: String(props.limits.ratePerTokenPerDay) } : {}),
         ...(props.limits?.groupRatePerAccountPerDay !== undefined ? { MOPM_GROUP_RATE_PER_ACCOUNT_DAY: String(props.limits.groupRatePerAccountPerDay) } : {}),
@@ -430,6 +434,13 @@ export class ApiStack extends Stack {
         sid: 'QueueGroupCommits',
         actions: ['sqs:SendMessage'],
         resources: [this.formatArn({ service: 'sqs', resource: groupQueueName(c.stage) })],
+      }),
+    );
+    this.handler.addToRolePolicy(
+      new iam.PolicyStatement({
+        sid: 'QueueAccountNotices',
+        actions: ['sqs:SendMessage'],
+        resources: [this.formatArn({ service: 'sqs', resource: notifyQueueName(c.stage) })],
       }),
     );
 
@@ -530,8 +541,8 @@ export class ApiStack extends Stack {
    *   reads the OAuth app secret besides the TypeScript handler's device login.
    * - `web-session` (`<zipDir>/web-session.zip`) on GET /api/v2/auth/web/session and POST /api/v2/auth/web/logout.
    * - `tutorial-sandbox`, the tutorial's sandboxes (POST /api/v2/tutorial/sandbox), with the E2B secret only it may read.
-   * - `notifier`, which takes the messages of the alarms' topic (docs/design/central-login-and-notifications.md, section 4.1). It has
-   *   no route; see addNotifier.
+   * - `notifier`, which takes the messages of the alarms' topic and of the account notices queue
+   *   (docs/design/central-login-and-notifications.md, sections 4.1 and 4.2). It has no route; see addNotifier.
    */
   private addRustFunctions(c: StageConfig, zipDir: string, require2fa: boolean): void {
     if (!fs.existsSync(zipDir)) {
@@ -610,11 +621,15 @@ export class ApiStack extends Stack {
   }
 
   /**
-   * The notifier (docs/design/central-login-and-notifications.md, section 4.1): a Rust function with no route that takes the
-   * messages of the stage's alarms topic (`mopm-<stage>-alarms`, made by the publish stack, named here and not exported).
+   * The notifier (docs/design/central-login-and-notifications.md, sections 4.1 and 4.2): a Rust function with no route that takes the
+   * messages of the stage's alarms topic (`mopm-<stage>-alarms`, made by the publish stack, named here and not exported) and of the
+   * account notices queue (`mopm-<stage>-notify`, made here, sent to by the API handler).
    * It is deployed on every stage; on one with no `central` block it takes each message and publishes nothing.
    * - Its dead-letter queue holds what SNS could not get handled after Lambda's retries, and what the function sets aside itself
    *   (a 4xx that a retry cannot fix). The alarm on it has no action: an outage of the notification path cannot be reported through itself.
+   * - The notices queue is standard, takes the function by an event source mapping of batch size 1 (a failed invocation fails one
+   *   message), and moves a message to the dead-letter queue above after three receives. Its visibility timeout is six times the
+   *   function's timeout.
    * - The app credential key secret is created empty, as the E2B secret is, and only the notifier's role may read it.
    */
   private addNotifier(c: StageConfig, zipDir: string): void {
@@ -635,6 +650,15 @@ export class ApiStack extends Stack {
       treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
     });
 
+    const notify = new sqs.Queue(this, 'NotifyQueue', {
+      queueName: notifyQueueName(c.stage),
+      encryption: sqs.QueueEncryption.SQS_MANAGED,
+      enforceSSL: true,
+      visibilityTimeout: Duration.seconds(NOTIFIER_TIMEOUT_SECONDS * 6),
+      retentionPeriod: Duration.days(4),
+      deadLetterQueue: { queue: dlq, maxReceiveCount: 3 },
+    });
+
     // L1, as the E2B secret is: the L2 Secret generates a value when given none.
     const key = new secretsmanager.CfnSecret(this, 'AppCredentialKeySecret', {
       name: appCredentialKeySecretName(c.stage),
@@ -646,8 +670,12 @@ export class ApiStack extends Stack {
       config: c,
       name: 'notifier',
       zipDir,
-      tables: [],
       // The grants of service/lambda/fn_notifier/tests/fixtures/role_grants.json (the config read of stage_settings is RustFunction's own).
+      // The recipients of an account notice: the members of a namespace (Query) and the sign-in link of an account (GetItem).
+      tables: [
+        { table: 'namespace_members', actions: ['dynamodb:Query'] },
+        { table: 'users', actions: ['dynamodb:GetItem'] },
+      ],
       keyedTables: [
         {
           sid: 'AlarmEpisodes',
@@ -658,9 +686,19 @@ export class ApiStack extends Stack {
       ],
       asyncInvoke: { deadLetterQueue: dlq, retryAttempts: 2 },
       // Up to four HTTPS calls of 10 seconds each per message (a service token and a publish, each sent again once).
-      timeoutSeconds: 60,
+      timeoutSeconds: NOTIFIER_TIMEOUT_SECONDS,
       secrets: [appCredentialKeySecretName(c.stage)],
     });
+
+    // Declared by hand, as the validator's trigger is (lib/publish-stack.ts): SqsEventSource puts a hash of the queue's path into the
+    // mapping's logical id, which differs per stage. The grant adds the receive, delete and visibility actions on the queue.
+    notify.grantConsumeMessages(notifier.fn);
+    const trigger = new lambda.EventSourceMapping(this, 'NotifyTrigger', {
+      target: notifier.fn,
+      eventSourceArn: notify.queueArn,
+      batchSize: 1,
+    });
+    trigger.node.addDependency(notifier.role);
 
     // Only the notifier's role reads the key (as the E2B secret's policy).
     new secretsmanager.CfnResourcePolicy(this, 'AppCredentialKeySecretPolicy', {

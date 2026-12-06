@@ -10,7 +10,9 @@
 //!  "dedupeKey":"dead_letters:group-dlq-depth:<episode>","resolve":false}
 //! ```
 //!
-//! No `recipients` (the record's owner and the kind's subscribers get it) and no `link`. A 2xx is done. A 401 drops
+//! An alarm's body ([`Notification::to_json`]) has no `recipients` (the record's owner and the kind's subscribers get
+//! it); an account notice's ([`crate::account::Event::to_json`]) names them. Neither has a `link`. The [`Publisher`]
+//! posts any body it is given. A 2xx is done. A 401 drops
 //! the held token, gets a new one and sends once more; a second 401 is a 4xx like any other. Every other answer
 //! follows [`crate::call`].
 
@@ -82,12 +84,12 @@ impl<H: HttpClient, C: Clock> Publisher<H, C> {
         }
     }
 
-    /// Publishes `n`: `Ok` on a 2xx.
-    pub async fn publish(&self, n: &Notification) -> Result<(), Failure> {
-        let mut status = self.send(n).await?;
+    /// Publishes `body`: `Ok` on a 2xx.
+    pub async fn publish(&self, body: &Value) -> Result<(), Failure> {
+        let mut status = self.send(body).await?;
         if status == 401 {
             self.tokens.drop_token();
-            status = self.send(n).await?;
+            status = self.send(body).await?;
         }
         if (200..300).contains(&status) {
             Ok(())
@@ -96,8 +98,8 @@ impl<H: HttpClient, C: Clock> Publisher<H, C> {
         }
     }
 
-    /// One post of `n` with a token: the status it got.
-    async fn send(&self, n: &Notification) -> Result<u16, Failure> {
+    /// One post of `body` with a token: the status it got.
+    async fn send(&self, body: &Value) -> Result<u16, Failure> {
         let token = self.tokens.token(&self.http, self.clock.now()).await?;
         let req = HttpRequest {
             method: Method::Post,
@@ -106,7 +108,7 @@ impl<H: HttpClient, C: Clock> Publisher<H, C> {
                 ("authorization".to_string(), format!("Bearer {token}")),
                 ("content-type".to_string(), "application/json".to_string()),
             ],
-            body: n.to_json().to_string().into_bytes(),
+            body: body.to_string().into_bytes(),
             timeout: REQUEST_TIMEOUT,
         };
         self.http

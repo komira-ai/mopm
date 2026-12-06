@@ -15,6 +15,7 @@ use thiserror::Error;
 /// A notification's severity, as the notification service spells it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Severity {
+    Info,
     Warning,
     Error,
     Critical,
@@ -23,6 +24,7 @@ pub enum Severity {
 impl Severity {
     pub fn as_str(self) -> &'static str {
         match self {
+            Severity::Info => "info",
             Severity::Warning => "warning",
             Severity::Error => "error",
             Severity::Critical => "critical",

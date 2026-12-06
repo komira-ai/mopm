@@ -1,5 +1,6 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { canonicalVersion } from '../version';
+import type { AccountNotices } from './account-notices';
 import { AuthError } from './errors';
 import type { AuthStore, TokenKind, TokenRecord, TokenScope } from './types';
 
@@ -102,6 +103,8 @@ export interface TokenServiceOptions {
   /** The packages an account owns. Injected so this module does not depend on the registry store's shape. */
   ownedPackages: (github_id: number) => Promise<string[]>;
   now?: Clock;
+  /** Told of a token created, once its row is written. Absent: nothing is sent. */
+  notices?: AccountNotices;
 }
 
 const meta = (t: TokenRecord): TokenMeta => ({
@@ -118,9 +121,11 @@ export class TokenService {
   private readonly store: AuthStore;
   private readonly ownedPackages: (github_id: number) => Promise<string[]>;
   private readonly now: Clock;
+  private readonly notices: AccountNotices | undefined;
 
   constructor(o: TokenServiceOptions) {
     this.store = o.store;
+    this.notices = o.notices;
     this.ownedPackages = o.ownedPackages;
     this.now = o.now ?? (() => new Date());
   }
@@ -164,6 +169,7 @@ export class TokenService {
       created_at: now.toISOString(),
       expires_at: new Date(now.getTime() + input.expires_in_days * 86_400_000).toISOString(),
     });
+    await this.notices?.send({ kind: 'api_token_created', token_id: m.id, github_id });
     return { ...meta(m.record), token: m.secret };
   }
 
