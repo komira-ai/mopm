@@ -498,3 +498,61 @@ test "dirsOf: the defines of the unit's profile under the flags reach the build'
     try std.testing.expectError(error.Refused, dirsOf(a, flagged, g, 0, null, &why));
     try std.testing.expectEqualStrings("--host owned: host is only for runs-on = \"machine\"; this build runs on \"cloud-run\"", why);
 }
+
+/// The compiler arguments `mopm unit build` gave the stand-in wrapper for unit `unit` of the graph in `root`, run through
+/// `main` with `extra` after the required options; fails unless `main` exits 0.
+fn builtWith(a: Allocator, root: []const u8, unit: []const u8, extra: []const []const u8) ![]const u8 {
+    var args = std.ArrayList([]const u8).init(a);
+    try args.appendSlice(&.{ "build", "--unit", unit, "--graph", try std.fs.path.join(a, &.{ root, "g.json" }), "--out", try std.fs.path.join(a, &.{ root, "out" }), "--toolchain", try std.fs.path.join(a, &.{ root, "tc" }), "--src", root, "--deps", try std.fs.path.join(a, &.{ root, "deps" }), "--natives", try std.fs.path.join(a, &.{ root, "natives" }) });
+    try args.appendSlice(extra);
+    try std.testing.expectEqual(@as(u8, 0), main(a, args.items));
+    const out = try std.fs.path.join(a, &.{ root, "out", "p.args" });
+    defer std.fs.cwd().deleteFile(out) catch {};
+    return std.fs.cwd().readFileAlloc(a, out, 1 << 16);
+}
+
+// Defect it catches: `mopm unit build` reading --runs-on and --host, or a graph's profile, without the defines reaching the
+// compiler command it runs, or with the profile winning over the flag.
+test "mopm unit build, run from its options: the profile's setting, and the flag over it, reach the compiler right after -D ASSERT" {
+    const child = std.posix.getenv("MOPM_TEST_CHILD") orelse {
+        std.debug.print("skipped: MOPM_TEST_CHILD (the stand-in wrapper, tests/drivers/proc_child.zig) is not set; the Buck2 target //:cli_test sets it\n", .{});
+        return error.SkipZigTest;
+    };
+    var st = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer st.deinit();
+    const a = st.allocator();
+    const bin =
+        \\{"id": "example/p@1.0.0#mojo1.0.0/bin:p", "package": "example/p", "import": "p", "version": "1.0.0", "kind": "bin", "srcs": [{"path": "src/main.mojo", "sha256": "cde0429ba5478089419b8a36797f74089554914623c732054e04dd6eb2e49afd"}], "deps": [], "natives": [], "profile": {"opt": 3, "assert": "none", "debug": false, "runs_on": "machine", "host": "owned"}, "outputs": ["p"]}
+    ;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile("g.json", try std.mem.replaceOwned(u8, a, try std.mem.replaceOwned(u8, a, empty_graph, "@U@", bin), "@F@", "7"));
+    try tmp.dir.makePath("src");
+    try tmp.dir.writeFile("src/main.mojo", "def main():\n    pass\n");
+    try tmp.dir.makePath("tc");
+    try tmp.dir.writeFile("tc/CLOSURE_SHA256", "c\n");
+    try std.fs.cwd().copyFile(child, tmp.dir, "tc/mojo_compile", .{});
+    const root = try tmp.dir.realpathAlloc(a, ".");
+    const unit = "example/p@1.0.0#mojo1.0.0/bin:p";
+
+    const cases = [_]struct { flags: []const []const u8, want: []const u8 }{
+        // The profile alone.
+        .{ .flags = &.{}, .want = "build -D ASSERT=none -D MOPM_RUNS_ON=machine -D MOPM_HOST=owned --optimization-level 3 " },
+        // --runs-on replaces the profile's setting, its host with it.
+        .{ .flags = &.{ "--runs-on", "aws-lambda" }, .want = "build -D ASSERT=none -D MOPM_RUNS_ON=aws-lambda --optimization-level 3 " },
+        // --host alone keeps the profile's runs_on.
+        .{ .flags = &.{ "--host", "shared" }, .want = "build -D ASSERT=none -D MOPM_RUNS_ON=machine -D MOPM_HOST=shared --optimization-level 3 " },
+        .{ .flags = &.{ "--runs-on", "machine", "--host", "shared" }, .want = "build -D ASSERT=none -D MOPM_RUNS_ON=machine -D MOPM_HOST=shared --optimization-level 3 " },
+    };
+    for (cases) |c| {
+        const got = try builtWith(a, root, unit, c.flags);
+        if (!std.mem.startsWith(u8, got, c.want)) {
+            std.debug.print("the compiler was given: {s}\nwant it to start: {s}\n", .{ got, c.want });
+            return error.TestUnexpectedResult;
+        }
+    }
+    // A refused setting runs nothing: no output is written.
+    const refused = [_][]const u8{ "build", "--unit", unit, "--graph", try std.fs.path.join(a, &.{ root, "g.json" }), "--out", try std.fs.path.join(a, &.{ root, "out" }), "--toolchain", try std.fs.path.join(a, &.{ root, "tc" }), "--src", root, "--runs-on", "cloud-run", "--host", "owned" };
+    try std.testing.expectEqual(exit_usage, main(a, &refused));
+    try std.testing.expectError(error.FileNotFound, tmp.dir.statFile("out/p.args"));
+}
