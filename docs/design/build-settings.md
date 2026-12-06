@@ -542,9 +542,10 @@ Sources read: Cargo's [features](https://doc.rust-lang.org/cargo/reference/featu
 
 The choice of B over A is recorded with numbers. Step 1 measured them on komira's build farm, for `linux-64`
 (`linux-x86_64`), at the shipped optimization level (`3`). The fixture program is komira's `tests/runs_on_cost`
-(komira-ai/komira#2657), and the builds ran at its commit `2b48b29`; the pull request's later commits add the
-`README.md` that has the commands and change one comment, not code. Each number below says whether it was measured or
-inferred.
+(komira-ai/komira#2657), and its `README.md` has the commands. The builds ran twice: first at the pull request's
+commit `2b48b29`, then at `d029003`, after a review moved the choice of place and the Lambda arm into functions a test
+calls and made the Runtime API client keep one HTTP client. Each number below says which commit it is from and whether
+it was measured or inferred.
 
 - **Program.** No komira program calls a serverless entry today: `git grep -l "ServerlessEntry\|run_api_gateway_pump" -- src tools`
   finds only files of `src/http_server` and `src/aws_lambda_http` (sources, READMEs, tests) and one comment in
@@ -557,33 +558,41 @@ inferred.
     client, so A also carries the smallest one, over `http_client`.
 - **Size (measured).** `stat -L -c %s` of each program, and of a copy made with `strip -o` (GNU strip 2.45):
 
-  | | B | A | A − B |
-  |---|---|---|---|
-  | program file, bytes | 4,329,664 | 4,888,192 | +558,528 (+12.9%) |
-  | stripped copy, bytes | 4,329,648 | 4,888,176 | +558,528 (+12.9%) |
+  | commit | | B | A | A − B |
+  |---|---|---|---|---|
+  | `2b48b29` | program file, bytes | 4,329,664 | 4,888,192 | +558,528 (+12.9%) |
+  | `2b48b29` | stripped copy, bytes | 4,329,648 | 4,888,176 | +558,528 (+12.9%) |
+  | `d029003` | program file, bytes | 4,330,880 | 4,887,296 | +556,416 (+12.8%) |
+  | `d029003` | stripped copy, bytes | 4,330,864 | 4,887,280 | +556,416 (+12.8%) |
 
   `strip` removes 16 bytes from each: the program as built has almost nothing left to strip.
 - **The program's `mojo build`, cold (measured).** The libraries' `.mojoc` come from the cache and the program's
   compile is new: a one-line comment is appended to the program's main file before each build and removed after it,
   never committed. Every build ran one action remotely and none locally (`Commands: 1 (cached: 0, remote: 1,
   local: 0)`; the first build of each program also read its cached closure, `Commands: 261 (cached: 260, remote: 1,
-  local: 0)` and `Commands: 7 (cached: 6, remote: 1, local: 0)`). The duration of the `mojo_build` action is read
-  from `buck2 log what-ran --format json`, and it includes the time the action waited in the farm's queue:
+  local: 0)` and `Commands: 7 (cached: 6, remote: 1, local: 0)`, at `2b48b29`). The duration of the `mojo_build`
+  action is read from `buck2 log what-ran --format json`, and it includes the time the action waited in the farm's
+  queue:
 
-  | | B | A |
-  |---|---|---|
-  | five runs, seconds | 80.5, 156.3, 162.9, 138.0, 92.7 | 98.2, 633.2, 91.9, 104.1, 92.6 |
-  | median, seconds | 138.0 | 98.2 |
-  | fastest, seconds | 80.5 | 91.9 |
+  | commit | | B | A |
+  |---|---|---|---|
+  | `2b48b29` | five runs, seconds | 80.5, 156.3, 162.9, 138.0, 92.7 | 98.2, 633.2, 91.9, 104.1, 92.6 |
+  | `2b48b29` | median, seconds | 138.0 | 98.2 |
+  | `2b48b29` | fastest, seconds | 80.5 | 91.9 |
+  | `d029003` | five runs, seconds | 125.9, 66.7, 67.9, 95.6, 138.3 | 85.8, 94.8, 129.5, 190.2, 125.5 |
+  | `d029003` | median, seconds | 95.6 | 125.5 |
+  | `d029003` | fastest, seconds | 66.7 | 85.8 |
 
-  B's runs are its first, third, fourth, fifth and a sixth: the action log of its second run was rotated away before
-  it was read.
+  At `2b48b29`, B's runs are its first, third, fourth, fifth and a sixth: the action log of its second run was
+  rotated away before it was read.
 - **What the build times show (inferred).** The farm's queue varies more than the two compiles differ: B's median is
-  above A's. So these runs do not rank the two by median. The fastest run of each, the one least delayed, puts A's
-  compile about 11 seconds (14%) above B's.
+  above A's at `2b48b29` and below it at `d029003`. So these runs do not rank the two by median. The fastest run of
+  each, the one least delayed, puts A's compile above B's both times: by about 11 seconds (14%) at `2b48b29` and about
+  19 seconds (29%) at `d029003`.
 - **The libraries (measured).** Walking the `deps` attribute down from each program
   (`./buck2 uquery <target> --output-attribute deps`, repeated for each target found) reaches 37 targets from B and
-  41 from A: the same 37, plus `aws_lambda_http`, `http_client`, `json` and `net`.
+  41 from A: the same 37, plus `aws_lambda_http`, `http_client`, `json` and `net`. The two programs' `deps` are the
+  same at both commits.
 - **The libraries' `mojo precompile` time (not measured).** `-c komira.bench_salt=<value>` makes each library's
   precompile new, but a program compiles only against its libraries' gated packages, and a gated package waits for its
   library's tests. So a salted build of either program also builds and runs every test of every library in its
