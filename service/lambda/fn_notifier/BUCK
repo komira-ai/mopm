@@ -1,5 +1,6 @@
-# fn_notifier: the stage's alarm notifier, a Rust Lambda that takes the SNS topic `mopm-<stage>-alarms` and publishes the
-# alarms' transitions to the notification service (docs/design/central-login-and-notifications.md, section 4.1). Built from
+# fn_notifier: the stage's notifier, a Rust Lambda that takes the SNS topic `mopm-<stage>-alarms` and the SQS queue
+# `mopm-<stage>-notify` and publishes the alarms' transitions and the account events to the notification service
+# (docs/design/central-login-and-notifications.md, sections 4.1 and 4.2). Built from
 # Cargo.toml by buildrules' cargo_package: the library, the executable `fn_notifier` (`bootstrap` in the deployment
 # package). See README.md.
 #
@@ -54,8 +55,15 @@ export_file(
     visibility = ["//service/infra/stacks:"],
 )
 
-# The table of the alarms and their kinds: the stacks' test of the registration records
-# (service/infra/stacks/test/registration.test.ts) holds each record's kinds to the kinds it publishes.
+# The table of the account notice kinds and the table of the alarms and their kinds: the stacks' test of the
+# registration records (service/infra/stacks/test/registration.test.ts) holds each record's kinds to the kinds it publishes.
+export_file(
+    name = "account.rs",
+    src = "src/account.rs",
+    mode = "reference",
+    visibility = ["//service/infra/stacks:"],
+)
+
 export_file(
     name = "alarm.rs",
     src = "src/alarm.rs",

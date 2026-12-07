@@ -225,6 +225,59 @@ export class SqsFifoQueue implements Queue {
 }
 
 /**
+ * SendMessage to a standard queue named `queueName`: the body only, no group or deduplication id. The queue's URL is found by its
+ * name (GetQueueUrl) at the first send and kept; a failed lookup is a failed send, and the next send looks it up again.
+ */
+export class SqsQueue {
+  private readonly host: string;
+  private readonly http: HttpFn;
+  private readonly creds: () => AwsCredentials;
+  private readonly now: () => Date;
+  private url: string | undefined;
+  constructor(
+    private readonly queueName: string,
+    private readonly o: AwsOptions,
+  ) {
+    this.host = `sqs.${o.region}.amazonaws.com`;
+    this.http = o.http ?? defaultHttp;
+    this.creds = o.credentials ?? (() => credentialsFromEnv());
+    this.now = o.now ?? (() => new Date());
+  }
+
+  private async call(target: string, payload: Record<string, unknown>): Promise<string> {
+    const body = JSON.stringify(payload);
+    const headers = signRequest({
+      method: 'POST',
+      host: this.host,
+      path: '/',
+      headers: { 'content-type': 'application/x-amz-json-1.0', 'x-amz-target': `AmazonSQS.${target}` },
+      body,
+      region: this.o.region,
+      service: 'sqs',
+      creds: this.creds(),
+      now: this.now(),
+    });
+    const r = await this.http(`https://${this.host}/`, { method: 'POST', headers, body });
+    const text = await r.text();
+    if (r.status !== 200) throw new AwsError('sqs', r.status, text);
+    return text;
+  }
+
+  /** The queue's URL: the one found before, or GetQueueUrl now. */
+  private async queueUrl(): Promise<string> {
+    if (this.url !== undefined) return this.url;
+    const url = (JSON.parse(await this.call('GetQueueUrl', { QueueName: this.queueName })) as { QueueUrl?: unknown }).QueueUrl;
+    if (typeof url !== 'string' || url === '') throw new Error(`sqs GetQueueUrl of ${this.queueName} answered no URL`);
+    this.url = url;
+    return url;
+  }
+
+  async send(messageBody: string): Promise<void> {
+    await this.call('SendMessage', { QueueUrl: await this.queueUrl(), MessageBody: messageBody });
+  }
+}
+
+/**
  * The depth of a queue, for the operator's tool (src/ops/group-ops.ts): `GetQueueUrl` by name, then `GetQueueAttributes`.
  * Messages waiting, and messages being worked on (in flight): a queue is empty when both are 0.
  */

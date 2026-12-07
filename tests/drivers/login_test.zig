@@ -1,5 +1,6 @@
 //! End-to-end tests of mopm's registry commands against mopm-fake-registry:
-//! the Zig port of tests/registry_e2e/run.py (deleted with this port).
+//! the Zig port of tests/registry_e2e/run.py (deleted with this port), and
+//! the sign-in through the login service with the fake's central sign-in on.
 //!
 //! Run by Buck2 (//:registry_login): MOPM and MOPM_FAKE_REGISTRY are
 //! the built programs. Each check prints `ok` or `FAIL`. The refusals are
@@ -159,6 +160,9 @@ test "mopm login, whoami and logout against the fake registry" {
         const rest = try finishLogin(a, &login.child);
         const out = try std.mem.concat(a, u8, &.{ login.first, "\n", rest.stdout });
         rep.check("an approved login succeeds", rest.code == 0 and h.contains(out, "Logged in to beta as e2e-user; your namespace is e2e-user.\n"), rest.stderr);
+        // The stage has no central sign-in, so the sign_in the client sends is ignored: GitHub's page, and no link step.
+        const github_page = try std.fmt.allocPrint(a, "open {s}/device and enter the code ", .{fake.base});
+        rep.check("with central sign-in off the login is GitHub's flow, with no link step", h.contains(login.first, github_page) and !h.contains(out, "Now link"), out);
         path = try h.join(a, &.{ conf, "credentials.json" });
         const exists = if (std.fs.cwd().access(path, .{})) true else |_| false;
         rep.check("the token file exists", exists, path);
@@ -203,6 +207,105 @@ test "mopm login, whoami and logout against the fake registry" {
         }
         const rest = try finishLogin(a, &login.child);
         rep.check("a denied login fails and says so", rest.code == 1 and h.contains(rest.stderr, "the login was denied"), rest.stderr);
+    }
+
+    try rep.finish();
+}
+
+/// The code after "and enter " at the end of the link step's line, or null.
+fn linkCodeIn(line: []const u8) ?[]const u8 {
+    const prefix = "Now link your GitHub account: open ";
+    if (!std.mem.startsWith(u8, line, prefix)) return null;
+    const marker = " and enter ";
+    const at = std.mem.lastIndexOf(u8, line, marker) orelse return null;
+    const code = std.mem.trimRight(u8, line[at + marker.len ..], "\r");
+    return if (code.len == 0) null else code;
+}
+
+/// Answers the person's decision on the login service's approval page for the code of `first`.
+fn decidePerson(a: Allocator, fake: *h.Fake, first: []const u8, decision: []const u8, person: []const u8) !void {
+    const cd = codeIn(first) orelse return;
+    const body = try std.fmt.allocPrint(a, "{{\"user_code\":\"{s}\",\"decision\":\"{s}\",\"person\":\"{s}\"}}", .{ cd, decision, person });
+    _ = try fake.control(a, "/device", body);
+}
+
+test "mopm login through the login service: the link step, a linked person, and each denial reason, against the fake registry" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    var rep = h.Report{};
+    const mopm_exe = try h.toolPath(a, "MOPM");
+    const fake_exe = try h.toolPath(a, "MOPM_FAKE_REGISTRY");
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const work = try h.tmpPath(a, &tmp);
+    const conf = try h.join(a, &.{ work, "conf" });
+
+    h.stage = "starting the fake registry";
+    var fake = try h.Fake.start(a, fake_exe, try h.join(a, &.{ work, "fake" }));
+    defer fake.close();
+    const m = Mopm{ .a = a, .exe = mopm_exe, .env = try h.environ(a) };
+    const flags = [_][]const u8{ "--registry", fake.base, "--config-dir", conf };
+    _ = try fake.control(a, "/central", "{\"sign_in\":true}");
+    const service_page = try std.fmt.allocPrint(a, "open {s}/login-service/device and enter the code ", .{fake.base});
+
+    // A person with no link: the login service's page, then the link step on GitHub's page, then the login.
+    {
+        var login = try startLogin(a, m, &flags);
+        rep.check("the login starts on the login service's page", h.contains(login.first, service_page), login.first);
+        try decidePerson(a, &fake, login.first, "approve", "person-1");
+        const second = try h.readLine(a, login.child.stdout.?);
+        const want = try std.fmt.allocPrint(a, "Now link your GitHub account: open {s}/device and enter ", .{fake.base});
+        rep.check("an unlinked person is shown the link step", std.mem.startsWith(u8, second, want), second);
+        if (linkCodeIn(second)) |cd| {
+            const body = try std.fmt.allocPrint(a, "{{\"user_code\":\"{s}\",\"decision\":\"approve\",\"handle\":\"linked-user\"}}", .{cd});
+            _ = try fake.control(a, "/device", body);
+        }
+        const rest = try finishLogin(a, &login.child);
+        rep.check("the link step ends in a login as the linked GitHub account", rest.code == 0 and h.contains(rest.stdout, "Logged in to beta as linked-user; your namespace is linked-user.\n"), rest.stderr);
+    }
+
+    // The same person again: linked, so no link step.
+    {
+        var login = try startLogin(a, m, &flags);
+        try decidePerson(a, &fake, login.first, "approve", "person-1");
+        const rest = try finishLogin(a, &login.child);
+        rep.check("a linked person logs in with no link step", rest.code == 0 and !h.contains(rest.stdout, "Now link") and
+            h.contains(rest.stdout, "Logged in to beta as linked-user; your namespace is linked-user.\n"), rest.stdout);
+    }
+
+    // Denied at the login service.
+    {
+        var login = try startLogin(a, m, &flags);
+        try decidePerson(a, &fake, login.first, "deny", "person-1");
+        const rest = try finishLogin(a, &login.child);
+        rep.check("login_denied says the login was denied at the login service", rest.code == 1 and
+            std.mem.eql(u8, rest.stderr, "mopm: the login was denied at the login service\n"), rest.stderr);
+    }
+
+    // The login service fails after the approval is redeemed.
+    {
+        _ = try fake.control(a, "/login_service", "{\"fail_after_redemption\":true}");
+        var login = try startLogin(a, m, &flags);
+        try decidePerson(a, &fake, login.first, "approve", "person-1");
+        const rest = try finishLogin(a, &login.child);
+        _ = try fake.control(a, "/login_service", "{\"fail_after_redemption\":false}");
+        rep.check("login_unavailable says to run mopm login again", rest.code == 1 and
+            std.mem.eql(u8, rest.stderr, "mopm: the login service could not finish the login after it was approved; run 'mopm login' again\n"), rest.stderr);
+    }
+
+    // Another person links a GitHub account that is linked already.
+    {
+        var login = try startLogin(a, m, &flags);
+        try decidePerson(a, &fake, login.first, "approve", "person-2");
+        const second = try h.readLine(a, login.child.stdout.?);
+        if (linkCodeIn(second)) |cd| {
+            const body = try std.fmt.allocPrint(a, "{{\"user_code\":\"{s}\",\"decision\":\"approve\",\"handle\":\"linked-user\"}}", .{cd});
+            _ = try fake.control(a, "/device", body);
+        }
+        const rest = try finishLogin(a, &login.child);
+        rep.check("github_linked_elsewhere says the GitHub account is linked to another person", rest.code == 1 and
+            std.mem.eql(u8, rest.stderr, "mopm: that GitHub account is already linked to another person; run 'mopm login' again and link a GitHub account of your own\n"), rest.stderr);
     }
 
     try rep.finish();

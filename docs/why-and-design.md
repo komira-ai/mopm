@@ -251,8 +251,9 @@ only), and native libraries that a workspace member builds itself.
 
 ## 9. Security
 
-- **Publishing identity.** Interactive login is the device flow through GitHub; the token is stored in
-  `credentials.json` (mode 0600) and never printed. For CI the API has an OIDC exchange
+- **Publishing identity.** Interactive login is a device flow through the registry: GitHub's, or, where the
+  registry's stage has turned it on, the environment's login service with a one-time link to the GitHub
+  account; the token is stored in `credentials.json` (mode 0600) and never printed. For CI the API has an OIDC exchange
   (`/auth/oidc/exchange`): a CI identity token is exchanged for a publish token that is valid for 10
   minutes and for exactly one package and one version, and only if the identity matches a trusted
   publisher registered for the package (repository and owner ids, workflow, and a job on `refs/heads/main`

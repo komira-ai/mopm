@@ -25,6 +25,8 @@ describe.each(STAGES)('the notifier on %s', (stage) => {
   const logsId = Object.keys(resources(t, 'AWS::Logs::LogGroup')).find((id) => id.startsWith('Notifier'))!;
   const queues = Object.entries(resources(t, 'AWS::SQS::Queue')).filter(([, q]) => q.Properties.QueueName === `${name}-dlq`);
   const [dlqId, dlq] = queues[0]!;
+  const notifyQueues = Object.entries(resources(t, 'AWS::SQS::Queue')).filter(([, q]) => q.Properties.QueueName === `mopm-${stage}-notify`);
+  const [notifyId, notify] = notifyQueues[0]!;
 
   test('is one provided.al2023 function on x86_64, handler bootstrap, named mopm-<stage>-notifier, with no environment and 60 seconds', () => {
     expect(fns).toHaveLength(1);
@@ -38,8 +40,15 @@ describe.each(STAGES)('the notifier on %s', (stage) => {
     expect(fn.Properties.Environment).toBeUndefined();
   });
 
-  test('its role holds exactly the log writes, the stage_settings read, the alarm episodes, the dead-letter queue send and the key secret', () => {
-    expect(statements).toEqual([
+  test('its role holds exactly the log writes, the stage_settings read, the member and user reads, the alarm episodes, the dead-letter queue send, the key secret and the notices queue consume', () => {
+    expect(statements.filter((x) => x.Sid === undefined)).toEqual([
+      {
+        Effect: 'Allow',
+        Action: ['sqs:ReceiveMessage', 'sqs:ChangeMessageVisibility', 'sqs:GetQueueUrl', 'sqs:DeleteMessage', 'sqs:GetQueueAttributes'],
+        Resource: [`<${notifyId}.Arn>`],
+      },
+    ]);
+    expect(statements.filter((x) => x.Sid !== undefined)).toEqual([
       { Sid: 'WriteOwnLogs', Effect: 'Allow', Action: ['logs:CreateLogStream', 'logs:PutLogEvents'], Resource: [`<${logsId}.Arn>`] },
       {
         Sid: 'ReadStageSettings',
@@ -48,6 +57,8 @@ describe.each(STAGES)('the notifier on %s', (stage) => {
         Resource: [table('config')],
         Condition: { 'ForAllValues:StringEquals': { 'dynamodb:LeadingKeys': ['stage_settings'] } },
       },
+      { Sid: 'TableNamespaceMembers', Effect: 'Allow', Action: 'dynamodb:Query', Resource: [table('namespace_members')] },
+      { Sid: 'TableUsers', Effect: 'Allow', Action: 'dynamodb:GetItem', Resource: [table('users')] },
       {
         Sid: 'AlarmEpisodes',
         Effect: 'Allow',
@@ -76,6 +87,32 @@ describe.each(STAGES)('the notifier on %s', (stage) => {
     const file: Record<string, { actions: string[] }> = JSON.parse(fs.readFileSync(GRANTS_FILE, 'utf8'));
     const expected = Object.fromEntries(Object.entries(file).map(([k, v]) => [k, [...v.actions].sort()]));
     expect(derived).toEqual(expected);
+  });
+
+  test('the notices queue is a standard queue with SQS-managed encryption, TLS only, a 6 minute visibility timeout and 4 days of retention', () => {
+    expect(notifyQueues).toHaveLength(1);
+    const p = notify.Properties;
+    expect(p.FifoQueue).toBeUndefined();
+    expect(p.SqsManagedSseEnabled).toBe(true);
+    expect(p.VisibilityTimeout).toBe(6 * 60);
+    expect(p.VisibilityTimeout).toBe(6 * fn.Properties.Timeout);
+    expect(p.MessageRetentionPeriod).toBe(4 * 24 * 60 * 60);
+    const pol = Object.values(resources(t, 'AWS::SQS::QueuePolicy')).filter((x) => x.Properties.Queues.some((q: Json) => q.Ref === notifyId));
+    expect(pol).toHaveLength(1);
+    expect(pol[0]!.Properties.PolicyDocument.Statement[0].Condition).toEqual({ Bool: { 'aws:SecureTransport': 'false' } });
+  });
+
+  test('after three receives a message of the notices queue moves to the notifier dead-letter queue', () => {
+    expect(notify.Properties.RedrivePolicy).toEqual({ deadLetterTargetArn: { 'Fn::GetAtt': [dlqId, 'Arn'] }, maxReceiveCount: 3 });
+  });
+
+  test('the notices queue triggers the function one message at a time, and only the function', () => {
+    const maps = Object.values(resources(t, 'AWS::Lambda::EventSourceMapping')).filter((m) => m.Properties.FunctionName.Ref === fnId);
+    expect(maps).toHaveLength(1);
+    expect(maps[0]!.Properties.EventSourceArn).toEqual({ 'Fn::GetAtt': [notifyId, 'Arn'] });
+    expect(maps[0]!.Properties.BatchSize).toBe(1);
+    expect(maps[0]!.DependsOn).toEqual(expect.arrayContaining([roleId]));
+    expect(Object.values(resources(t, 'AWS::Lambda::EventSourceMapping')).filter((m) => m.Properties.EventSourceArn['Fn::GetAtt']?.[0] === notifyId)).toHaveLength(1);
   });
 
   test('the alarms topic is subscribed by name with protocol lambda, and the topic may invoke the function, once', () => {

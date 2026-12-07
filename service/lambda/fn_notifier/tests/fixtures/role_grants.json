@@ -1,3 +1,5 @@
 {
-  "config": { "actions": ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem"] }
+  "config": { "actions": ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem"] },
+  "namespace_members": { "actions": ["dynamodb:Query"] },
+  "users": { "actions": ["dynamodb:GetItem"] }
 }

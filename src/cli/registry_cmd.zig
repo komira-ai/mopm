@@ -3,8 +3,13 @@
 //!   mopm login  [--registry <prod|gamma|beta|url>] [--config-dir <dir>]
 //!   mopm logout [--registry ...] [--config-dir <dir>]
 //!
-//! Login is GitHub's device flow through the registry: mopm prints a code and
-//! a page to enter it on, and polls until the person decides. Once approved it
+//! Login is a device flow through the registry: mopm prints a code and a page
+//! to enter it on, and polls until the person decides. The start says the
+//! client can sign in through the login service (`sign_in: ["login_service"]`);
+//! a registry whose stage has central sign-in on then runs the login service's
+//! flow, and every other registry runs GitHub's, as before. A person the login
+//! service approved who has no linked GitHub account is shown a second code, the
+//! link step, and the login then waits as long as that code lasts. Once approved it
 //! asks `GET <api_v2_url>/me` who the account is and which namespaces it has.
 //! What is stored in `<config dir>/credentials.json` (mode 0600), per registry,
 //! is the session token (never printed), the handle and the account's user
@@ -140,11 +145,29 @@ fn readMe(s: Session, net: gp.Net, token: []const u8) ?v2.MeV2 {
     return v2.decode(v2.GetMe, s.arena, answer.body) catch null;
 }
 
+/// The sign-in flows this client can show besides GitHub's, sent in every device start: the login service's, whose link step
+/// it prints.
+const sign_in_flows: []const []const u8 = &.{"login_service"};
+
+/// Seconds the login keeps polling past the `expires_in` of the start, or of a link step.
+const deadline_grace_secs: i64 = 30;
+
+/// What `mopm login` says when the registry denies the login, by its reason. GitHub's own reasons, a reason this client does not
+/// know and no reason at all keep the words every release prints.
+fn deniedMessage(reason: ?v2.DevicePollResponseReason) []const u8 {
+    return switch (reason orelse .unknown) {
+        .login_denied => "the login was denied at the login service\n",
+        .login_unavailable => "the login service could not finish the login after it was approved; run 'mopm login' again\n",
+        .github_linked_elsewhere => "that GitHub account is already linked to another person; run 'mopm login' again and link a GitHub account of your own\n",
+        .github_denied, .two_factor_required, .unknown => "the login was denied\n",
+    };
+}
+
 /// The device flow. The clock, the pauses between polls and the requests are `net`'s, and everything it says goes through
 /// `con`, so a test drives it without waiting and without touching the real standard streams.
 fn login(s: Session, net: gp.Net, con: *gp.Console, cli_version: []const u8) anyerror!u8 {
     const client = try std.fmt.allocPrint(s.arena, "mopm {s}", .{cli_version});
-    const started = try v2.sendOnce(v2.StartDeviceLogin, s.arena, net, s.config.api_url, null, .{ .body = .{ .client = client } });
+    const started = try v2.sendOnce(v2.StartDeviceLogin, s.arena, net, s.config.api_url, null, .{ .body = .{ .client = client, .sign_in = sign_in_flows } });
     if (!started.ok()) {
         reportFailure(con, started);
         return 1;
@@ -153,7 +176,9 @@ fn login(s: Session, net: gp.Net, con: *gp.Console, cli_version: []const u8) any
     con.say("To log in to {s}, open {s} and enter the code {s}\n", .{ s.config.stage, start.verification_uri, start.user_code });
 
     var interval = @max(start.interval, 1);
-    const deadline = net.now() + start.expires_in + 30;
+    var deadline = net.now() + start.expires_in + deadline_grace_secs;
+    // The user code of the link step last printed: a pending answer that repeats it neither prints it nor moves the deadline.
+    var shown_link: ?[]const u8 = null;
     while (net.now() < deadline) {
         net.pause(@intCast(interval));
         const polled = try v2.sendOnce(v2.PollDeviceLogin, s.arena, net, s.config.api_url, null, .{ .body = .{ .device_code = start.device_code } });
@@ -164,6 +189,14 @@ fn login(s: Session, net: gp.Net, con: *gp.Console, cli_version: []const u8) any
         const state = try v2.decode(v2.PollDeviceLogin, s.arena, polled.body);
         if (state.status == .pending) {
             if (state.interval) |n| interval = @max(n, 1);
+            if (state.link) |link| {
+                const seen = if (shown_link) |code| std.mem.eql(u8, code, link.user_code) else false;
+                if (!seen) {
+                    shown_link = link.user_code;
+                    con.say("Now link your GitHub account: open {s} and enter {s}\n", .{ link.verification_uri, link.user_code });
+                    deadline = net.now() + @max(link.expires_in, 0) + deadline_grace_secs;
+                }
+            }
             continue;
         }
         if (state.status == .approved) {
@@ -192,7 +225,7 @@ fn login(s: Session, net: gp.Net, con: *gp.Console, cli_version: []const u8) any
             return 0;
         }
         if (state.status == .denied) {
-            con.fail("the login was denied\n", .{});
+            con.fail("{s}", .{deniedMessage(state.reason)});
             return 1;
         }
         con.fail("the login expired; run 'mopm login' again\n", .{});
@@ -260,7 +293,7 @@ test "login pauses the interval the registry named before the first poll and the
     try std.testing.expect(script.mismatch == null);
     // The device request carries the client; each of the three polls carries the device code; /me is a GET, last.
     try std.testing.expectEqual(@as(usize, 5), script.seen.items.len);
-    try std.testing.expectEqualStrings("{\"client\":\"mopm 1.2.3\"}", script.seen.items[0].body.?);
+    try std.testing.expectEqualStrings("{\"client\":\"mopm 1.2.3\",\"sign_in\":[\"login_service\"]}", script.seen.items[0].body.?);
     for (script.seen.items[1..4]) |x| try std.testing.expectEqualStrings("{\"device_code\":\"dc\"}", x.body.?);
     try std.testing.expect(script.seen.items[4].body == null);
     // 5 before the first poll, 2 after the interval it was told, 2 again when the next pending names none: 9, not 15.
@@ -353,15 +386,167 @@ test "login keeps working when a poll answer carries a link or a denial reason i
     for (linked.seen.items[1..3]) |x| try std.testing.expectEqualStrings("{\"device_code\":\"dc\"}", x.body.?);
     const entry = (try credentials.load(a, dir, "http://127.0.0.1:1/api/v1")).?;
     try std.testing.expectEqualStrings("mopm_tok", entry.token);
-    // A denial with a reason this client does not know, and one with `login_unavailable`, both end the login as denied.
-    const reasons = [_][]const u8{ "{\"status\":\"denied\",\"reason\":\"some_future_reason\"}", "{\"status\":\"denied\",\"reason\":\"login_unavailable\"}" };
-    inline for (reasons) |body| {
-        var denied = gt.Script{ .steps = &.{ begun("900", "3"), poll(body) }, .seen = std.ArrayList(gt.Script.Seen).init(a) };
-        var dcon = gp.Console.init(a, null);
-        try std.testing.expectEqual(@as(u8, 1), try login(loginSession(a, "unused"), denied.net(), &dcon, "1.2.3"));
-        try std.testing.expectEqual(@as(u64, 3), denied.slept);
-        try std.testing.expect(std.mem.endsWith(u8, dcon.err.items, "mopm: the login was denied\n"));
+    // A denial with a reason this client does not know ends the login as denied (the reasons it knows: the test below).
+    var denied = gt.Script{ .steps = &.{ begun("900", "3"), poll("{\"status\":\"denied\",\"reason\":\"some_future_reason\"}") }, .seen = std.ArrayList(gt.Script.Seen).init(a) };
+    var dcon = gp.Console.init(a, null);
+    try std.testing.expectEqual(@as(u8, 1), try login(loginSession(a, "unused"), denied.net(), &dcon, "1.2.3"));
+    try std.testing.expectEqual(@as(u64, 3), denied.slept);
+    try std.testing.expect(std.mem.endsWith(u8, dcon.err.items, "mopm: the login was denied\n"));
+}
+
+test "login sends sign_in [\"login_service\"] in the device start, beside the client" {
+    var st = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer st.deinit();
+    const a = st.allocator();
+    var con = gp.Console.init(a, null);
+    var script = gt.Script{ .steps = &.{ begun("900", "2"), poll("{\"status\":\"expired\"}") }, .seen = std.ArrayList(gt.Script.Seen).init(a) };
+    try std.testing.expectEqual(@as(u8, 1), try login(loginSession(a, "unused"), script.net(), &con, "1.2.3"));
+    try std.testing.expect(script.mismatch == null);
+    try std.testing.expectEqual(std.http.Method.POST, script.seen.items[0].method);
+    try std.testing.expectEqualStrings("http://127.0.0.1:1/api/v1/auth/device", script.seen.items[0].url);
+    try std.testing.expectEqualStrings("{\"client\":\"mopm 1.2.3\",\"sign_in\":[\"login_service\"]}", script.seen.items[0].body.?);
+    // The poll carries the device code only.
+    try std.testing.expectEqualStrings("{\"device_code\":\"dc\"}", script.seen.items[1].body.?);
+}
+
+const link_cd34 = "{\"status\":\"pending\",\"link\":{\"verification_uri\":\"https://example.test/link\",\"user_code\":\"CD-34\",\"expires_in\":";
+
+test "a pending poll with link prints the link step once and moves the deadline to link.expires_in plus 30 seconds" {
+    var st = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer st.deinit();
+    const a = st.allocator();
+    const first = "To log in to beta, open https://example.test/device and enter the code AB-12\n";
+    const step = "Now link your GitHub account: open https://example.test/link and enter CD-34\n";
+    const expired = "mopm: the login expired; run 'mopm login' again\n";
+
+    // Longer than the start's limit (10 + 30 = 40): the first poll, at 5, names a link of 100 seconds, so polling goes on to
+    // 5 + 100 + 30 = 135. The same link again at 10 is not printed again and does not move the deadline (that would be 140).
+    {
+        var con = gp.Console.init(a, null);
+        var script = gt.Script{ .steps = &.{ begun("10", "5"), poll(link_cd34 ++ "100}}"), poll(link_cd34 ++ "100}}"), poll("{\"status\":\"pending\"}") }, .seen = std.ArrayList(gt.Script.Seen).init(a) };
+        try std.testing.expectEqual(@as(u8, 1), try login(loginSession(a, "unused"), script.net(), &con, "1.2.3"));
+        try std.testing.expect(script.mismatch == null);
+        try std.testing.expectEqual(@as(u64, 135), script.slept);
+        try std.testing.expectEqual(@as(usize, 1 + 27), script.seen.items.len);
+        for (script.seen.items[1..]) |x| try std.testing.expectEqualStrings("{\"device_code\":\"dc\"}", x.body.?);
+        try std.testing.expectEqualStrings(first ++ step, con.out.items);
+        try std.testing.expectEqualStrings(expired, con.err.items);
     }
+    // Shorter than what was left of the start's limit (900 + 30): the link's own deadline wins, 5 + 10 + 30 = 45.
+    {
+        var con = gp.Console.init(a, null);
+        var script = gt.Script{ .steps = &.{ begun("900", "5"), poll(link_cd34 ++ "10}}"), poll("{\"status\":\"pending\"}") }, .seen = std.ArrayList(gt.Script.Seen).init(a) };
+        try std.testing.expectEqual(@as(u8, 1), try login(loginSession(a, "unused"), script.net(), &con, "1.2.3"));
+        try std.testing.expectEqual(@as(u64, 45), script.slept);
+        try std.testing.expectEqualStrings(first ++ step, con.out.items);
+        try std.testing.expectEqualStrings(expired, con.err.items);
+    }
+    // A link of 0 seconds, or a negative one, leaves the 30 seconds of grace: 5 + 0 + 30 = 35.
+    inline for (.{ "0}}", "-50}}" }) |tail| {
+        var con = gp.Console.init(a, null);
+        var script = gt.Script{ .steps = &.{ begun("900", "5"), poll(link_cd34 ++ tail), poll("{\"status\":\"pending\"}") }, .seen = std.ArrayList(gt.Script.Seen).init(a) };
+        try std.testing.expectEqual(@as(u8, 1), try login(loginSession(a, "unused"), script.net(), &con, "1.2.3"));
+        try std.testing.expectEqual(@as(u64, 35), script.slept);
+        try std.testing.expectEqualStrings(first ++ step, con.out.items);
+    }
+    // A second, different link (a new code) is printed too, and its own expires_in sets the deadline again: 10 + 20 + 30 = 60.
+    {
+        var con = gp.Console.init(a, null);
+        var script = gt.Script{ .steps = &.{
+            begun("900", "5"),
+            poll(link_cd34 ++ "600}}"),
+            poll("{\"status\":\"pending\",\"link\":{\"verification_uri\":\"https://example.test/link\",\"user_code\":\"EF-56\",\"expires_in\":20}}"),
+            poll("{\"status\":\"pending\"}"),
+        }, .seen = std.ArrayList(gt.Script.Seen).init(a) };
+        try std.testing.expectEqual(@as(u8, 1), try login(loginSession(a, "unused"), script.net(), &con, "1.2.3"));
+        try std.testing.expectEqual(@as(u64, 60), script.slept);
+        try std.testing.expectEqualStrings(first ++ step ++ "Now link your GitHub account: open https://example.test/link and enter EF-56\n", con.out.items);
+    }
+    // The link step, then GitHub's approval: the token is stored and the login ends as any other.
+    {
+        var con = gp.Console.init(a, null);
+        var tmp = std.testing.tmpDir(.{});
+        defer tmp.cleanup();
+        const dir = try tmp.dir.realpathAlloc(a, ".");
+        var script = gt.Script{ .steps = &.{
+            begun("900", "5"),
+            poll(link_cd34 ++ "600}}"),
+            poll("{\"status\":\"pending\"}"),
+            poll("{\"status\":\"approved\",\"token\":\"mopm_tok\",\"handle\":\"ada\"}"),
+            me_step(me_ada),
+        }, .seen = std.ArrayList(gt.Script.Seen).init(a) };
+        try std.testing.expectEqual(@as(u8, 0), try login(loginSession(a, dir), script.net(), &con, "1.2.3"));
+        try std.testing.expect(script.mismatch == null);
+        try std.testing.expectEqualStrings(first ++ step ++ "Logged in to beta as ada; your namespace is ada.\n", con.out.items);
+        try std.testing.expectEqualStrings("", con.err.items);
+        try std.testing.expectEqualStrings("mopm_tok", (try credentials.load(a, dir, "http://127.0.0.1:1/api/v1")).?.token);
+    }
+}
+
+test "each denial reason of the login service and of the link prints its own message; GitHub's reasons and unknown ones print 'the login was denied'" {
+    var st = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer st.deinit();
+    const a = st.allocator();
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir = try tmp.dir.realpathAlloc(a, ".");
+    const Case = struct { body: []const u8, err: []const u8 };
+    const cases = [_]Case{
+        .{ .body = "{\"status\":\"denied\",\"reason\":\"login_denied\"}", .err = "mopm: the login was denied at the login service\n" },
+        .{ .body = "{\"status\":\"denied\",\"reason\":\"login_unavailable\"}", .err = "mopm: the login service could not finish the login after it was approved; run 'mopm login' again\n" },
+        .{ .body = "{\"status\":\"denied\",\"reason\":\"github_linked_elsewhere\"}", .err = "mopm: that GitHub account is already linked to another person; run 'mopm login' again and link a GitHub account of your own\n" },
+        // GitHub's own reasons keep the message every release prints, as a GitHub sign-in always did.
+        .{ .body = "{\"status\":\"denied\",\"reason\":\"github_denied\"}", .err = "mopm: the login was denied\n" },
+        .{ .body = "{\"status\":\"denied\",\"reason\":\"two_factor_required\"}", .err = "mopm: the login was denied\n" },
+        .{ .body = "{\"status\":\"denied\",\"reason\":\"update_required\"}", .err = "mopm: the login was denied\n" },
+        .{ .body = "{\"status\":\"denied\"}", .err = "mopm: the login was denied\n" },
+    };
+    inline for (cases) |c| {
+        // After the link step as at the first poll: the reason alone decides the message.
+        inline for (.{ false, true }) |after_link| {
+            var con = gp.Console.init(a, null);
+            const steps: []const gt.Script.Step = if (after_link) &.{ begun("900", "3"), poll(link_cd34 ++ "600}}"), poll(c.body) } else &.{ begun("900", "3"), poll(c.body) };
+            var script = gt.Script{ .steps = steps, .seen = std.ArrayList(gt.Script.Seen).init(a) };
+            try std.testing.expectEqual(@as(u8, 1), try login(loginSession(a, dir), script.net(), &con, "1.2.3"));
+            try std.testing.expect(script.mismatch == null);
+            // The login ends at the denial: no pause after it, no other request.
+            try std.testing.expectEqual(@as(u64, if (after_link) 6 else 3), script.slept);
+            try std.testing.expectEqual(steps.len, script.seen.items.len);
+            try std.testing.expectEqualStrings(c.err, con.err.items);
+            try std.testing.expect((try credentials.load(a, dir, "http://127.0.0.1:1/api/v1")) == null);
+        }
+    }
+}
+
+test "against a registry that ignores sign_in, login is GitHub's flow, unchanged: the same polls, pauses, words and stored token" {
+    var st = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer st.deinit();
+    const a = st.allocator();
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir = try tmp.dir.realpathAlloc(a, ".");
+    // GitHub's answers: a start of 600 seconds, pending with no link, then approved.
+    var con = gp.Console.init(a, null);
+    var script = gt.Script{ .steps = &.{
+        .{ .method = .POST, .suffix = v2.StartDeviceLogin.path_template, .status = 200, .body = "{\"device_code\":\"dc\",\"user_code\":\"WDJB-MJHT\",\"verification_uri\":\"https://github.com/login/device\",\"expires_in\":600,\"interval\":5}" },
+        poll("{\"status\":\"pending\"}"),
+        poll("{\"status\":\"approved\",\"token\":\"mopm_tok\",\"token_kind\":\"session\",\"handle\":\"ada\"}"),
+        me_step(me_ada),
+    }, .seen = std.ArrayList(gt.Script.Seen).init(a) };
+    try std.testing.expectEqual(@as(u8, 0), try login(loginSession(a, dir), script.net(), &con, "1.2.3"));
+    try std.testing.expect(script.mismatch == null);
+    try std.testing.expectEqual(@as(usize, 4), script.seen.items.len);
+    try std.testing.expectEqual(@as(u64, 10), script.slept);
+    try std.testing.expectEqualStrings("To log in to beta, open https://github.com/login/device and enter the code WDJB-MJHT\nLogged in to beta as ada; your namespace is ada.\n", con.out.items);
+    try std.testing.expectEqualStrings("", con.err.items);
+    try std.testing.expectEqualStrings("mopm_tok", (try credentials.load(a, dir, "http://127.0.0.1:1/api/v1")).?.token);
+    // A pending GitHub flow that never ends keeps the start's limit, 600 + 30 seconds, and prints no link step.
+    var pcon = gp.Console.init(a, null);
+    var pending = gt.Script{ .steps = &.{ begun("600", "5"), poll("{\"status\":\"pending\"}") }, .seen = std.ArrayList(gt.Script.Seen).init(a) };
+    try std.testing.expectEqual(@as(u8, 1), try login(loginSession(a, "unused"), pending.net(), &pcon, "1.2.3"));
+    try std.testing.expectEqual(@as(u64, 630), pending.slept);
+    try std.testing.expectEqualStrings("To log in to beta, open https://example.test/device and enter the code AB-12\n", pcon.out.items);
+    try std.testing.expectEqualStrings("mopm: the login expired; run 'mopm login' again\n", pcon.err.items);
 }
 
 /// One approved login against `me`, with a fresh credentials directory; returns the console and the stored entry.

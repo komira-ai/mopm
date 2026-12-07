@@ -8,10 +8,13 @@
   "owner": {"team": "<the organization that runs mopm>"},
   "auth": {"credential_keys": [{"kty": "EC", "crv": "P-256", "x": "<43 characters>", "y": "<43 characters>"}]},
   "notification_kinds": [
+    {"name": "api_token_created", "default_severity": "info", "description": "An API token was created for an account."},
     {"name": "dead_letters", "default_severity": "error", "description": "A queue message failed three times and waits in a dead-letter queue."},
     {"name": "group_invariant", "default_severity": "critical", "description": "A committed group has a member a reader cannot account for."},
     {"name": "group_pending_rows", "default_severity": "warning", "description": "A package holds 100 or more pending version rows."},
     {"name": "group_stalled", "default_severity": "warning", "description": "A group shows no sign of life, or the sweeper gave up resending it."},
+    {"name": "namespace_member_added", "default_severity": "info", "description": "An owner added a member to an organization namespace."},
+    {"name": "namespace_member_removed", "default_severity": "info", "description": "An owner removed a member from an organization namespace."},
     {"name": "native_mirror_failed", "default_severity": "error", "description": "The native mirror failed in its period."}
   ],
   "health_url": "https://api.beta.mopm.dev/api/v1/health",
