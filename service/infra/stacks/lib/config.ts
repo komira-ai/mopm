@@ -251,6 +251,8 @@ export const appCredentialKeySecretName = (s: Stage) => `mopm/${s}/app-credentia
 export const alarmsTopicName = (s: Stage) => `mopm-${s}-alarms`;
 /** The notifier's dead-letter queue (standard): messages SNS could not get handled, and those the function sets aside itself. */
 export const notifierDlqName = (s: Stage) => `mopm-${s}-notifier-dlq`;
+/** The queue the API sends account notices to (a member added or removed, an API token created); the notifier takes it. Standard. */
+export const notifyQueueName = (s: Stage) => `mopm-${s}-notify`;
 
 /** FIFO queues of the publish pipeline (the API stack builds the validate queue's URL from the name, so the names live here). */
 export const validateQueueName = (s: Stage) => `mopm-${s}-validate.fifo`;

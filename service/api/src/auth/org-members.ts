@@ -1,4 +1,5 @@
 import type { Member, MemberList } from '../gen/registry-v2';
+import type { AccountNotices } from './account-notices';
 import { AuthError, NamespaceError } from './errors';
 import { notNamespaceMember, notNamespaceOwner, type NamespaceAccess } from './namespace-access';
 import type { NamespaceMember, NamespaceRecord, NamespaceStore } from './namespaces';
@@ -19,6 +20,8 @@ export interface OrgMembersDeps {
   access: NamespaceAccess;
   users: Pick<AuthStore, 'getUser'>;
   now?: Clock;
+  /** Told of a member added or removed, once the write is done. Absent: nothing is sent. */
+  notices?: AccountNotices;
 }
 
 const userNotFound = (user: string) => new NamespaceError('user_not_found', `There is no mopm user '${user}'.`, { user });
@@ -88,6 +91,7 @@ export class OrgMembers {
     if (outcome === 'last_owner') {
       throw new NamespaceError('last_owner', `'${user}' is the last owner of '${namespace}'.`, { user, namespace });
     }
+    if (outcome === 'added') await this.d.notices?.send({ kind: 'namespace_member_added', namespace, member: github_id, actor: account_id, at });
     const held: NamespaceMember | undefined =
       outcome === 'same'
         ? await this.d.namespaces.getMember(namespace, github_id)
@@ -101,8 +105,10 @@ export class OrgMembers {
     await this.org(namespace);
     await this.caller(namespace, account_id, true);
     const github_id = await this.account(user);
-    const outcome = await this.d.namespaces.removeMember(namespace, github_id, account_id, this.now().toISOString());
+    const at = this.now().toISOString();
+    const outcome = await this.d.namespaces.removeMember(namespace, github_id, account_id, at);
     if (outcome === 'not_member') throw memberNotFound(user, namespace);
     if (outcome === 'last_owner') throw new NamespaceError('last_owner', `'${user}' is the last owner of '${namespace}'.`, { user, namespace });
+    await this.d.notices?.send({ kind: 'namespace_member_removed', namespace, member: github_id, actor: account_id, at });
   }
 }

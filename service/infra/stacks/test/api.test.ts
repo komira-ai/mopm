@@ -491,16 +491,17 @@ describe.each(STAGES)('ApiStack %s', (stage) => {
   });
 
 
-  test('S3 and SQS are reachable only where publishing needs them: quarantine/ and the validate, group and index queues', () => {
+  test('S3 and SQS are reachable only where publishing needs them: quarantine/ and the validate, group and index queues and the account notices queue', () => {
     const s3 = statements().filter((s) => acts(s).some((a) => a.startsWith('s3:')) && s.Sid === 'UploadToQuarantine');
     expect(s3).toHaveLength(1);
     expect(acts(s3[0]).sort()).toEqual(['s3:GetObject', 's3:PutObject']);
     expect(flatten(s3[0].Resource)).toContain('/quarantine/*');
     expect(flatten(s3[0].Resource)).toContain(`mopm-${stage}-channel-${DUMMY_ACCOUNT}`);
     const q = statements().filter((s) => acts(s).some((a) => a.startsWith('sqs:')));
-    // Three statements, send-only: the validate queue (publish), the group queue (a group's commit) and the index queue (yank and unyank rebuild repodata).
-    expect(q).toHaveLength(3);
-    for (const st of q) expect(acts(st)).toEqual(['sqs:SendMessage']);
+    // Four statements: the validate queue (publish), the group queue (a group's commit), the index queue (yank and unyank rebuild repodata), each
+    // send-only, and the account notices queue, which the handler also looks up by its name.
+    expect(q).toHaveLength(4);
+    for (const st of q) expect(acts(st)).toEqual(st.Sid === 'QueueAccountNotices' ? ['sqs:GetQueueUrl', 'sqs:SendMessage'] : ['sqs:SendMessage']);
     const validate = q.find((st) => st.Sid === 'QueueCommits') ?? q[0];
     const group = q.find((st) => st.Sid === 'QueueGroupCommits');
     const index = q.find((st) => st.Sid === 'QueueIndexRebuilds');
@@ -514,6 +515,20 @@ describe.each(STAGES)('ApiStack %s', (stage) => {
     expect(flatten(index.Resource)).toContain(`mopm-${stage}-index.fifo`);
     expect(flatten(index.Resource)).not.toContain('validate');
     expect(flatten(index.Resource)).not.toContain('group');
+    const notices = q.find((st) => st.Sid === 'QueueAccountNotices');
+    expect(notices).toBeDefined();
+    expect(flatten(notices.Resource)).toContain(`mopm-${stage}-notify"`);
+    for (const other of [validate, group, index]) expect(flatten(other.Resource)).not.toContain('notify');
+  });
+
+  test('the handler is given no setting for the account notices queue, finds it by its name, and may only look it up and send to it', () => {
+    const env = (Object.values(t.findResources('AWS::Lambda::Function')) as any[]).find((f) => f.Properties.Handler === 'http/lambda.handler').Properties.Environment.Variables;
+    expect(Object.keys(env).filter((k) => k.includes('NOTIFY'))).toEqual([]);
+    const st = statements().filter((s) => s.Sid === 'QueueAccountNotices');
+    expect(st).toHaveLength(1);
+    expect(st[0].Effect).toBe('Allow');
+    expect(acts(st[0])).toEqual(['sqs:GetQueueUrl', 'sqs:SendMessage']);
+    expect(([] as any[]).concat(st[0].Resource)).toHaveLength(1);
   });
 
   test('the handler is told the group queue by name (the commit of a group queues its validation there), and the commit route is deployed', () => {

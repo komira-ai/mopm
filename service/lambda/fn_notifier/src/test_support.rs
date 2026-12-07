@@ -20,12 +20,15 @@ use crate::dead_letters::DeadLetters;
 use crate::episodes::Episodes;
 use crate::handler::{Live, Notifier};
 use crate::publish::Publisher;
+use crate::recipients::Recipients;
 use crate::tokens::ServiceTokens;
 
 /// The role's grants, the file the stack's test holds the notifier's role to.
 pub const ROLE_GRANTS: &str = include_str!("../tests/fixtures/role_grants.json");
 pub const STAGE: &str = "beta";
 pub const CONFIG_TABLE: &str = "mopm-beta-config";
+pub const MEMBERS_TABLE: &str = "mopm-beta-namespace_members";
+pub const USERS_TABLE: &str = "mopm-beta-users";
 pub const DLQ: &str = "mopm-beta-notifier-dlq";
 pub const ISSUER: &str = "https://login.example.com";
 pub const NOTIFICATIONS: &str = "https://notify.example.com";
@@ -156,6 +159,22 @@ pub fn event(alarm: &str, state: &str, time: &str) -> Value {
     json!({"Records": [record(&alarm_message(alarm, state, time))]})
 }
 
+/// One SQS record carrying `body`, as the notify queue's event source mapping delivers it.
+pub fn sqs_record(body: &str) -> Value {
+    json!({
+        "messageId": "sqs-1",
+        "receiptHandle": "handle-1",
+        "body": body,
+        "eventSource": "aws:sqs",
+        "eventSourceARN": "arn:aws:sqs:us-east-1:account:mopm-beta-notify"
+    })
+}
+
+/// The SQS event of one message with `body`.
+pub fn sqs_event(body: &Value) -> Value {
+    json!({"Records": [sqs_record(&body.to_string())]})
+}
+
 pub fn dynamo_client(endpoint: &str) -> aws_sdk_dynamodb::Client {
     let config = aws_sdk_dynamodb::Config::builder()
         .behavior_version(aws_sdk_dynamodb::config::BehaviorVersion::latest())
@@ -265,6 +284,11 @@ impl Rig {
         let live = Live::new(
             STAGE,
             Episodes::new(dynamo_client(&dynamo.endpoint()), CONFIG_TABLE),
+            Recipients::new(
+                dynamo_client(&dynamo.endpoint()),
+                MEMBERS_TABLE,
+                USERS_TABLE,
+            ),
             dead,
             Publisher::new(
                 http.clone(),
@@ -284,6 +308,22 @@ impl Rig {
 
     pub async fn new(script: Vec<Result<HttpResponse, HttpError>>) -> Rig {
         Rig::with(script, 200).await
+    }
+
+    /// A row of `namespace_members`: `account` holds `role` in `namespace`.
+    pub fn member(&self, namespace: &str, account: u64, role: &str) {
+        self.dynamo.seed(
+            MEMBERS_TABLE,
+            json!({"namespace": {"S": namespace}, "member": {"S": account.to_string()}, "role": {"S": role}}),
+        );
+    }
+
+    /// The `users` row of `account`, linked to the person `login` (`<iss>#<sub>`).
+    pub fn linked(&self, account: u64, login: &str) {
+        self.dynamo.seed(
+            USERS_TABLE,
+            json!({"github_id": {"S": account.to_string()}, "login": {"S": login}}),
+        );
     }
 
     /// The episode row of `alarm` (the short name), as DynamoDB holds it.

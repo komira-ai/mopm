@@ -15,8 +15,8 @@ use serde_json::{json, Value};
 use crate::handler::{Notifier, Outcome};
 use crate::startup::{cold_start, AwsClients, StartupError};
 use crate::test_support::{
-    dynamo_client, event, fake_dynamo, fake_sqs, key_secret, sqs_client, Shared, SharedClock,
-    FIRST, NOW_MS, ROLE_GRANTS,
+    dynamo_client, event, fake_dynamo, fake_sqs, key_secret, reply, sqs_client, sqs_event, token,
+    Shared, SharedClock, FIRST, NOW_MS, ROLE_GRANTS,
 };
 
 const SECRET: &str = "mopm/beta/app-credential-key";
@@ -125,6 +125,87 @@ async fn a_stage_without_central_takes_each_message_and_publishes_nothing() {
     // No secret was read (the reader fails), and neither the table nor the queue was called.
     assert!(fakes.dynamo.requests().is_empty());
     assert!(fakes.sqs.requests().is_empty());
+}
+
+#[tokio::test]
+async fn a_stage_without_central_takes_an_account_event_and_calls_nothing() {
+    let fakes = Fakes::start(fake_sqs(200));
+    let notifier = start_with(false, &BrokenSecrets, &fakes, || -> PortResult<Shared> {
+        panic!("a stage without central builds no HTTPS client")
+    })
+    .await
+    .unwrap();
+    let event = sqs_event(
+        &json!({"kind": "api_token_created", "token_id": "tok_0123456789abcdef01234567", "github_id": 101}),
+    );
+    assert_eq!(
+        notifier.handle_event(&event).await,
+        Ok(vec![Outcome::NotHookedIn])
+    );
+    assert!(fakes.dynamo.requests().is_empty());
+    assert!(fakes.sqs.requests().is_empty());
+}
+
+#[tokio::test]
+async fn a_stage_with_central_reads_owners_and_users_from_its_own_tables() {
+    let fakes = Fakes::start(fake_sqs(200));
+    let secrets = MemorySecrets::new();
+    secrets.set(SECRET, &key_secret());
+    let http = Shared::new(vec![token("svc-1", 300), reply(201, "{}")]);
+    let handle = http.clone();
+    let notifier = start_with(true, &secrets, &fakes, || Ok(http))
+        .await
+        .unwrap();
+    fakes.dynamo.seed(
+        "mopm-beta-namespace_members",
+        json!({"namespace": {"S": "acme"}, "member": {"S": "303"}, "role": {"S": "owner"}}),
+    );
+    for account in ["101", "303"] {
+        fakes.dynamo.seed(
+            "mopm-beta-users",
+            json!({"github_id": {"S": account}, "login": {"S": format!("https://login.example.com#sub-{account}")}}),
+        );
+    }
+    let event = sqs_event(
+        &json!({"kind": "namespace_member_added", "namespace": "acme", "member": 101, "actor": 202, "at": "2026-12-05T10:00:00.000Z"}),
+    );
+    assert_eq!(
+        notifier.handle_event(&event).await,
+        Ok(vec![Outcome::Published {
+            key: "namespace_member_added:acme:101:2026-12-05T10:00:00.000Z".to_string(),
+            resolve: false
+        }])
+    );
+    let tables: Vec<(String, String)> = fakes
+        .dynamo
+        .requests()
+        .iter()
+        .map(|r| {
+            (
+                r.operation.clone(),
+                r.body["TableName"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        tables,
+        vec![
+            (
+                "Query".to_string(),
+                "mopm-beta-namespace_members".to_string()
+            ),
+            ("GetItem".to_string(), "mopm-beta-users".to_string()),
+            ("GetItem".to_string(), "mopm-beta-users".to_string()),
+        ]
+    );
+    let sent = handle.requests();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&sent[1].body).unwrap()["recipients"],
+        json!([
+            {"iss": "https://login.example.com", "sub": "sub-101"},
+            {"iss": "https://login.example.com", "sub": "sub-303"}
+        ])
+    );
 }
 
 #[tokio::test]

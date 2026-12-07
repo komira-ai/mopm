@@ -1,4 +1,5 @@
 import {
+  type AccountNotices,
   Authenticator,
   authTablesFor,
   CI_PUBLISHERS_ENV,
@@ -17,12 +18,14 @@ import {
   OrgRegistration,
   OidcExchange,
   ownedPackagesFrom,
+  StageNotices,
   TokenService,
 } from '../auth';
 import { DynamoStore, tablesFor, type DocClient } from '../dynamo-store';
 import { centralAppName, NOT_HOOKED_IN, readCentral, type Central } from '../central-settings';
 import { publishTablesFor } from '../publish/dynamo-publish-store';
-import { documentClient, flagsFor, namespaceAccessFor, publishApiFor, stageOf } from '../publish/wiring';
+import { SqsQueue, type AwsOptions } from '../publish/aws';
+import { documentClient, flagsFor, namespaceAccessFor, publishApiFor, regionOf, stageOf } from '../publish/wiring';
 import { TokenServiceV2 } from '../auth/tokens-v2';
 import type { Store } from '../store';
 import type { V2Deps } from './v2-routes';
@@ -45,7 +48,7 @@ interface Configured {
   deps: RouterDeps;
   flags: Flags;
   envReadOnly: boolean;
-  /** The stage's central settings, read from the `stage_settings` item at the cold start; the device login takes them (configureAuth). */
+  /** The stage's central settings, read from the `stage_settings` item at the cold start; the device login takes them (configureAuth), and they decide whether the account notices are sent (hookInNotices). */
   central: Central;
 }
 
@@ -90,6 +93,7 @@ export function configureAuth(
   read: SecretReader = readSecretFromAws,
   central: () => Central = () => NOT_HOOKED_IN,
   fetchFn: FetchLike = globalThis.fetch as unknown as FetchLike,
+  notices?: AccountNotices,
 ): AuthServices | undefined {
   // Parsed before anything else: a CI_PUBLISHERS value on a stage that may not have one stops the function from starting,
   // whether or not auth is otherwise wired (the check is the code's, not only the infrastructure's).
@@ -117,7 +121,7 @@ export function configureAuth(
   };
   return {
     authn: new Authenticator({ store }),
-    tokens: new TokenService({ store, ownedPackages: ownedPackagesFrom(doc, tablesFor(stage).owners) }),
+    tokens: new TokenService({ store, ownedPackages: ownedPackagesFrom(doc, tablesFor(stage).owners), ...(notices ? { notices } : {}) }),
     oidc: new OidcExchange({
       store,
       verifier: new GithubJwtVerifier({ audiences: oidcAudiences(stage) }),
@@ -151,18 +155,38 @@ export function packagesInFrom(registry: Pick<Store, 'searchPackages'>): (namesp
  * (MOPM_OAUTH_SECRET_NAME); `createPackage` with the publish side; the members of an organization namespace with the stage's
  * namespace and member tables alone.
  */
-export function configureV2(stage: Stage, doc: DocClient, env: NodeJS.ProcessEnv, registry: Store, access: NamespaceAccess, creates: V2Deps['creates']): V2Deps {
+export function configureV2(
+  stage: Stage,
+  doc: DocClient,
+  env: NodeJS.ProcessEnv,
+  registry: Store,
+  access: NamespaceAccess,
+  creates: V2Deps['creates'],
+  notices?: AccountNotices,
+): V2Deps {
   const tables = authTablesFor(stage);
   const namespaces = new DynamoNamespaceStore(doc, tables.namespaces, tables.namespace_members);
   const users = new DynamoAuthStore(doc, tables);
   return {
     access,
     namespaces,
-    members: new OrgMembers({ namespaces, access, users }),
+    members: new OrgMembers({ namespaces, access, users, ...(notices ? { notices } : {}) }),
     ...(creates ? { creates } : {}),
-    ...(env.MOPM_OAUTH_SECRET_NAME ? { tokens: new TokenServiceV2({ store: users, access, packagesIn: packagesInFrom(registry) }) } : {}),
+    ...(env.MOPM_OAUTH_SECRET_NAME ? { tokens: new TokenServiceV2({ store: users, access, packagesIn: packagesInFrom(registry), ...(notices ? { notices } : {}) }) } : {}),
   };
 }
+
+/**
+ * Gives the stage's notices their queue, `mopm-<stage>-notify` (found by its name when the first notice is sent): only when the
+ * stage is hooked in to the central services. Otherwise the notices stay as they are and send nothing.
+ */
+export function hookInNotices(notices: StageNotices, central: Central, stage: Stage, env: NodeJS.ProcessEnv, aws: Partial<AwsOptions> = {}): void {
+  if (!central.hookedIn) return;
+  notices.hookIn(new SqsQueue(notifyQueueName(stage), { region: regionOf(env), ...aws }));
+}
+
+/** The account notices queue of a stage; the API stack makes it with this name. */
+export const notifyQueueName = (stage: Stage) => `mopm-${stage}-notify`;
 
 /**
  * The cold start: everything from the environment first, so a refused environment is refused before any read; then the
@@ -179,6 +203,7 @@ async function configure(): Promise<Configured> {
   const store = new DynamoStore(doc, tablesFor(stage));
   const access = namespaceAccessFor(doc, stage);
   const publish = publishApiFor(process.env, doc, stage, flags, access);
+  const notices = new StageNotices();
   const deps: RouterDeps = {
     store,
     stage,
@@ -186,13 +211,14 @@ async function configure(): Promise<Configured> {
     commit: process.env.MOPM_COMMIT ?? 'dev',
     readOnly: envReadOnly,
     publish,
-    auth: configureAuth(stage, doc, process.env, readSecretFromAws, () => central),
-    v2: configureV2(stage, doc, process.env, store, access, publish?.creates),
+    auth: configureAuth(stage, doc, process.env, readSecretFromAws, () => central, undefined, notices),
+    v2: configureV2(stage, doc, process.env, store, access, publish?.creates, notices),
     ...(process.env.MOPM_API_DOMAIN && process.env.MOPM_CHANNEL_DOMAIN
       ? { indexConfig: { apiDomain: process.env.MOPM_API_DOMAIN, channelDomain: process.env.MOPM_CHANNEL_DOMAIN } }
       : {}),
   };
   central = await readCentral(doc, publishTablesFor(stage).config);
+  hookInNotices(notices, central, stage, process.env);
   return { deps, flags, envReadOnly, central };
 }
 

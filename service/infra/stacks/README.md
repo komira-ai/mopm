@@ -51,9 +51,13 @@ Account ids come from the CDK environment at deploy time and are never committed
   route: it takes the messages of the SNS topic `mopm-<stage>-alarms` (made by the publish stack, which every one of its alarms
   tells on `ALARM` and on `OK`; the subscription and the invoke permission are declared by hand, naming the topic by ARN). Its
   timeout is 60 seconds, its asynchronous invoke retries twice, and a failed one lands in its dead-letter queue
-  `mopm-<stage>-notifier-dlq`, whose alarm `mopm-<stage>-notifier-dlq-depth` has no action. Its role adds GetItem, PutItem and
-  UpdateItem on the `config` table for partition keys `alarm_episode#*` only (the grants of
-  `service/lambda/fn_notifier/tests/fixtures/role_grants.json`), the send to its dead-letter queue, and GetSecretValue on
+  `mopm-<stage>-notifier-dlq`, whose alarm `mopm-<stage>-notifier-dlq-depth` has no action. It also takes the standard queue
+  `mopm-<stage>-notify` (SQS-managed encryption, TLS only, visibility timeout 6 minutes, retention 4 days), which the API handler
+  sends account notices to (it finds the queue by its name; `sqs:GetQueueUrl` and `sqs:SendMessage` on that queue only, statement `QueueAccountNotices`): an
+  event source mapping of batch size 1, declared by hand, and a redrive to the dead-letter queue after 3 receives. Its role adds
+  GetItem, PutItem and UpdateItem on the `config` table for partition keys `alarm_episode#*` only, Query on `namespace_members` and
+  GetItem on `users` (the grants of `service/lambda/fn_notifier/tests/fixtures/role_grants.json`), the receive, delete and
+  visibility actions on the notify queue, the send to its dead-letter queue, and GetSecretValue on
   `mopm/<stage>/app-credential-key`, which is created empty like the E2B secret and read by that role alone. It is deployed on
   every stage whatever the `central` block says. The E2B secret `mopm/<stage>/e2b` is created with it
   (`CfnSecret`: no value, nothing generated), with a resource policy of one Deny of GetSecretValue to every principal but that

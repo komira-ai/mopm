@@ -9,6 +9,8 @@ type Json = Record<string, any>;
 const DIR = path.resolve(__dirname, '../../../config/registration');
 /** The notifier's table of the eight alarms and their kinds; every kind it publishes must be one a record declares. */
 const ALARM_RS = path.resolve(__dirname, '../../../lambda/fn_notifier/src/alarm.rs');
+/** The notifier's table of the three account notice kinds. */
+const ACCOUNT_RS = path.resolve(__dirname, '../../../lambda/fn_notifier/src/account.rs');
 
 const text = (s: Stage) => fs.readFileSync(path.join(DIR, `${s}.json`), 'utf8');
 const record = (s: Stage): Json => JSON.parse(text(s));
@@ -45,19 +47,35 @@ describe.each(STAGES)('the registration record of %s', (stage) => {
     expect([r.environment_id, r.organization_id, r.owner.team].every(placeholder)).toBe(true);
   });
 
-  test('declares the five alarm kinds, sorted by name, each with a severity the notification service knows', () => {
-    expect(r.notification_kinds.map((k: Json) => k.name)).toEqual(['dead_letters', 'group_invariant', 'group_pending_rows', 'group_stalled', 'native_mirror_failed']);
+  test('declares the five alarm kinds and the three account notice kinds, sorted by name, each with a severity the notification service knows', () => {
+    expect(r.notification_kinds.map((k: Json) => k.name)).toEqual([
+      'api_token_created',
+      'dead_letters',
+      'group_invariant',
+      'group_pending_rows',
+      'group_stalled',
+      'namespace_member_added',
+      'namespace_member_removed',
+      'native_mirror_failed',
+    ]);
     for (const k of r.notification_kinds) {
       expect(Object.keys(k).sort()).toEqual(['default_severity', 'description', 'name']);
-      expect(['warning', 'error', 'critical']).toContain(k.default_severity);
+      expect(['info', 'warning', 'error', 'critical']).toContain(k.default_severity);
       expect(k.description).not.toBe('');
     }
   });
 
-  test('its kinds are exactly the kinds the notifier publishes (service/lambda/fn_notifier/src/alarm.rs)', () => {
-    const published = [...fs.readFileSync(ALARM_RS, 'utf8').matchAll(/^\s*kind: "([a-z_]+)",$/gm)].map((m) => m[1]!);
-    expect(published).toHaveLength(8);
-    expect(r.notification_kinds.map((k: Json) => k.name)).toEqual([...new Set(published)].sort());
+  test('the account notice kinds are info', () => {
+    const info = r.notification_kinds.filter((k: Json) => k.default_severity === 'info').map((k: Json) => k.name);
+    expect(info).toEqual(['api_token_created', 'namespace_member_added', 'namespace_member_removed']);
+  });
+
+  test('its kinds are exactly the kinds the notifier publishes (service/lambda/fn_notifier/src/alarm.rs and account.rs)', () => {
+    const alarms = [...fs.readFileSync(ALARM_RS, 'utf8').matchAll(/^\s*kind: "([a-z_]+)",$/gm)].map((m) => m[1]!);
+    expect(alarms).toHaveLength(8);
+    const accounts = [...fs.readFileSync(ACCOUNT_RS, 'utf8').matchAll(/^\s*name: "([a-z_]+)",$/gm)].map((m) => m[1]!);
+    expect(accounts).toHaveLength(3);
+    expect(r.notification_kinds.map((k: Json) => k.name)).toEqual([...new Set([...alarms, ...accounts])].sort());
   });
 });
 

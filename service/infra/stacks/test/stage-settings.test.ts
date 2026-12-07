@@ -244,7 +244,7 @@ describe.each(STAGES)('the Rust switch (rustZipDir) on %s', (stage) => {
     const added = Object.keys(b).filter((id) => !(id in a)).map((id) => b[id].Type).sort();
     // The three Rust functions with routes (an integration, a role, a log group and an invoke permission each; five routes), the
     // notifier (a role, a log group, an invoke permission for the topic, its async invoke config, the subscription, its dead-letter queue
-    // with the TLS policy and alarm, and the key secret with its policy), the writer (a function, its role and log group, the custom
+    // with the TLS policy and alarm, the notices queue with its TLS policy and its trigger, and the key secret with its policy), the writer (a function, its role and log group, the custom
     // resource), and the E2B secret with its policy.
     expect(added).toEqual([
       'AWS::ApiGatewayV2::Integration',
@@ -267,6 +267,7 @@ describe.each(STAGES)('the Rust switch (rustZipDir) on %s', (stage) => {
       'AWS::IAM::Role',
       'AWS::IAM::Role',
       'AWS::Lambda::EventInvokeConfig',
+      'AWS::Lambda::EventSourceMapping',
       'AWS::Lambda::Function',
       'AWS::Lambda::Function',
       'AWS::Lambda::Function',
@@ -283,6 +284,8 @@ describe.each(STAGES)('the Rust switch (rustZipDir) on %s', (stage) => {
       'AWS::Logs::LogGroup',
       'AWS::SNS::Subscription',
       'AWS::SQS::Queue',
+      'AWS::SQS::Queue',
+      'AWS::SQS::QueuePolicy',
       'AWS::SQS::QueuePolicy',
       'AWS::SecretsManager::ResourcePolicy',
       'AWS::SecretsManager::ResourcePolicy',
