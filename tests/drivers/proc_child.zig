@@ -51,7 +51,8 @@ fn startSleeper(a: std.mem.Allocator) !std.process.Child {
 /// per line, then `env=<number of environment variables>`; the `-I` and `-o`
 /// arguments are left out, they are absolute staged paths the real `.mojoc`
 /// does not record. For `build` it makes the output a copy of this program,
-/// which, run with no arguments, writes its environment to `<its own path>.env`.
+/// which, run with no arguments, writes its environment to `<its own path>.env`,
+/// and writes the arguments after `--`, joined by spaces, to `<output>.args`.
 fn fakeMojoCompile(a: std.mem.Allocator, args: []const [:0]u8) !void {
     var out: ?[]const u8 = null;
     var root: []const u8 = "";
@@ -68,6 +69,17 @@ fn fakeMojoCompile(a: std.mem.Allocator, args: []const [:0]u8) !void {
     if (is_build) {
         const me = try std.fs.selfExePathAlloc(a);
         try std.fs.cwd().copyFile(me, std.fs.cwd(), path, .{});
+        var given = std.ArrayList(u8).init(a);
+        var seen_dashes = false;
+        for (args[1..]) |arg| {
+            if (!seen_dashes) {
+                seen_dashes = std.mem.eql(u8, arg, "--");
+                continue;
+            }
+            if (given.items.len > 0) try given.append(' ');
+            try given.appendSlice(arg);
+        }
+        try std.fs.cwd().writeFile(try std.fmt.allocPrint(a, "{s}.args", .{path}), given.items);
         return;
     }
     var text = std.ArrayList(u8).init(a);

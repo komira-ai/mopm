@@ -31,9 +31,15 @@ const native_link = @import("native_link.zig");
 const pkg_names = @import("names.zig");
 const setting_reads = @import("setting_reads.zig");
 
-/// The format `render` writes and the one `mopm unit` reads (spec/unit-graph.md): unit ids and `package` carry the full
-/// name (`<namespace>/<name>`), `import` the import name, and a native unit is `native:<full name>/<id>`.
+/// The format `render` writes for a graph without the build setting, and one `mopm unit` reads (spec/unit-graph.md): unit
+/// ids and `package` carry the full name (`<namespace>/<name>`), `import` the import name, and a native unit is
+/// `native:<full name>/<id>`.
 pub const format_version: u32 = 6;
+
+/// 7: a graph in which a `bin` or `test` unit's profile has `runs_on` (and, on a machine, `host`): the root package's
+/// `[build]`. A reader that did not know them would build the program for no place, so a graph that has them says 7; any
+/// other graph is format 6, byte for byte what mopm wrote before them.
+pub const format_setting: u32 = 7;
 
 pub const Src = struct { path: []const u8, sha256: []const u8 };
 /// A native library in a unit's dependency closure: pinned by `sha256`, from `package` (a full name). `kind`, `needs` and `exclusive`
@@ -59,7 +65,16 @@ pub const NativeRef = struct {
 };
 /// A prebuilt unit's download: the `.conda` holding its `.mojoc`.
 pub const Archive = struct { url: []const u8, sha256: []const u8, size: u64 };
-pub const Profile = struct { opt: u32, assert: []const u8, debug: bool };
+/// The compiler profile of a `lib`, `test` or `bin` unit. `runs_on` (`aws-lambda`, `cloud-run` or `machine`) and `host`
+/// (`shared` or `owned`, for `machine`) are the build setting of a `bin` or `test` unit whose package has `[build]`;
+/// null otherwise, and then left out of the text.
+pub const Profile = struct {
+    opt: u32,
+    assert: []const u8,
+    debug: bool,
+    runs_on: ?[]const u8 = null,
+    host: ?[]const u8 = null,
+};
 
 pub const Unit = struct {
     id: []const u8,
@@ -500,6 +515,16 @@ const Builder = struct {
         return .{ .opt = 1, .assert = "all", .debug = false };
     }
 
+    /// `p` with the build setting of `m` (its `[build]`), for a `bin` or `test` unit of the package: the setting as
+    /// written, not resolved, since the flags of `mopm unit` may replace it and the system is checked when the unit is built.
+    fn programProfile(m: manifest.Manifest, p: Profile) Profile {
+        const s = m.build orelse return p;
+        var out = p;
+        out.runs_on = s.runs_on.spelling();
+        if (s.host) |h| out.host = @tagName(h);
+        return out;
+    }
+
     fn addLib(b: *Builder, m: manifest.Manifest, member_rel: []const u8, deps: []const []const u8, lib_rel: []const u8) !void {
         try b.units.append(.{
             .id = try std.fmt.allocPrint(b.arena, "{s}/lib", .{try b.base(m.package.full_name, m.package.version)}),
@@ -938,7 +963,7 @@ pub fn build(arena: Allocator, in: Input, why: *[]const u8) !Graph {
             .kind = "bin",
             .srcs = try arena.dupe(Src, &.{try b.src(bin_at)}),
             .deps = bin_deps.items,
-            .profile = .{ .opt = 3, .assert = "none", .debug = false },
+            .profile = Builder.programProfile(m, .{ .opt = 3, .assert = "none", .debug = false }),
             .outputs = try arena.dupe([]const u8, &.{bin.name}),
         });
     }
@@ -963,7 +988,7 @@ pub fn build(arena: Allocator, in: Input, why: *[]const u8) !Graph {
             .kind = "test",
             .srcs = try arena.dupe(Src, &.{try b.src(test_at)}),
             .deps = test_deps.items,
-            .profile = Builder.lib_profile(),
+            .profile = Builder.programProfile(m, Builder.lib_profile()),
             .outputs = try arena.dupe([]const u8, &.{try std.fmt.allocPrint(arena, "{s}.pass", .{stem})}),
         });
     }
@@ -982,7 +1007,11 @@ pub fn build(arena: Allocator, in: Input, why: *[]const u8) !Graph {
     try b.loadsPass();
     try b.keys();
     var with_loads = false;
-    for (b.units.items) |u| with_loads = with_loads or u.loads.len > 0;
+    var with_setting = false;
+    for (b.units.items) |u| {
+        with_loads = with_loads or u.loads.len > 0;
+        if (u.profile) |p| with_setting = with_setting or p.runs_on != null or p.host != null;
+    }
     var libs: []const SystemLib = &.{};
     if (with_loads) {
         const out = try arena.alloc(SystemLib, b.libs.len);
@@ -990,7 +1019,7 @@ pub fn build(arena: Allocator, in: Input, why: *[]const u8) !Graph {
         libs = out;
     }
     return .{
-        .unit_graph = format_version,
+        .unit_graph = if (with_setting) format_setting else format_version,
         .package = try std.fmt.allocPrint(arena, "{s}@{s}", .{ m.package.full_name, m.package.version }),
         .mojo = in.mojo,
         .toolchain = tc,
@@ -1131,7 +1160,17 @@ pub fn writeUnit(w: anytype, u: Unit, ind: []const u8) !void {
     if (u.profile) |p| {
         try w.print(",\n{s}  \"profile\": {{\"opt\": {d}, \"assert\": ", .{ ind, p.opt });
         try str(w, p.assert);
-        try w.print(", \"debug\": {s}}}", .{if (p.debug) "true" else "false"});
+        try w.print(", \"debug\": {s}", .{if (p.debug) "true" else "false"});
+        // The build setting, only when the package has one: a graph without it is the bytes it was before.
+        if (p.runs_on) |r| {
+            try w.writeAll(", \"runs_on\": ");
+            try str(w, r);
+        }
+        if (p.host) |h| {
+            try w.writeAll(", \"host\": ");
+            try str(w, h);
+        }
+        try w.writeAll("}");
     }
     if (u.outputs.len > 0) {
         try w.print(",\n{s}  \"outputs\": ", .{ind});
@@ -2988,4 +3027,22 @@ test "a member with publish = false is in the graph exactly as the same member w
         texts[i] = try std.mem.replaceOwned(u8, a, try render(a, g), dir, "<dir>");
     }
     try std.testing.expectEqualStrings(texts[0], texts[1]);
+}
+
+// A graph without the build setting is format 6, and this mopm reads every format 6 graph it wrote before the setting
+// existed as it read it then: the same format, no profile naming a place, and the same bytes when written again.
+test "every format 6 golden here reads back as format 6 with no setting in any profile, and renders to the same bytes" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    for ([_][]const u8{ golden_1_0_0 ++ "\n", golden_member_natives ++ "\n" }) |golden| {
+        const g = try parse(a, golden);
+        try std.testing.expectEqual(@as(u32, 6), g.unit_graph);
+        try std.testing.expectEqual(format_version, g.unit_graph);
+        for (g.units) |u| {
+            const p = u.profile orelse continue;
+            try std.testing.expect(p.runs_on == null and p.host == null);
+        }
+        try std.testing.expectEqualStrings(golden, try render(a, g));
+    }
 }

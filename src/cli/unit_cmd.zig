@@ -28,6 +28,10 @@ pub const usage =
     \\  --target-cpu <l>   the CPU level a test or binary is compiled for: x86-64,
     \\                     x86-64-v2, x86-64-v3 or x86-64-v4 (armv8.0-a..armv8.4-a are
     \\                     named and refused: no verified Mojo spelling); none: no CPU argument
+    \\  --runs-on <place>  where a test or binary runs: aws-lambda, cloud-run or machine;
+    \\                     over the unit's profile, whose host it drops (none: the profile's)
+    \\  --host <host>      shared or owned, for runs-on machine; alone, it keeps the
+    \\                     profile's runs_on
     \\
 ;
 
@@ -44,6 +48,8 @@ pub const Args = struct {
     natives: []const u8 = "natives",
     stage: ?[]const u8 = null,
     target_cpu: ?[]const u8 = null,
+    /// `--runs-on`, `--host`: over the unit's profile.
+    setting: core.unit_run.SettingFlags = .{},
 };
 
 /// The options of `unit <verb>`; null on a usage error.
@@ -77,6 +83,10 @@ pub fn parseArgs(args: []const []const u8) ?Args {
             a.stage = v;
         } else if (std.mem.eql(u8, args[i], "--target-cpu")) {
             a.target_cpu = v;
+        } else if (std.mem.eql(u8, args[i], "--runs-on")) {
+            a.setting.runs_on = v;
+        } else if (std.mem.eql(u8, args[i], "--host")) {
+            a.setting.host = v;
         } else return null;
     }
     a.unit = unit orelse return null;
@@ -100,6 +110,17 @@ pub fn cpuOf(arena: Allocator, a: Args, why: *[]const u8) error{Usage}!?[]const 
     };
 }
 
+/// Why `--runs-on` and `--host` are wrong for any unit, or null: a place or host mopm does not know, `--host` with a
+/// `--runs-on` other than `machine`, or `--runs-on machine` without `--host`, in the resolver's words. A lone `--host` is
+/// completed by the unit's profile, so it is checked against the profile when the unit is built.
+pub fn settingProblem(arena: Allocator, flags: core.unit_run.SettingFlags) Allocator.Error!?[]const u8 {
+    const assumed: ?core.build_setting.Setting = if (flags.runs_on == null) .{ .runs_on = .machine, .host = .shared } else null;
+    return switch (try core.build_setting.resolve(arena, assumed, flags, .linux, .test_file)) {
+        .ok => null,
+        .refused => |why| why,
+    };
+}
+
 pub fn main(arena: Allocator, args: []const []const u8) u8 {
     const a = parseArgs(args) orelse {
         std.io.getStdErr().writeAll(usage) catch {};
@@ -110,6 +131,10 @@ pub fn main(arena: Allocator, args: []const []const u8) u8 {
         say("{s}\n", .{why});
         return exit_usage;
     };
+    if (settingProblem(arena, a.setting) catch return 1) |problem| {
+        say("{s}\n", .{problem});
+        return exit_usage;
+    }
     return run(arena, a, cpu) catch |e| {
         say("{s}\n", .{@errorName(e)});
         return 1;
@@ -119,8 +144,8 @@ pub fn main(arena: Allocator, args: []const []const u8) u8 {
 /// Why a graph of format `format` cannot be read, or null when this mopm reads it.
 pub fn formatProblem(arena: Allocator, path: []const u8, format: u32) Allocator.Error!?[]const u8 {
     const g = core.unit_graph;
-    if (format == g.format_version) return null;
-    return try std.fmt.allocPrint(arena, "{s} is unit graph format {d}; this mopm reads {d}", .{ path, format, g.format_version });
+    if (format == g.format_version or format == g.format_setting) return null;
+    return try std.fmt.allocPrint(arena, "{s} is unit graph format {d}; this mopm reads {d} and {d}", .{ path, format, g.format_version, g.format_setting });
 }
 
 /// Why a graph file cannot be used, or null: a unit has no `import`, the directory its sources are staged in and the
@@ -152,6 +177,22 @@ pub fn testLoadsProblem(arena: Allocator, u: core.unit_graph.Unit) Allocator.Err
     return try std.fmt.allocPrint(arena, "{s} loads system libraries ({s}); mopm unit test does not put them on the loader path, so the test would run against the machine's libraries", .{ u.id, list });
 }
 
+/// Where `mopm unit` finds the inputs of unit `idx` and puts its outputs, with the CPU value and the build setting's
+/// defines. The setting is checked against the unit's profile here, before any source, dependency or toolchain file is
+/// read: a refusal (`why` set) starts no program.
+pub fn dirsOf(arena: Allocator, a: Args, g: core.unit_graph.Graph, idx: usize, cpu: ?[]const u8, why: *[]const u8) !core.unit_run.Dirs {
+    return .{
+        .src = a.src,
+        .deps = a.deps,
+        .toolchain = a.toolchain,
+        .natives = a.natives,
+        .out = a.out,
+        .stage = a.stage orelse try std.fmt.allocPrint(arena, "{s}.stage", .{std.mem.trimRight(u8, a.out, "/")}),
+        .target_cpu = cpu,
+        .defines = try core.unit_run.settingDefines(arena, g, idx, a.setting, why),
+    };
+}
+
 fn run(arena: Allocator, a: Args, cpu: ?[]const u8) !u8 {
     const text = std.fs.cwd().readFileAlloc(arena, a.graph, 256 << 20) catch |e| {
         say("cannot read {s}: {s}\n", .{ a.graph, @errorName(e) });
@@ -170,21 +211,19 @@ fn run(arena: Allocator, a: Args, cpu: ?[]const u8) !u8 {
         return exit_refused;
     };
     if (a.verb == .@"test") {
-        if (try testLoadsProblem(arena, g.units[idx])) |why| {
-            std.io.getStdErr().writer().print("error: {s}\n", .{why}) catch {};
+        if (try testLoadsProblem(arena, g.units[idx])) |problem| {
+            std.io.getStdErr().writer().print("error: {s}\n", .{problem}) catch {};
             return exit_refused;
         }
     }
-    const dirs = core.unit_run.Dirs{
-        .src = a.src,
-        .deps = a.deps,
-        .toolchain = a.toolchain,
-        .natives = a.natives,
-        .out = a.out,
-        .stage = a.stage orelse try std.fmt.allocPrint(arena, "{s}.stage", .{std.mem.trimRight(u8, a.out, "/")}),
-        .target_cpu = cpu,
-    };
     var why: []const u8 = "";
+    const dirs = dirsOf(arena, a, g, idx, cpu, &why) catch |e| {
+        if (e == error.Refused) {
+            std.io.getStdErr().writer().print("error: {s}\n", .{why}) catch {};
+            return exit_refused;
+        }
+        return e;
+    };
     return core.unit_run.run(arena, g, idx, if (a.verb == .build) .build else .run_test, dirs, &why) catch |e| {
         if (e == error.Refused) {
             std.io.getStdErr().writer().print("error: {s}\n", .{why}) catch {};
@@ -227,6 +266,59 @@ test "unit build and test take the unit, the graph, the output and the toolchain
     try std.testing.expectEqualStrings("x86-64-v3", parseArgs(&with_cpu).?.target_cpu.?);
     const empty_cpu = build ++ [_][]const u8{ "--target-cpu", "" };
     try std.testing.expect(parseArgs(&empty_cpu) == null);
+    // The build setting's flags, as given: checked by settingProblem, then against the unit's profile.
+    try std.testing.expect(b.setting.runs_on == null and b.setting.host == null);
+    const with_setting = build ++ [_][]const u8{ "--runs-on", "machine", "--host", "owned" };
+    const s = parseArgs(&with_setting).?;
+    try std.testing.expectEqualStrings("machine", s.setting.runs_on.?);
+    try std.testing.expectEqualStrings("owned", s.setting.host.?);
+    const empty_host = build ++ [_][]const u8{ "--host", "" };
+    try std.testing.expect(parseArgs(&empty_host) == null);
+}
+
+test "settingProblem: an unknown place or host, a host off a machine and a machine with no host are usage errors; a lone --host waits for the profile" {
+    var st = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer st.deinit();
+    const a = st.allocator();
+    try std.testing.expect((try settingProblem(a, .{})) == null);
+    try std.testing.expect((try settingProblem(a, .{ .runs_on = "aws-lambda" })) == null);
+    try std.testing.expect((try settingProblem(a, .{ .runs_on = "machine", .host = "shared" })) == null);
+    try std.testing.expect((try settingProblem(a, .{ .host = "owned" })) == null);
+    try std.testing.expectEqualStrings("--runs-on mars: \"mars\" is not a place mopm knows; use \"aws-lambda\", \"cloud-run\" or \"machine\"", (try settingProblem(a, .{ .runs_on = "mars" })).?);
+    try std.testing.expectEqualStrings("--host big: \"big\" is not a host mopm knows; use \"shared\" or \"owned\"", (try settingProblem(a, .{ .host = "big" })).?);
+    try std.testing.expectEqualStrings("--host owned: host is only for runs-on = \"machine\"; this build runs on \"cloud-run\"", (try settingProblem(a, .{ .runs_on = "cloud-run", .host = "owned" })).?);
+    try std.testing.expectEqualStrings("--runs-on machine: runs-on = \"machine\" needs --host shared or --host owned", (try settingProblem(a, .{ .runs_on = "machine" })).?);
+    // Usage errors are reported before any input is read: exit 2 from main, with no graph file at all.
+    try std.testing.expectEqual(exit_usage, main(a, &.{ "build", "--unit", "u", "--graph", "no-such-graph.json", "--out", "o", "--toolchain", "t", "--runs-on", "mars" }));
+}
+
+// Defect it catches: `mopm unit build` compiling a program whose profile and flags do not make a setting (here a host for a
+// Lambda program), instead of refusing it before the compiler starts.
+test "a setting the profile and the flags cannot make is refused (exit 4) before the compiler runs; a library unit is not" {
+    var st = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer st.deinit();
+    const a = st.allocator();
+    const lambda_bin =
+        \\{"id": "example/p@1.0.0#mojo1.0.0/bin:p", "package": "example/p", "import": "p", "version": "1.0.0", "kind": "bin", "srcs": [{"path": "src/main.mojo", "sha256": "cde0429ba5478089419b8a36797f74089554914623c732054e04dd6eb2e49afd"}], "deps": [], "natives": [], "profile": {"opt": 3, "assert": "none", "debug": false, "runs_on": "aws-lambda"}, "outputs": ["p"]},
+    ++ lib_unit;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile("g.json", try std.mem.replaceOwned(u8, a, try std.mem.replaceOwned(u8, a, empty_graph, "@U@", lambda_bin), "@F@", "7"));
+    try tmp.dir.makePath("tc");
+    try tmp.dir.writeFile("tc/CLOSURE_SHA256", "c\n");
+    try tmp.dir.writeFile("tc/mojo_compile", "not executable\n");
+    const root = try tmp.dir.realpathAlloc(a, ".");
+    try tmp.dir.makePath("src/p");
+    try tmp.dir.writeFile("src/main.mojo", "def main():\n    pass\n");
+    var args = Args{ .verb = .build, .unit = "example/p@1.0.0#mojo1.0.0/bin:p", .graph = try std.fs.path.join(a, &.{ root, "g.json" }), .out = try std.fs.path.join(a, &.{ root, "out" }), .toolchain = try std.fs.path.join(a, &.{ root, "tc" }), .src = root };
+    // Every input is there: with the profile's setting alone the run goes on to the wrapper, which cannot be executed here.
+    try std.testing.expect(if (run(a, args, null)) |_| false else |e| e != error.Refused);
+    // --host owned on a Lambda program: refused, so the same inputs never reach the wrapper.
+    args.setting = .{ .host = "owned" };
+    try std.testing.expectEqual(exit_refused, try run(a, args, null));
+    // The library is built whatever the flags: it is accepted and goes on to the wrapper, which cannot be executed here.
+    args.unit = "example/p@1.0.0#mojo1.0.0/lib";
+    try std.testing.expect(if (run(a, args, null)) |_| false else |e| e != error.Refused);
 }
 
 const empty_graph =
@@ -244,9 +336,12 @@ test "a unit graph of another format is refused with its message; this format is
     defer st.deinit();
     const a = st.allocator();
     try std.testing.expect((try formatProblem(a, "g.json", core.unit_graph.format_version)) == null);
-    try std.testing.expectEqualStrings("g.json is unit graph format 1; this mopm reads 6", (try formatProblem(a, "g.json", 1)).?);
-    try std.testing.expectEqualStrings("g.json is unit graph format 5; this mopm reads 6", (try formatProblem(a, "g.json", 5)).?);
-    try std.testing.expectEqualStrings("g.json is unit graph format 7; this mopm reads 6", (try formatProblem(a, "g.json", 7)).?);
+    // 7: a graph whose units carry the build setting in their profiles.
+    try std.testing.expect((try formatProblem(a, "g.json", core.unit_graph.format_setting)) == null);
+    try std.testing.expect((try formatProblem(a, "g.json", 7)) == null);
+    try std.testing.expectEqualStrings("g.json is unit graph format 1; this mopm reads 6 and 7", (try formatProblem(a, "g.json", 1)).?);
+    try std.testing.expectEqualStrings("g.json is unit graph format 5; this mopm reads 6 and 7", (try formatProblem(a, "g.json", 5)).?);
+    try std.testing.expectEqualStrings("g.json is unit graph format 8; this mopm reads 6 and 7", (try formatProblem(a, "g.json", 8)).?);
 
     var with_loads = core.unit_graph.Unit{ .id = "example/p@1.0.0#mojo1.0.0/test:tests/test_p.mojo", .package = "example/p", .import = "p", .version = "1.0.0", .kind = "test" };
     try std.testing.expect((try testLoadsProblem(a, with_loads)) == null);
@@ -270,6 +365,14 @@ test "a unit graph of another format is refused with its message; this format is
     var new = base;
     new.graph = try std.fs.path.join(a, &.{ root, "new.json" });
     try std.testing.expectEqual(exit_refused, try run(a, new, null));
+    try tmp.dir.writeFile("seven.json", try std.mem.replaceOwned(u8, a, no_units, "@F@", "7"));
+    try tmp.dir.writeFile("eight.json", try std.mem.replaceOwned(u8, a, no_units, "@F@", "8"));
+    var seven = base;
+    seven.graph = try std.fs.path.join(a, &.{ root, "seven.json" });
+    try std.testing.expectEqual(exit_refused, try run(a, seven, null));
+    var eight = base;
+    eight.graph = try std.fs.path.join(a, &.{ root, "eight.json" });
+    try std.testing.expectEqual(@as(u8, 1), try run(a, eight, null));
     // A unit that is there is checked before anything runs: the toolchain directory is missing, so it is refused (4).
     var one = base;
     one.graph = try std.fs.path.join(a, &.{ root, "one.json" });
@@ -369,4 +472,87 @@ test "a graph file with a unit that has no import name is refused, naming the un
     const root = try tmp.dir.realpathAlloc(a, ".");
     const args = Args{ .verb = .build, .unit = "example/p@1.0.0#mojo1.0.0/lib", .graph = try std.fs.path.join(a, &.{ root, "bare.json" }), .out = "o", .toolchain = "t" };
     try std.testing.expectEqual(@as(u8, 1), try run(a, args, null));
+}
+
+test "dirsOf: the defines of the unit's profile under the flags reach the build's directories; a library's are none" {
+    var st = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer st.deinit();
+    const a = st.allocator();
+    var units = [_]core.unit_graph.Unit{
+        .{ .id = "example/p@1.0.0#mojo1.0.0/bin:p", .package = "example/p", .import = "p", .version = "1.0.0", .kind = "bin", .profile = .{ .opt = 3, .assert = "none", .debug = false, .runs_on = "machine", .host = "owned" } },
+        .{ .id = "example/p@1.0.0#mojo1.0.0/lib", .package = "example/p", .import = "p", .version = "1.0.0", .kind = "lib", .profile = .{ .opt = 1, .assert = "all", .debug = false } },
+    };
+    var g = core.unit_graph.Graph{ .package = "example/p@1.0.0", .mojo = "1.0.0", .toolchain = undefined, .units = &units };
+    g.toolchain.subdir = "linux-64";
+    const base = Args{ .verb = .build, .unit = "", .graph = "g.json", .out = "o/", .toolchain = "t" };
+    var why: []const u8 = "";
+    const d = try dirsOf(a, base, g, 0, "x86-64-v3", &why);
+    try std.testing.expectEqualStrings("-D MOPM_RUNS_ON=machine -D MOPM_HOST=owned", try std.mem.join(a, " ", d.defines));
+    try std.testing.expectEqualStrings("x86-64-v3", d.target_cpu.?);
+    try std.testing.expectEqualStrings("o.stage", d.stage);
+    var flagged = base;
+    flagged.setting = .{ .runs_on = "cloud-run" };
+    try std.testing.expectEqualStrings("-D MOPM_RUNS_ON=cloud-run", try std.mem.join(a, " ", (try dirsOf(a, flagged, g, 0, null, &why)).defines));
+    try std.testing.expectEqual(@as(usize, 0), (try dirsOf(a, flagged, g, 1, null, &why)).defines.len);
+    flagged.setting = .{ .runs_on = "cloud-run", .host = "owned" };
+    try std.testing.expectError(error.Refused, dirsOf(a, flagged, g, 0, null, &why));
+    try std.testing.expectEqualStrings("--host owned: host is only for runs-on = \"machine\"; this build runs on \"cloud-run\"", why);
+}
+
+/// The compiler arguments `mopm unit build` gave the stand-in wrapper for unit `unit` of the graph in `root`, run through
+/// `main` with `extra` after the required options; fails unless `main` exits 0.
+fn builtWith(a: Allocator, root: []const u8, unit: []const u8, extra: []const []const u8) ![]const u8 {
+    var args = std.ArrayList([]const u8).init(a);
+    try args.appendSlice(&.{ "build", "--unit", unit, "--graph", try std.fs.path.join(a, &.{ root, "g.json" }), "--out", try std.fs.path.join(a, &.{ root, "out" }), "--toolchain", try std.fs.path.join(a, &.{ root, "tc" }), "--src", root, "--deps", try std.fs.path.join(a, &.{ root, "deps" }), "--natives", try std.fs.path.join(a, &.{ root, "natives" }) });
+    try args.appendSlice(extra);
+    try std.testing.expectEqual(@as(u8, 0), main(a, args.items));
+    const out = try std.fs.path.join(a, &.{ root, "out", "p.args" });
+    defer std.fs.cwd().deleteFile(out) catch {};
+    return std.fs.cwd().readFileAlloc(a, out, 1 << 16);
+}
+
+// Defect it catches: `mopm unit build` reading --runs-on and --host, or a graph's profile, without the defines reaching the
+// compiler command it runs, or with the profile winning over the flag.
+test "mopm unit build, run from its options: the profile's setting, and the flag over it, reach the compiler right after -D ASSERT" {
+    const child = std.posix.getenv("MOPM_TEST_CHILD") orelse {
+        std.debug.print("skipped: MOPM_TEST_CHILD (the stand-in wrapper, tests/drivers/proc_child.zig) is not set; the Buck2 target //:cli_test sets it\n", .{});
+        return error.SkipZigTest;
+    };
+    var st = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer st.deinit();
+    const a = st.allocator();
+    const bin =
+        \\{"id": "example/p@1.0.0#mojo1.0.0/bin:p", "package": "example/p", "import": "p", "version": "1.0.0", "kind": "bin", "srcs": [{"path": "src/main.mojo", "sha256": "cde0429ba5478089419b8a36797f74089554914623c732054e04dd6eb2e49afd"}], "deps": [], "natives": [], "profile": {"opt": 3, "assert": "none", "debug": false, "runs_on": "machine", "host": "owned"}, "outputs": ["p"]}
+    ;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile("g.json", try std.mem.replaceOwned(u8, a, try std.mem.replaceOwned(u8, a, empty_graph, "@U@", bin), "@F@", "7"));
+    try tmp.dir.makePath("src");
+    try tmp.dir.writeFile("src/main.mojo", "def main():\n    pass\n");
+    try tmp.dir.makePath("tc");
+    try tmp.dir.writeFile("tc/CLOSURE_SHA256", "c\n");
+    try std.fs.cwd().copyFile(child, tmp.dir, "tc/mojo_compile", .{});
+    const root = try tmp.dir.realpathAlloc(a, ".");
+    const unit = "example/p@1.0.0#mojo1.0.0/bin:p";
+
+    const cases = [_]struct { flags: []const []const u8, want: []const u8 }{
+        // The profile alone.
+        .{ .flags = &.{}, .want = "build -D ASSERT=none -D MOPM_RUNS_ON=machine -D MOPM_HOST=owned --optimization-level 3 " },
+        // --runs-on replaces the profile's setting, its host with it.
+        .{ .flags = &.{ "--runs-on", "aws-lambda" }, .want = "build -D ASSERT=none -D MOPM_RUNS_ON=aws-lambda --optimization-level 3 " },
+        // --host alone keeps the profile's runs_on.
+        .{ .flags = &.{ "--host", "shared" }, .want = "build -D ASSERT=none -D MOPM_RUNS_ON=machine -D MOPM_HOST=shared --optimization-level 3 " },
+        .{ .flags = &.{ "--runs-on", "machine", "--host", "shared" }, .want = "build -D ASSERT=none -D MOPM_RUNS_ON=machine -D MOPM_HOST=shared --optimization-level 3 " },
+    };
+    for (cases) |c| {
+        const got = try builtWith(a, root, unit, c.flags);
+        if (!std.mem.startsWith(u8, got, c.want)) {
+            std.debug.print("the compiler was given: {s}\nwant it to start: {s}\n", .{ got, c.want });
+            return error.TestUnexpectedResult;
+        }
+    }
+    // A refused setting runs nothing: no output is written.
+    const refused = [_][]const u8{ "build", "--unit", unit, "--graph", try std.fs.path.join(a, &.{ root, "g.json" }), "--out", try std.fs.path.join(a, &.{ root, "out" }), "--toolchain", try std.fs.path.join(a, &.{ root, "tc" }), "--src", root, "--runs-on", "cloud-run", "--host", "owned" };
+    try std.testing.expectEqual(exit_usage, main(a, &refused));
+    try std.testing.expectError(error.FileNotFound, tmp.dir.statFile("out/p.args"));
 }

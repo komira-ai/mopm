@@ -121,6 +121,7 @@ test {
     _ = @import("unit_graph_versions_test.zig");
     _ = @import("unit_graph_loads_test.zig");
     _ = @import("unit_graph_provided_test.zig");
+    _ = @import("unit_graph_runs_on_test.zig");
     _ = @import("unit_graph_setting_test.zig");
     _ = @import("unit_graph_imports_test.zig");
     _ = @import("unit_graph_names_test.zig");
@@ -130,6 +131,7 @@ test {
     _ = @import("lock_libs_test.zig");
     _ = @import("system_libs.zig");
     _ = @import("unit_run.zig");
+    _ = @import("unit_run_setting_test.zig");
     _ = @import("target_cpu.zig");
     _ = @import("debugserver.zig");
     _ = @import("testroot.zig");

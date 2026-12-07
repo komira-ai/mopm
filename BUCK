@@ -123,6 +123,8 @@ zig_test(
     src = "src/cli/main.zig",
     imports = _CLI_SRCS,
     deps = [":mopm_core", ":build_options"],
+    # The stand-in for the toolchain wrapper that `mopm unit build` runs (tests/drivers/proc_child.zig).
+    env_tools = {"MOPM_TEST_CHILD": ":proc-child"},
     **_TOOLS
 )
 
