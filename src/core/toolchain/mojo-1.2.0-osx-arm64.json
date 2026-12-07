@@ -177,43 +177,42 @@
     },
     {
       "name": "krb5",
-      "version": "1.22.2",
-      "build": "h34f8a20_2",
+      "version": "1.22.3",
+      "build": "hb6bde72_1",
       "build_number": 0,
       "subdir": "osx-arm64",
       "channel": "conda-forge",
-      "path": "osx-arm64/krb5-1.22.2-h34f8a20_2.conda",
-      "sha256": "aaea1d42b07769920db2af7471ece9399d2613448863da64ad8272998db5db34",
-      "md5": "15235dd10450d67bc25ccafd5b46d2bc",
-      "size": 1165740,
+      "path": "osx-arm64/krb5-1.22.3-hb6bde72_1.conda",
+      "sha256": "189c8f0f0c9fe1a5de178de044e8215353db64dfb4acdfa18b2fe14378677604",
+      "md5": "54cc33d0d7ac6887aa1c7675787af823",
+      "size": 1169360,
       "depends": [
         "__osx >=11.0",
-        "libcxx >=21",
-        "libedit >=3.1.20250104,<3.2.0a0",
-        "libedit >=3.1.20250104,<4.0a0",
-        "openssl >=3.5.7,<4.0a0"
+        "libcxx >=22",
+        "libedit >=3.1.20260512,<3.2.0a0",
+        "openssl >=3.5.10,<4.0a0"
       ],
       "constrains": [],
       "license": "MIT",
-      "timestamp": 1786762145768
+      "timestamp": 1796349413470
     },
     {
       "name": "libcxx",
-      "version": "23.1.6",
+      "version": "23.1.7",
       "build": "hc645fd0_0",
       "build_number": 0,
       "subdir": "osx-arm64",
       "channel": "conda-forge",
-      "path": "osx-arm64/libcxx-23.1.6-hc645fd0_0.conda",
-      "sha256": "822b2a88313977594230b7be745324e4c50293a35cf9244bb19ecc9c2c385288",
-      "md5": "fcd64d8eae3a3e5a5883da0f7602832e",
-      "size": 566632,
+      "path": "osx-arm64/libcxx-23.1.7-hc645fd0_0.conda",
+      "sha256": "16f8f5fff8f2c67b46309dff79388bcb0967790dca51204cf4e862bad80e0964",
+      "md5": "029d26f5a8cf8145023fd2cdb4336726",
+      "size": 567415,
       "depends": [
         "__osx >=11.0"
       ],
       "constrains": [],
       "license": "Apache-2.0 WITH LLVM-exception",
-      "timestamp": 1794983965400
+      "timestamp": 1796191050425
     },
     {
       "name": "libedit",
@@ -237,23 +236,23 @@
     },
     {
       "name": "libexpat",
-      "version": "2.9.0",
-      "build": "h6111c0a_0",
+      "version": "2.11.0",
+      "build": "h367fcd6_0",
       "build_number": 0,
       "subdir": "osx-arm64",
       "channel": "conda-forge",
-      "path": "osx-arm64/libexpat-2.9.0-h6111c0a_0.conda",
-      "sha256": "b155c524118f751ad8b1c823397bab8b7f715f7e3ca10479925867a7e23e7e9d",
-      "md5": "f85a1fda9a2758a7aef2a7787d9c0203",
-      "size": 69681,
+      "path": "osx-arm64/libexpat-2.11.0-h367fcd6_0.conda",
+      "sha256": "d65a925b2a1c9356d37ee9417ff6e03bf31b91dfb0c3dc519ca5948488b17305",
+      "md5": "1652250d9ee91ee93a0e6377e8a2178c",
+      "size": 73087,
       "depends": [
         "__osx >=11.0"
       ],
       "constrains": [
-        "expat 2.9.0.*"
+        "expat 2.11.0.*"
       ],
       "license": "MIT",
-      "timestamp": 1793054210049
+      "timestamp": 1795645992130
     },
     {
       "name": "libffi",
@@ -275,23 +274,23 @@
     },
     {
       "name": "liblzma",
-      "version": "5.8.3",
-      "build": "h8088a28_1",
+      "version": "5.8.5",
+      "build": "hd9a3630_0",
       "build_number": 0,
       "subdir": "osx-arm64",
       "channel": "conda-forge",
-      "path": "osx-arm64/liblzma-5.8.3-h8088a28_1.conda",
-      "sha256": "23d0630046a3e8b164d8f80f2b74ed2605af2e7050ab9913018056402fae4311",
-      "md5": "8ab10323068b107661a4b9a4af84f3b5",
-      "size": 91720,
+      "path": "osx-arm64/liblzma-5.8.5-hd9a3630_0.conda",
+      "sha256": "f56c8d1f6e7ec1bc37642a5c9d00f161320130f0f496d9a552d8b4d3a548d601",
+      "md5": "8c0ec74b1204ba098ca729b0aa8e7130",
+      "size": 93368,
       "depends": [
         "__osx >=11.0"
       ],
       "constrains": [
-        "xz 5.8.3.*"
+        "xz 5.8.5.*"
       ],
       "license": "0BSD",
-      "timestamp": 1786348695846
+      "timestamp": 1796411097976
     },
     {
       "name": "libpython",
@@ -353,22 +352,22 @@
     {
       "name": "libzlib",
       "version": "1.3.2",
-      "build": "h8088a28_3",
+      "build": "hd9a3630_4",
       "build_number": 0,
       "subdir": "osx-arm64",
       "channel": "conda-forge",
-      "path": "osx-arm64/libzlib-1.3.2-h8088a28_3.conda",
-      "sha256": "a18fa5d5bac452401459f966cf0d872224e8080c4ff93c77e168d43ab42ef9d7",
-      "md5": "f39288f0ea63ae962e1a2e4f355a0d75",
-      "size": 47822,
+      "path": "osx-arm64/libzlib-1.3.2-hd9a3630_4.conda",
+      "sha256": "0e4f1c06ab6a229b88e87ae0bb0359303cd6ee0d61e26bdeb93fd63e4c321d6e",
+      "md5": "87e9d8590f17813936953658ccbaa72d",
+      "size": 48796,
       "depends": [
         "__osx >=11.0"
       ],
       "constrains": [
-        "zlib 1.3.2 *_3"
+        "zlib 1.3.2 *_4"
       ],
       "license": "Zlib",
-      "timestamp": 1785277049190
+      "timestamp": 1796316255728
     },
     {
       "name": "mblack",
@@ -453,21 +452,22 @@
     },
     {
       "name": "mypy_extensions",
-      "version": "1.1.0",
-      "build": "pyha770c72_0",
+      "version": "1.2.0",
+      "build": "pyh5ded981_1",
       "build_number": 0,
       "subdir": "noarch",
       "channel": "conda-forge",
-      "path": "noarch/mypy_extensions-1.1.0-pyha770c72_0.conda",
-      "sha256": "6ed158e4e5dd8f6a10ad9e525631e35cee8557718f83de7a4e3966b1f772c4b1",
-      "md5": "e9c622e0d00fa24a6292279af3ab6d06",
-      "size": 11766,
+      "path": "noarch/mypy_extensions-1.2.0-pyh5ded981_1.conda",
+      "sha256": "12904bf3374e6ef26c5177b6404509bb060f21363b82899d94ae06aab2fd9c91",
+      "md5": "245de75f6c62a0c8972252293f3e714e",
+      "size": 13303,
       "depends": [
-        "python >=3.9"
+        "python >=3.11",
+        "python"
       ],
       "constrains": [],
       "license": "MIT",
-      "timestamp": 1745776666688
+      "timestamp": 1795802978040
     },
     {
       "name": "ncurses",
@@ -508,22 +508,22 @@
     },
     {
       "name": "packaging",
-      "version": "26.3",
+      "version": "26.4",
       "build": "pyhc364b38_0",
       "build_number": 0,
       "subdir": "noarch",
       "channel": "conda-forge",
-      "path": "noarch/packaging-26.3-pyhc364b38_0.conda",
-      "sha256": "c432626b16768b8dab228bfb706f7060c2d462a21c516d240f68f2f902b5a044",
-      "md5": "936687ed80f295a1f5dbcf8bd34c252c",
-      "size": 116363,
+      "path": "noarch/packaging-26.4-pyhc364b38_0.conda",
+      "sha256": "168392f26ecbcf0156efa425ac730d19466ccffad55b15cb90b7f19683b18a31",
+      "md5": "df83250ef4f2a8c4ed3a3fea9f13f96f",
+      "size": 123480,
       "depends": [
-        "python >=3.9",
+        "python >=3.10",
         "python"
       ],
       "constrains": [],
       "license": "Apache-2.0",
-      "timestamp": 1785888127370
+      "timestamp": 1795582404902
     },
     {
       "name": "pathspec",
@@ -545,22 +545,22 @@
     },
     {
       "name": "platformdirs",
-      "version": "4.14.8",
+      "version": "4.14.9",
       "build": "pyh5ded981_0",
       "build_number": 0,
       "subdir": "noarch",
       "channel": "conda-forge",
-      "path": "noarch/platformdirs-4.14.8-pyh5ded981_0.conda",
-      "sha256": "b90d4f1eefe9d1d50925c0e12eac9e0d3ac5fa6167e5929fd249d0fbeca15a80",
-      "md5": "931c5dbcadedadde154b21fddc8c951d",
-      "size": 93566,
+      "path": "noarch/platformdirs-4.14.9-pyh5ded981_0.conda",
+      "sha256": "c04f5c187792aa53078db9be31fa033835c1a5b79280f461007548d8424d741a",
+      "md5": "02c8eaacc4b8ef10b77c4bf83c962946",
+      "size": 93707,
       "depends": [
         "python >=3.11",
         "python"
       ],
       "constrains": [],
       "license": "MIT",
-      "timestamp": 1795184777947
+      "timestamp": 1795817479652
     },
     {
       "name": "python",
@@ -673,25 +673,25 @@
     {
       "name": "pyzmq",
       "version": "27.3.0",
-      "build": "py312h6ba1a2d_0",
+      "build": "py312h6ba1a2d_1",
       "build_number": 0,
       "subdir": "osx-arm64",
       "channel": "conda-forge",
-      "path": "osx-arm64/pyzmq-27.3.0-py312h6ba1a2d_0.conda",
-      "sha256": "c866813dcd433637ef8270d04b9b781a1c66ff4e5e3e4c14011adc8582ff0bbb",
-      "md5": "14379cf97737fe6897c83f07aeaa2653",
-      "size": 197890,
+      "path": "osx-arm64/pyzmq-27.3.0-py312h6ba1a2d_1.conda",
+      "sha256": "449fa53f665e1eef510e4c2c2750c7ff77828e47ff7402ab7235714178ee0ca3",
+      "md5": "a638927cffa1a5897779d8f5fa91551d",
+      "size": 198004,
       "depends": [
         "python",
-        "__osx >=11.0",
         "libcxx >=21",
+        "__osx >=11.0",
+        "zeromq >=4.3.5,<4.4.0a0",
         "_python_abi3_support 1.*",
-        "cpython >=3.12",
-        "zeromq >=4.3.5,<4.4.0a0"
+        "cpython >=3.12"
       ],
       "constrains": [],
       "license": "BSD-3-Clause",
-      "timestamp": 1793791664963
+      "timestamp": 1795495643050
     },
     {
       "name": "readline",
@@ -752,15 +752,15 @@
     },
     {
       "name": "tornado",
-      "version": "6.6.1",
-      "build": "py312h4de8a2e_0",
+      "version": "6.6.2",
+      "build": "py312hf01354f_0",
       "build_number": 0,
       "subdir": "osx-arm64",
       "channel": "conda-forge",
-      "path": "osx-arm64/tornado-6.6.1-py312h4de8a2e_0.conda",
-      "sha256": "75ddd4bd14f558d9178235bb3df9aa6380ee51eb4e63d5ef844b91c75af63d92",
-      "md5": "1f42c250ee4894ff98ed378d2859272b",
-      "size": 1075724,
+      "path": "osx-arm64/tornado-6.6.2-py312hf01354f_0.conda",
+      "sha256": "b328f2c8d9454a14305c1918c0dbaae084ef865945ae3f0f177ba2768612878f",
+      "md5": "e422c44f9fc69d3b83d76b9dca2b0694",
+      "size": 1093971,
       "depends": [
         "python",
         "__osx >=11.0",
@@ -768,7 +768,7 @@
       ],
       "constrains": [],
       "license": "Apache-2.0",
-      "timestamp": 1794500547665
+      "timestamp": 1796286652144
     },
     {
       "name": "traitlets",

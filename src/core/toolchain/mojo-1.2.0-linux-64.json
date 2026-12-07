@@ -218,27 +218,26 @@
     },
     {
       "name": "krb5",
-      "version": "1.22.2",
-      "build": "hbc21106_2",
+      "version": "1.22.3",
+      "build": "hcdfc7bb_1",
       "build_number": 0,
       "subdir": "linux-64",
       "channel": "conda-forge",
-      "path": "linux-64/krb5-1.22.2-hbc21106_2.conda",
-      "sha256": "2a5c38c85e63df84c4e69ee71439841ce570d259ae3060627bb9a49a938d66f4",
-      "md5": "53318d715316929a574f83591308b1f8",
-      "size": 1394333,
+      "path": "linux-64/krb5-1.22.3-hcdfc7bb_1.conda",
+      "sha256": "371de7877c5bd7298e7aa4c541b8d401166e142de7c21baef8b631e1c53647b5",
+      "md5": "1c60d3c1eda82d42db9b68ea6225b1e0",
+      "size": 1397282,
       "depends": [
         "__glibc >=2.17,<3.0.a0",
         "keyutils >=1.6.3,<2.0a0",
-        "libedit >=3.1.20250104,<3.2.0a0",
-        "libedit >=3.1.20250104,<4.0a0",
+        "libedit >=3.1.20260512,<3.2.0a0",
         "libgcc >=15",
         "libstdcxx >=15",
-        "openssl >=3.5.7,<4.0a0"
+        "openssl >=3.5.10,<4.0a0"
       ],
       "constrains": [],
       "license": "MIT",
-      "timestamp": 1786762112514
+      "timestamp": 1796349453632
     },
     {
       "name": "ld_impl_linux-64",
@@ -284,24 +283,24 @@
     },
     {
       "name": "libexpat",
-      "version": "2.9.0",
+      "version": "2.11.0",
       "build": "hd2095e1_0",
       "build_number": 0,
       "subdir": "linux-64",
       "channel": "conda-forge",
-      "path": "linux-64/libexpat-2.9.0-hd2095e1_0.conda",
-      "sha256": "7b930a8b6bc6553cb754b4977a11f9c862c719a652fc2d128d89270992ce8beb",
-      "md5": "317ecabe4a58b3068c7958dc5eb89e43",
-      "size": 78894,
+      "path": "linux-64/libexpat-2.11.0-hd2095e1_0.conda",
+      "sha256": "f81a13d80aa62aa6cba1ab54cce5262eea4f2a05979a0c35d0fe979f0ea94600",
+      "md5": "47c5c4a042f288a54654ebe79bafd1b3",
+      "size": 83976,
       "depends": [
         "__glibc >=2.17,<3.0.a0",
         "libgcc >=15"
       ],
       "constrains": [
-        "expat 2.9.0.*"
+        "expat 2.11.0.*"
       ],
       "license": "MIT",
-      "timestamp": 1793054221966
+      "timestamp": 1795647413550
     },
     {
       "name": "libffi",
@@ -364,24 +363,24 @@
     },
     {
       "name": "liblzma",
-      "version": "5.8.3",
-      "build": "hb03c661_1",
+      "version": "5.8.5",
+      "build": "h7cc23a3_0",
       "build_number": 0,
       "subdir": "linux-64",
       "channel": "conda-forge",
-      "path": "linux-64/liblzma-5.8.3-hb03c661_1.conda",
-      "sha256": "9787df8c22a59c9a70d3e5a10db9ad663485e75e9ccc3f09bd092cb7b95e0dab",
-      "md5": "1390b7c5ac0b1d8e447bc5efa6d3c8c2",
-      "size": 112995,
+      "path": "linux-64/liblzma-5.8.5-h7cc23a3_0.conda",
+      "sha256": "1c8eed71afb44eb91bb021853327bf9ae32d42087cb099a2af129000b1cebabb",
+      "md5": "80a9f8c93cdc9aa695506875239d04b7",
+      "size": 115804,
       "depends": [
         "__glibc >=2.17,<3.0.a0",
-        "libgcc >=14"
+        "libgcc >=15"
       ],
       "constrains": [
-        "xz 5.8.3.*"
+        "xz 5.8.5.*"
       ],
       "license": "0BSD",
-      "timestamp": 1786348617826
+      "timestamp": 1796411095650
     },
     {
       "name": "libnsl",
@@ -524,22 +523,22 @@
     {
       "name": "libzlib",
       "version": "1.3.2",
-      "build": "h25fd6f3_3",
+      "build": "hc0fcb76_4",
       "build_number": 0,
       "subdir": "linux-64",
       "channel": "conda-forge",
-      "path": "linux-64/libzlib-1.3.2-h25fd6f3_3.conda",
-      "sha256": "eb8a0db0aa570124f7d2a93d7c7f596e3390df5e047818d873baad32985fc736",
-      "md5": "0de0122d9570a8ab637c6b73db268389",
-      "size": 63713,
+      "path": "linux-64/libzlib-1.3.2-hc0fcb76_4.conda",
+      "sha256": "0b0ff174da9faea7d76cbb844cc6bc566a1bb2ab7a03d1d4d2959ea984d247c3",
+      "md5": "81a4f5e446f547da7bdf1f5317e48c1b",
+      "size": 64244,
       "depends": [
         "__glibc >=2.17,<3.0.a0"
       ],
       "constrains": [
-        "zlib 1.3.2 *_3"
+        "zlib 1.3.2 *_4"
       ],
       "license": "Zlib",
-      "timestamp": 1785362952714
+      "timestamp": 1796315740249
     },
     {
       "name": "mblack",
@@ -624,21 +623,22 @@
     },
     {
       "name": "mypy_extensions",
-      "version": "1.1.0",
-      "build": "pyha770c72_0",
+      "version": "1.2.0",
+      "build": "pyh5ded981_1",
       "build_number": 0,
       "subdir": "noarch",
       "channel": "conda-forge",
-      "path": "noarch/mypy_extensions-1.1.0-pyha770c72_0.conda",
-      "sha256": "6ed158e4e5dd8f6a10ad9e525631e35cee8557718f83de7a4e3966b1f772c4b1",
-      "md5": "e9c622e0d00fa24a6292279af3ab6d06",
-      "size": 11766,
+      "path": "noarch/mypy_extensions-1.2.0-pyh5ded981_1.conda",
+      "sha256": "12904bf3374e6ef26c5177b6404509bb060f21363b82899d94ae06aab2fd9c91",
+      "md5": "245de75f6c62a0c8972252293f3e714e",
+      "size": 13303,
       "depends": [
-        "python >=3.9"
+        "python >=3.11",
+        "python"
       ],
       "constrains": [],
       "license": "MIT",
-      "timestamp": 1745776666688
+      "timestamp": 1795802978040
     },
     {
       "name": "ncurses",
@@ -681,22 +681,22 @@
     },
     {
       "name": "packaging",
-      "version": "26.3",
+      "version": "26.4",
       "build": "pyhc364b38_0",
       "build_number": 0,
       "subdir": "noarch",
       "channel": "conda-forge",
-      "path": "noarch/packaging-26.3-pyhc364b38_0.conda",
-      "sha256": "c432626b16768b8dab228bfb706f7060c2d462a21c516d240f68f2f902b5a044",
-      "md5": "936687ed80f295a1f5dbcf8bd34c252c",
-      "size": 116363,
+      "path": "noarch/packaging-26.4-pyhc364b38_0.conda",
+      "sha256": "168392f26ecbcf0156efa425ac730d19466ccffad55b15cb90b7f19683b18a31",
+      "md5": "df83250ef4f2a8c4ed3a3fea9f13f96f",
+      "size": 123480,
       "depends": [
-        "python >=3.9",
+        "python >=3.10",
         "python"
       ],
       "constrains": [],
       "license": "Apache-2.0",
-      "timestamp": 1785888127370
+      "timestamp": 1795582404902
     },
     {
       "name": "pathspec",
@@ -718,22 +718,22 @@
     },
     {
       "name": "platformdirs",
-      "version": "4.14.8",
+      "version": "4.14.9",
       "build": "pyh5ded981_0",
       "build_number": 0,
       "subdir": "noarch",
       "channel": "conda-forge",
-      "path": "noarch/platformdirs-4.14.8-pyh5ded981_0.conda",
-      "sha256": "b90d4f1eefe9d1d50925c0e12eac9e0d3ac5fa6167e5929fd249d0fbeca15a80",
-      "md5": "931c5dbcadedadde154b21fddc8c951d",
-      "size": 93566,
+      "path": "noarch/platformdirs-4.14.9-pyh5ded981_0.conda",
+      "sha256": "c04f5c187792aa53078db9be31fa033835c1a5b79280f461007548d8424d741a",
+      "md5": "02c8eaacc4b8ef10b77c4bf83c962946",
+      "size": 93707,
       "depends": [
         "python >=3.11",
         "python"
       ],
       "constrains": [],
       "license": "MIT",
-      "timestamp": 1795184777947
+      "timestamp": 1795817479652
     },
     {
       "name": "python",
@@ -851,26 +851,26 @@
     {
       "name": "pyzmq",
       "version": "27.3.0",
-      "build": "py312h8a5ba0d_0",
+      "build": "py312h8a5ba0d_1",
       "build_number": 0,
       "subdir": "linux-64",
       "channel": "conda-forge",
-      "path": "linux-64/pyzmq-27.3.0-py312h8a5ba0d_0.conda",
-      "sha256": "5c25eddbc7334ced286d75bf0b1dbc0c739280e292b6bebf540eed70bc2275e4",
-      "md5": "3553f7515e97b9b765cf0132289ef79b",
-      "size": 216444,
+      "path": "linux-64/pyzmq-27.3.0-py312h8a5ba0d_1.conda",
+      "sha256": "080fd76503931484355c9a09396e30a208ab2405296329c99d272f4ec43c5593",
+      "md5": "405416c6c1b4a6369550e839a8c2aaf6",
+      "size": 216798,
       "depends": [
         "python",
         "libgcc >=15",
-        "__glibc >=2.17,<3.0.a0",
         "libstdcxx >=15",
+        "__glibc >=2.17,<3.0.a0",
         "zeromq >=4.3.5,<4.4.0a0",
         "_python_abi3_support 1.*",
         "cpython >=3.12"
       ],
       "constrains": [],
       "license": "BSD-3-Clause",
-      "timestamp": 1793791645017
+      "timestamp": 1795495622077
     },
     {
       "name": "readline",
@@ -935,15 +935,15 @@
     },
     {
       "name": "tornado",
-      "version": "6.6.1",
+      "version": "6.6.2",
       "build": "py312h1b36aeb_0",
       "build_number": 0,
       "subdir": "linux-64",
       "channel": "conda-forge",
-      "path": "linux-64/tornado-6.6.1-py312h1b36aeb_0.conda",
-      "sha256": "816b0d81058c22ac0f80bd096a43d541c7964d3022415af1b08d0500736502ad",
-      "md5": "5ee8696ed9c253745dd17ace24b62a03",
-      "size": 1075148,
+      "path": "linux-64/tornado-6.6.2-py312h1b36aeb_0.conda",
+      "sha256": "c370d00bb174091d725b83e64a4c8d5b1cf54c9e2d7c3e2c2279d2de4ee1dda0",
+      "md5": "e19771bfb926522090707e54cbe28612",
+      "size": 1094206,
       "depends": [
         "python",
         "libgcc >=15",
@@ -952,7 +952,7 @@
       ],
       "constrains": [],
       "license": "Apache-2.0",
-      "timestamp": 1794500523422
+      "timestamp": 1796286631366
     },
     {
       "name": "traitlets",
