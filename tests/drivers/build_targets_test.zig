@@ -348,9 +348,11 @@ fn run(a: Allocator, rep: *h.Report) !void {
     const p_bin = pl.next() orelse "";
     rep.check("setting: the library's mojo precompile is the one of a package without [build], with no define", !r.signaled and r.code == 0 and h.contains(p_lib, want_lib) and !h.contains(p_lib, "-D "), r.text);
     rep.check("setting: the program's mojo build has -D MOPM_RUNS_ON=machine -D MOPM_HOST=owned as its first flags", h.contains(p_bin, want_owned), r.text);
-    r = try c.mopmRun(&env, placed, &.{ "build", "--print-cmd", "--prefix", prefix, "--runs-on", "aws-lambda" });
+    // AWS Lambda runs Linux programs, so the command lines are asked for Linux (--os linux): on a macOS host the build is
+    // refused, which the cloud-run check below covers.
+    r = try c.mopmRun(&env, placed, &.{ "build", "--print-cmd", "--os", "linux", "--prefix", prefix, "--runs-on", "aws-lambda" });
     const want_lambda = try h.fmt(a, "{s}/bin/mojo build -D MOPM_RUNS_ON=aws-lambda {s}", .{ env_real, bin_tail });
-    rep.check("setting: --runs-on aws-lambda over machine/owned gives MOPM_RUNS_ON=aws-lambda and no MOPM_HOST", !r.signaled and r.code == 0 and h.contains(r.text, want_lambda) and !h.contains(r.text, "MOPM_HOST"), r.text);
+    rep.check("setting: --runs-on aws-lambda over machine/owned gives MOPM_RUNS_ON=aws-lambda and no MOPM_HOST (for Linux)", !r.signaled and r.code == 0 and h.contains(r.text, want_lambda) and !h.contains(r.text, "MOPM_HOST"), r.text);
     r = try c.mopmRun(&env, placed, &.{ "build", "--prefix", prefix, "--runs-on", "cloud-run", "--host", "owned" });
     rep.check(
         "setting: --host with a place that is not a machine is refused (exit 1) before any compiler runs",
