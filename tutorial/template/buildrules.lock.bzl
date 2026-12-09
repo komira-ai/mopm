@@ -3,8 +3,8 @@
 
 SCHEMA = 1
 NODE = "24.21.0"
-PACKAGE_JSON_SHA256 = "9a5e0fe348cdd67f9d16f50f882fd57b58064dd4838880589961e82c3996bd1b"
-PACKAGE_LOCK_SHA256 = "bbc6e36bc9fbd3436fd89e2a1f243119149ac395ebe12ad737cbb90b22692f00"
+PACKAGE_JSON_SHA256 = "ebc1369a7ba7ea6d9da012615a5e411c6214ccbc7ba0804464182552f641ff8e"
+PACKAGE_LOCK_SHA256 = "49fb3bfde1cfb55da2715f23542f78981c88940b3b7185d644c9c385e623a327"
 
 PACKAGE = {
     "name": "mopm-tutorial-template",
@@ -1102,13 +1102,13 @@ NPM = {
         "sha256": "c65d9555d358e7f589926d72a85fe3c717d1c584bec31ac533fffb0b35a66579",
         "size": 98055,
     },
-    "e2b@2.64.0": {
+    "e2b@2.67.1": {
         "name": "e2b",
-        "version": "2.64.0",
-        "url": "https://registry.npmjs.org/e2b/-/e2b-2.64.0.tgz",
-        "sri512": "sha512-ywiGIEEXE9GsyQazWNORpMif1RMx1zIjjFJec4I5a8+G0HbFBn6ZpSypafwSxzjYl9ZZJ/p+sQMYQUUYnLi0ZA==",
-        "sha256": "4e93db1592362ea6613b4563fe161fc1cee14b8efa28c23e278614cb288d1baf",
-        "size": 688333,
+        "version": "2.67.1",
+        "url": "https://registry.npmjs.org/e2b/-/e2b-2.67.1.tgz",
+        "sri512": "sha512-Ak3/rDA3hVpys+FB+YIzM+szK8ksx6u0ZaHn+IrlNHrVpbhddJ+5A42yKYVS3EIzKx39Uf4BwSgGDtg6lXUsnw==",
+        "sha256": "dd42198143a97b3d0b411ae6e6563750122db56b6476b5258e324987eb1479f2",
+        "size": 724420,
     },
     "electron-to-chromium@1.5.492": {
         "name": "electron-to-chromium",
@@ -2415,13 +2415,13 @@ NPM = {
         "sha256": "cfa1a9a5e18988850e548f4f6b629c58da32dc32bebb116e58ea301e516fd16d",
         "size": 21020,
     },
-    "undici@8.13.0": {
+    "undici@8.14.0": {
         "name": "undici",
-        "version": "8.13.0",
-        "url": "https://registry.npmjs.org/undici/-/undici-8.13.0.tgz",
-        "sri512": "sha512-mxbeyRlRhHUTWE1zf/FwDOXTKMhE1vMQRz/o2oOir/5fIWsB79TeZrByMkj019EdDuxPg03jprCjFLxLkmxTCQ==",
-        "sha256": "38a538f085c41aeaa7355b3bd4da049ba3f5e337a4da0912b0066436eb965719",
-        "size": 552837,
+        "version": "8.14.0",
+        "url": "https://registry.npmjs.org/undici/-/undici-8.14.0.tgz",
+        "sri512": "sha512-MqM6wqORYo0jb1WFUwFKZTFWFz6VeBMPj9op5Hq+RvlrQjISQCyLEfx5+/iqOLWC/LL1HliJ5t0NP1BgYpXeVQ==",
+        "sha256": "e41288e92a03127b8a420325f8bed0675a83be0b5a2aef0d94d2a6b12a13470d",
+        "size": 555586,
     },
     "update-browserslist-db@1.4.0": {
         "name": "update-browserslist-db",
