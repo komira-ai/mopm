@@ -1,5 +1,12 @@
 # The registry API in Mojo: the inventory of `service/api`, the package map, the threads, the build and the switch
 
+> **Status note.** This page is a proposal; whether the registry API moves to Mojo is not decided. The four website
+> functions (`web-session`, `web-login`, `tutorial-sandbox`, `notifier`) stay in Rust, and the port of them in
+> [mojo-mopm.md](mojo-mopm.md) is stopped; that page is superseded. So two things below no longer hold: this page's
+> reuse of that port's packages and steps (`mopm_registry_core`, `mopm_registry_ports`, `mopm_registry_aws`, `mopm_web`,
+> `mopm_registry_testkit`, steps L0 to L14 and K62 to K64), and its step L15, which deletes the Rust workspace. Both must
+> be rewritten if the proposal goes ahead.
+
 Status: **proposal, for review. Nothing on this page is built.** No port work starts before the owner approves this page.
 The seven TypeScript functions keep serving every stage until each one switches, and the TypeScript keeps its normal
 work until then; a port step ports main as it is when the step starts (Decision D10).

@@ -1,8 +1,8 @@
 # mopm_web
 
-The website layer of the Mojo registry functions (`docs/design/mojo-mopm.md`, section 2.3): what the Rust crate
-`service/lambda/web` (`mopm_web`) does, written step by step in the order of that page's section 6. Today it holds the
-body of an error answer, written with komira's `json` package.
+The body of the website's error answer in Mojo, as the Rust crate `service/lambda/web` (`mopm_web`) writes it, written
+with komira's `json` package. It is step L0 of `docs/design/mojo-mopm.md` (section 4), a port of the website's
+functions to Mojo that is stopped: the functions stay in Rust. Whether this package stays is a separate decision.
 
 ## The error body
 
