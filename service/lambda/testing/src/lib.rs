@@ -8,6 +8,9 @@
 //!
 //! The fakes of outside services are servers on loopback: `fake_dynamo` (DynamoDB), `fake_http` (any HTTP service,
 //! scripted), and on it `fake_github` (the OAuth web flow and `GET /user`) and `fake_e2b` (E2B's create call).
+//!
+//! [`tls_front`] is the TLS side of the functions' end-to-end tests: the executable `tls_front` puts the test-only
+//! certificate for 127.0.0.1 in front of a Zig test's plain loopback server.
 
 pub mod auth_cases;
 pub mod env;
@@ -26,6 +29,7 @@ pub mod records;
 pub mod scripted_http;
 pub mod seed;
 pub mod store_cases;
+pub mod tls_front;
 pub mod web_login_cases;
 
 #[cfg(test)]

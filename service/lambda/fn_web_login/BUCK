@@ -5,7 +5,8 @@
 #   :release           the release profile's library and executable (cargo_package's step)
 #   :release_exe       the executable `web_login` alone, stored as `bootstrap` in the zip
 #   :test              the unit tests of the library, and tests/process.rs, which runs the executable against fakes on loopback
-#   :e2e_test          runs the release executable against a fake Lambda runtime API, DynamoDB and Secrets Manager (e2e_test.zig)
+#   :e2e_test          runs the release executable against a fake Lambda runtime API, DynamoDB, Secrets Manager and GitHub
+#                      (e2e_test.zig); GitHub's calls reach it through mopm_testing's TLS front
 #   :zip               the deployment package; not built unless :test and :e2e_test passed on that binary
 #
 # Nothing deploys it from here: the stack takes the zip (service/infra/stacks, `rustZipDir`) and the promote workflow builds it.
@@ -34,7 +35,10 @@ release_exe(
 zig_test(  # buck-only: no build.zig counterpart; it runs the Rust executable of :release_exe
     name = "e2e_test",
     src = "e2e_test.zig",
-    env_tools = {"BOOTSTRAP": ":release_exe"},
+    env_tools = {
+        "BOOTSTRAP": ":release_exe",
+        "TLS_FRONT": "//service/lambda/testing:tls_front",
+    },
     busybox = "buildrules//rules/pins:busybox",
     exec_compatible_with = LINUX_X86_64,
     zig = "buildrules//rules/pins:zig",
