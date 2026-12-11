@@ -1,8 +1,10 @@
 load("@buildrules//rules:platforms.bzl", "buildrules_execution_platforms")
 
-# One platform that is linux x86_64 for both rule sets: buildrules' constraints (zig, node, rust
-# rules) and the prelude's, which komira's Mojo toolchain and AWS-LC (kept on komira) use. It is the target
-# platform of every cell (.buckconfig [parser]) and the configuration of the execution platform.
+# One platform that is linux x86_64 for both rule sets: buildrules' constraints (its zig, node, rust and
+# cxx rules, AWS-LC included) and the prelude's, which the Mojo compiler of the end-to-end tests requires
+# (komira//tools/build/toolchains:mojo_compiler, whose exec_compatible_with names them) and the prelude's own
+# rules select on (os_lookup). It is the target platform of every cell (.buckconfig [parser]) and the
+# configuration of the execution platform.
 platform(
     name = "linux_x86_64",
     constraint_values = [
