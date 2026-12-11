@@ -1,7 +1,7 @@
 # fn_tutorial_sandbox: the tutorial-sandbox Lambda (POST /api/v2/tutorial/sandbox). Built from Cargo.toml by buildrules'
 # cargo_package: the library (all the logic), the executable (`:release`, `src/main.rs` only forwards to the library) and
-# the tests. `:e2e_test` runs the release executable against one loopback server that plays both the Lambda runtime API
-# and the AWS endpoint; `:zip` is the deployment package, not built unless `:test` and `:e2e_test` passed. See README.md.
+# the tests. `:e2e_test` runs the release executable against one loopback server that plays the Lambda runtime API, the
+# AWS endpoint and E2B (reached through mopm_testing's TLS front); `:zip` is the deployment package, not built unless `:test` and `:e2e_test` passed. See README.md.
 #
 # The tests read the website's contract examples (tests/contract/api-v2/tutorial-sandbox.json), the stack's
 # `stage_settings` item (mopm_web's tests/fixtures/stage_settings_item.json; the tests' own item is it with test values set over
@@ -33,9 +33,13 @@ export_file(
 zig_test(
     name = "e2e_test",
     src = "e2e_test.zig",
-    # The test CA the binary is given as its roots (SSL_CERT_FILE): the farm's workers have none.
+    # The test CA the binary is given as its roots (SSL_CERT_FILE): the farm's workers have none. It issued the certificate
+    # of mopm_testing's TLS front, through which the binary's E2B call reaches the test's stand-in.
     imports = ["tests/fixtures/e2e_root.pem"],
-    env_tools = {"BOOTSTRAP": ":release"},
+    env_tools = {
+        "BOOTSTRAP": ":release",
+        "TLS_FRONT": "//service/lambda/testing:tls_front",
+    },
     busybox = "buildrules//rules/pins:busybox",
     exec_compatible_with = LINUX_X86_64,
     zig = "buildrules//rules/pins:zig",
