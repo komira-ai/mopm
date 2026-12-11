@@ -26,10 +26,12 @@
 //! its flags, or one that does not start (missing symbol, wrong glibc, no roots).
 //!
 //! The build gives it the executables in $BOOTSTRAP and $TLS_FRONT. No network but loopback, port 0. No
-//! clock decides the outcome: the test waits for a progress event (the last response, a failure, or the
-//! child's stdout reaching end of file), then kills the child. The 201's `expires_at` is the function's
-//! own clock reading plus the stage's 1800 s; it is held between this test's reading before it handed
-//! the event over and its reading when E2B's request arrived, an order of events, not a time limit.
+//! timeout or elapsed time decides the outcome: the test waits for a progress event (the last response, a
+//! failure, or the child's stdout reaching end of file), then kills the child. The one wall-clock value is
+//! the 201's `expires_at`, the function's own reading plus the stage's 1800 s: the test holds it between
+//! its reading before it handed the event over and its reading when E2B's request arrived, plus 1800 s,
+//! an order of events, not a time limit. That check assumes the wall clock does not step backwards
+//! between the two readings.
 
 const std = @import("std");
 

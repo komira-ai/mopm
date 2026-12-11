@@ -1,7 +1,8 @@
 # fn_tutorial_sandbox: the tutorial-sandbox Lambda (POST /api/v2/tutorial/sandbox). Built from Cargo.toml by buildrules'
 # cargo_package: the library (all the logic), the executable (`:release`, `src/main.rs` only forwards to the library) and
 # the tests. `:e2e_test` runs the release executable against one loopback server that plays the Lambda runtime API, the
-# AWS endpoint and E2B (reached through mopm_testing's TLS front); `:zip` is the deployment package, not built unless `:test` and `:e2e_test` passed. See README.md.
+# AWS endpoint and E2B (reached through mopm_testing's TLS front); `:zip` is the deployment package, not built unless
+# `:test` and `:e2e_test` passed. See README.md.
 #
 # The tests read the website's contract examples (tests/contract/api-v2/tutorial-sandbox.json), the stack's
 # `stage_settings` item (mopm_web's tests/fixtures/stage_settings_item.json; the tests' own item is it with test values set over

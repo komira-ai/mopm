@@ -98,7 +98,7 @@ are for the tests:
 - `--aws-endpoint-url <url>` points the DynamoDB and Secrets Manager clients at one endpoint.
 - `--e2b-api-url https://<host>[:<port>]` points E2B's create call at one origin: only `e2e_test.zig` passes it, to reach its E2B
   stand-in on loopback. The HTTPS client still checks that origin's certificate against the system's roots. A value that is not
-  `https://` and a host with an optional port, with nothing after them, fails the start by name.
+  `https://` followed by a host and an optional port, with nothing after them, fails the start by name.
 
 Any other argument, a flag without a value, or a flag twice fails the start, by name, before anything is read.
 
