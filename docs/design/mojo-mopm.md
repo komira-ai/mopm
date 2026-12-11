@@ -211,7 +211,7 @@ letter) and the mopm packages (from 2.3). The workspace has 17,170 production li
 
 | Modules | Lines | Disp. | Goes to | Notes and evidence |
 |---|---:|---|---|---|
-| The flow: `start`, `callback`, `login`, `outcome` | 441 | d | `mopm_fn_web_login`; `crypto`, `encoding` | PKCE S256, three 32-byte randoms, the `web_logins` row by `sha256(txn)`, single-use consume, constant-time state compare (`callback.rs:122-126`), the 2FA rule, the user, namespace and session rows "as the device login does" (`tests/fixtures/device_login_rows.json`, held by the TypeScript test too). `login.rs` and `outcome.rs` are read as data by the site's tests (step L1). |
+| The flow: `start`, `callback`, `login`, `outcome` | 441 | d | `mopm_fn_web_login`; `crypto`, `encoding` | PKCE S256, three 32-byte randoms, the `web_logins` row by `sha256(txn)`, single-use consume, constant-time state compare (`callback.rs:122-126`), the 2FA rule, the user, namespace and session rows "as the device login does" (`tests/fixtures/device_login_rows.json`, held by the TypeScript test too). `login.rs` and `outcome.rs` embed `login.json` and `outcome.json`, which the site's tests read (step L1). |
 | GitHub: `github`, `oauth` | 286 | d | `mopm_fn_web_login`; `http_client` (b), `encoding` (b: K64), `json` | `POST /login/oauth/access_token`, `GET /user`, 8 s each, `User-Agent: mopm-registry`; the OAuth secret's Debug redacts the client secret, and the Mojo type has no way to print it. |
 | `handler` | 128 | d | `mopm_fn_web_login`; `mopm_web` | The edge check first, then the route; one log line per request with `message, request_id, outcome, reason, github_id`. |
 | `runtime`, `main`, `lib` | 253 | a | `app_entry`, `aws_lambda_http` (b), `aws_core`, `crypto` | Its own `DynamoConfigTable` and `SystemClock` copies (`runtime.rs:39-100`) collapse into the shared ones. `OsRng` panics when the OS has no entropy (`runtime.rs:54-64`); in Mojo that is a named start or request failure. |
@@ -220,7 +220,7 @@ letter) and the mopm packages (from 2.3). The workspace has 17,170 production li
 
 | Modules | Lines | Disp. | Goes to | Notes and evidence |
 |---|---:|---|---|---|
-| `handler`, `key`, `log` | 309 | d | `mopm_fn_tutorial_sandbox`; `mopm_web` | The order of checks (`handler.rs:156-176`); 201 with keys in the order `access_token, domain, envd_version, expires_at, sandbox_id`; 503 `tutorial_unavailable` with `retry-after: 30`. The key cache does not keep a failed read (`key.rs:36-40`), so a key written later works without a deploy; with one invocation at a time it is a plain field (section 3). `log.rs` is read as data by the site's tests (step L1). |
+| `handler`, `key`, `log` | 309 | d | `mopm_fn_tutorial_sandbox`; `mopm_web` | The order of checks (`handler.rs:156-176`); 201 with keys in the order `access_token, domain, envd_version, expires_at, sandbox_id`; 503 `tutorial_unavailable` with `retry-after: 30`. The key cache does not keep a failed read (`key.rs:36-40`), so a key written later works without a deploy; with one invocation at a time it is a plain field (section 3). `log.rs` embeds `log.json`, which the site's tests read (step L1). |
 | `start`, `args` | 261 | d | `mopm_fn_tutorial_sandbox`; `aws_core` (a: static credentials, `max_attempts = 1`) | Builds its AWS clients from the `AWS_*` variables with retries off and the optional `--aws-endpoint-url` (`start.rs:75-161`). |
 | `lib`, `main`, `clock` | 95 | a | `app_entry`, `aws_lambda_http` (b), `clock` (b) | |
 | `e2b` (`lib.rs`) | 262 | d | `mopm_fn_tutorial_sandbox`; `http_client` (b), `json`, `datetime` | One call, `POST /v2/sandboxes`, 8 s; the seven `Unavailable` variants become nine reason words of the log (`handler.rs:73-93`), so they move with the function (Decision D12). |
@@ -229,8 +229,8 @@ letter) and the mopm packages (from 2.3). The workspace has 17,170 production li
 
 | Modules | Lines | Disp. | Goes to | Notes and evidence |
 |---|---:|---|---|---|
-| Alarms: `alarm`, `episodes` | 339 | d | `mopm_fn_notifier`; `aws_dynamodb` | Eight alarms with fixed text; `StateChangeTime` is CloudWatch's form with an offset written `+0000` (`alarm.rs:157-159`), which RFC 3339 does not allow, so its parser stays here. The episode row is a conditional put, a consistent read and a conditional update (`episodes.rs:57-132`). `alarm.rs` is read as data by the stack's test (step L1). |
-| Account notices: `account`, `recipients` | 331 | d | `mopm_fn_notifier`; `aws_dynamodb` | Three kinds with fixed text; owners by a consistent, paged `Query` of `namespace_members`; people in account order. `account.rs` is read as data by the stack's test (step L1). |
+| Alarms: `alarm`, `episodes` | 339 | d | `mopm_fn_notifier`; `aws_dynamodb` | Eight alarms with fixed text; `StateChangeTime` is CloudWatch's form with an offset written `+0000` (`alarm.rs:157-159`), which RFC 3339 does not allow, so its parser stays here. The episode row is a conditional put, a consistent read and a conditional update (`episodes.rs:57-132`). `alarm.rs` embeds `alarm.json`, which the stack's test reads (step L1). |
+| Account notices: `account`, `recipients` | 331 | d | `mopm_fn_notifier`; `aws_dynamodb` | Three kinds with fixed text; owners by a consistent, paged `Query` of `namespace_members`; people in account order. `account.rs` embeds `account.json`, which the stack's test reads (step L1). |
 | The login service: `credential`, `tokens`, `publish`, `call` | 417 | d | `mopm_fn_notifier`; `crypto` (a), `http_client` (b), `json` | The ES256 app credential from a 32-byte scalar (`kid` is base64url of SHA-256 of `x‖y`), service tokens cached while 60 s remain, one resend after a 401; a 4xx dead-letters, anything else retries. |
 | `handler`, `dead_letters` | 322 | d | `mopm_fn_notifier`; `aws_lambda_http` (b: K63), `aws_sqs` (b: K62) | A record that must be retried fails the whole event after the others were handled (`handler.rs:139-165`). |
 | `startup`, `runtime`, `main`, `lib`, `clock` | 252 | a | `app_entry` (`run`), `aws_lambda_http` (b), `aws_core`, `aws_secretsmanager` | A stage without the `central` settings makes one read and no other call (`tests/runtime_test.rs`, `e2e_test.zig`). |
@@ -423,11 +423,14 @@ or the step adds it.
 | The log lines: keys and their order | `fn_tutorial_sandbox/src/log.rs`, `fn_web_login/src/handler.rs`, `fn_web_session/src/handler.rs`, `fn_notifier/src/handler.rs` | tests that compare whole lines by equality; the site's `docs-stores.test.ts` reads the reason words |
 | The zip and its `sums` | `tools/lambda/zip_pack.zig`, `zip_bundle.zig` | `zip_check.zig`; `deploy.yml`'s `check-zips` and `check-deployed` |
 
-**Rust sources read as data.** Six Rust files are exported to TypeScript tests and read there for their constants:
-`fn_web_login/src/login.rs`, `github.rs` and `outcome.rs` and `fn_tutorial_sandbox/src/log.rs` by the site's tests,
-`fn_notifier/src/alarm.rs` and `account.rs` by the stack's test (`export_file` in each `BUCK`). A Mojo source would break
-those tests. Step L1, before any port, moves those constants to JSON files beside the code, which the Rust embeds and the
-TypeScript tests read; the Mojo embeds the same files (Decision D11).
+**Constants the TypeScript tests read.** Six Rust files were exported to TypeScript tests and read there for their
+constants: `fn_web_login/src/login.rs`, `github.rs` and `outcome.rs` and `fn_tutorial_sandbox/src/log.rs` by the site's
+tests, `fn_notifier/src/alarm.rs` and `account.rs` by the stack's test. A Mojo source would have broken those tests. Step
+L1 moved those constants to JSON files beside the code (`login.json`, `github.json`, `outcome.json`, `log.json`,
+`alarm.json`, `account.json`, exported by `export_file` in each `BUCK`): the Rust embeds them in `const` items through
+`mopm_web::embedded`, the TypeScript tests read them, and the Mojo embeds the same files (Decision D11). The site's
+`docs-stores.test.ts` still reads three Rust sources of the libraries (`core/src/token.rs`, `web/src/cookie.rs`,
+`web/src/session.rs`); their constants move the same way in the steps that port those libraries (L2, L5).
 
 ### 5.2 Refusals, not silence
 
