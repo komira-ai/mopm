@@ -211,3 +211,46 @@ async fn the_executable_starts_serves_one_start_event_and_posts_the_redirect_to_
     assert_eq!(ours[0]["span"]["requestId"], "req-1");
     assert!(!stdout.contains("process-test-secret") && !stderr.contains("process-test-secret"));
 }
+
+#[tokio::test]
+async fn the_executable_refuses_a_command_line_it_does_not_take_before_it_calls_anything() {
+    // Every call is answered 404: none should come, as the command line is read first.
+    let server = FakeHttp::with_handler(|_| Answer::Reply(Reply::new(404)));
+    let port = server.endpoint().rsplit(':').next().unwrap().to_string();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_web_login"));
+    child
+        .arg("--github-origin")
+        .arg("http://127.0.0.1:1")
+        .env_clear()
+        .env("AWS_LAMBDA_FUNCTION_NAME", "mopm-e2e-web-login")
+        .env("AWS_LAMBDA_RUNTIME_API", format!("127.0.0.1:{port}"))
+        .env("AWS_ENDPOINT_URL", server.endpoint())
+        .env("AWS_REGION", "us-east-1")
+        .env("AWS_ACCESS_KEY_ID", "AKIDPROCESSTEST")
+        .env("AWS_SECRET_ACCESS_KEY", "process-test-secret-key")
+        .env("AWS_CONFIG_FILE", "tests/fixtures/absent-config")
+        .env(
+            "AWS_SHARED_CREDENTIALS_FILE",
+            "tests/fixtures/absent-credentials",
+        )
+        .env("AWS_EC2_METADATA_DISABLED", "true")
+        .env("HOME", "tests/fixtures/absent-home")
+        .env("SSL_CERT_FILE", "tests/fixtures/ca.pem")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    if let Some(profile) = std::env::var_os("LLVM_PROFILE_FILE") {
+        child.env("LLVM_PROFILE_FILE", profile);
+    }
+    let output = tokio::task::spawn_blocking(move || child.output())
+        .await
+        .expect("the wait finished")
+        .expect("the executable runs");
+
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8_lossy(&output.stderr),
+        "Error: the command line: --github-origin \"http://127.0.0.1:1\" is not an https origin (https://, a host and an optional port, nothing after them)\n"
+    );
+    assert!(output.stdout.is_empty());
+    assert!(server.requests().is_empty(), "{:?}", server.requests());
+}

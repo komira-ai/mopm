@@ -1,4 +1,6 @@
-Test-only certificates and keys for `tests/http.rs` and `tests/native_roots.rs`. Nothing outside those tests trusts or uses them.
+Test-only certificates and keys for `tests/http.rs` and `tests/native_roots.rs`, and for the TLS front of the functions' end-to-end
+tests (`mopm_testing`'s `tls_front`, which serves with `leaf.der` and `leaf_key.der`; each `e2e_test.zig` gives its program `ca.pem`
+as the system's roots). Nothing outside those tests trusts or uses them.
 All are EC P-256 and valid for 100 years.
 
 | file | what |

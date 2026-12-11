@@ -24,6 +24,27 @@ export_file(
     visibility = ["//service/api:"],
 )
 
+# The test CA and its certificate for 127.0.0.1 (tests/fixtures/README.md): mopm_testing's TLS front (src/tls_front.rs) serves
+# with the certificate and its key, and its tests trust the CA.
+export_file(
+    name = "ca.der",
+    src = "tests/fixtures/ca.der",
+    mode = "reference",
+    visibility = ["//service/lambda/testing:"],
+)
+export_file(
+    name = "leaf.der",
+    src = "tests/fixtures/leaf.der",
+    mode = "reference",
+    visibility = ["//service/lambda/testing:"],
+)
+export_file(
+    name = "leaf_key.der",
+    src = "tests/fixtures/leaf_key.der",
+    mode = "reference",
+    visibility = ["//service/lambda/testing:"],
+)
+
 # This package's files, for //:hygiene (a package boundary hides them from the root package's glob).
 filegroup(
     name = "lint_files",
