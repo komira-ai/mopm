@@ -1,20 +1,20 @@
 # mopm in Mojo (superseded): the inventory of the website's Rust functions
 
-Status: **superseded; the port this page planned is stopped.** The four functions of the website, `web-session`,
-`web-login`, `tutorial-sandbox` and `notifier`, stay in Rust: the Rust crates, the Cargo workspace (`Cargo.toml`) and the
-function zips stay, and the `mopm` command line stays Zig. Only the inventory on this page is still accurate: what the
-Rust functions do ("The inventory", section 2.2, section 3.1), their external contracts (sections 1.1 and 5.1) and
-their tests (section 5.3), with the appendix that says how the numbers were measured. "The inventory", section 2.2 and
-the appendix are kept as they were written; sections 1.1, 5.1 and 5.3 are kept less the sentences that only planned the
-port. Where kept text speaks of the port (a Mojo home, a disposition, "the port of this page" and its line count, what
-the Mojo would do), or cites a step (K or L), a decision (D) or an open question, that belongs to the stopped port and
-no longer applies; where the Rust that no function reaches goes is not decided by this page. Section 4 keeps what step
-L0 built. Every other section is one line saying it no longer applies. The page is kept, with its section numbers,
-because other pages link to it.
+Status: **superseded; the port this page planned is stopped, and no part of mopm is written in Mojo.** The four functions
+of the website, `web-session`, `web-login`, `tutorial-sandbox` and `notifier`, stay in Rust: the Rust crates, the Cargo
+workspace (`Cargo.toml`) and the function zips stay, and the `mopm` command line stays Zig. The registry API
+(`service/api`) stays TypeScript; [mojo-registry-api.md](mojo-registry-api.md) is superseded too. Only the inventory on
+this page is still accurate: what the Rust functions do ("The inventory", section 2.2, section 3.1), their external
+contracts (sections 1.1 and 5.1) and their tests (section 5.3), with the appendix that says how the numbers were
+measured. "The inventory", section 2.2 and the appendix are kept as they were written; sections 1.1, 5.1 and 5.3 are
+kept less the sentences that only planned the port. Where kept text speaks of the port (a Mojo home, a disposition, "the
+port of this page" and its line count, what the Mojo would do), or cites a step (K or L), a decision (D) or an open
+question, that belongs to the stopped port and no longer applies. Every other section is one line saying it no longer
+applies. The page is kept, with its section numbers, because other pages link to it.
 
-What exists today from the port is step L0: the Mojo toolchain in `toolchains/BUCK` and the package
-`service/mojo/mopm_web` (section 4). Whether they stay is a separate decision. Whether the registry API
-(`service/api`, TypeScript) moves to Mojo is not decided: [mojo-registry-api.md](mojo-registry-api.md) is a proposal.
+Step L0 of the port (a Mojo package, `service/mojo/mopm_web`, and komira's Mojo toolchain in `toolchains/BUCK`) is
+removed. The komira cell stays: it supplies the Mojo compiler of the end-to-end tests, since mopm builds Mojo packages
+for its users.
 
 ## The inventory
 
@@ -221,24 +221,8 @@ measured on a running function.
 
 ## 4. The build
 
-The port's build plan no longer applies. What step L0 put in this repository is still there: komira is the git external
-cell `komira` (`.buckconfig`), pinned for the Mojo compiler of the end-to-end tests, and the buildrules pin is at the same
-commit as komira's.
-
-**What step L0 settled.** `toolchains/BUCK` calls `komira_toolchains(omit = ["cxx", "proto", "rust"])` beside
-buildrules' `rust_toolchains()` and `cxx_toolchains()`, and `mopm_toolchains` and `mojo_toolchains` with komira's
-`mojo_pins.bzl` and `mopm_pins.bzl` at the pinned commit. `cxx` is omitted too, unlike tierstore's: buildrules'
-`cxx_toolchains()` declares the same three names (`:cxx`, `:cxx_no_default_deps`, `:python_bootstrap`), AWS-LC keeps the
-toolchain it is built with, and komira's Mojo rules take `:cxx` only for a package that links C, which no package here
-does. The buildrules pin holds as tierstore's holds it: the buildrules pin of `.buckconfig` is a descendant of the one
-komira's `.buckconfig` names at the pinned commit, with the same `rules/mojo` and `rules/mopm` (`git diff <komira's>
-<mopm's> -- rules/mojo rules/mopm` is empty), and buildrules is one cell, so the root's pin is the one read. The
-package is `service/mojo/mopm_web`, which holds the body of an error answer (`envelope.rs`'s).
-
-The Cargo workspace and the Mojo package build side by side in the one Buck2 graph. A pull request builds and tests on
-Linux x86_64 only (rule B9 of this repository), which is the functions' own platform.
-
-## 5. The formats and the switch
+No longer applies. Step L0, the one step that was built, is removed: no Mojo package and no Mojo toolchain of komira's
+is in this repository. The komira cell (`.buckconfig`) stays, for the Mojo compiler of the end-to-end tests.
 
 The switch no longer applies. Section 5.1 is kept as the list of the functions' formats, and section 5.3 as what their
 tests hold today.
@@ -288,7 +272,7 @@ No longer applies: no function switches.
 
 ## 6. The order of work
 
-No longer applies. Only step L0 was done (section 4).
+No longer applies. Step L0, the only step done, is removed (section 4).
 
 ## 7. Decisions this page makes
 
