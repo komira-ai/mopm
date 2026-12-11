@@ -476,7 +476,10 @@ fn run(script: *const Script) !void {
     const exe = try std.process.getEnvVarOwned(a, "BOOTSTRAP");
 
     const gpa = std.heap.page_allocator;
-    var state = State{
+    // On the heap and never freed: a detached connection thread (the held `next` poll) may still touch it after this
+    // run returns, and the next test's frame must not be what it touches.
+    const state = try gpa.create(State);
+    state.* = State{
         .gpa = gpa,
         .script = script,
         .paths = std.ArrayList([]u8).init(gpa),
@@ -491,7 +494,7 @@ fn run(script: *const Script) !void {
         server.deinit();
     }
     const port = server.listen_address.getPort();
-    const accept = try std.Thread.spawn(.{}, acceptLoop, .{ &state, &server });
+    const accept = try std.Thread.spawn(.{}, acceptLoop, .{ state, &server });
     accept.detach();
 
     var tmp = std.testing.tmpDir(.{});
@@ -523,7 +526,7 @@ fn run(script: *const Script) !void {
     child.env_map = &env;
     child.stdout_behavior = .Pipe;
     try child.spawn();
-    const watcher = try std.Thread.spawn(.{}, watchChild, .{ &state, child.stdout.? });
+    const watcher = try std.Thread.spawn(.{}, watchChild, .{ state, child.stdout.? });
 
     // Wait for a progress event, not for a clock: the last response post, anything unexpected, or the bootstrap
     // ending. Kill with the pid still unreaped (child.wait reaps it after the join).
