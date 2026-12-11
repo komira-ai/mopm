@@ -1256,7 +1256,11 @@ filegroup(
 filegroup(
     name = "contract_api_v2",
     srcs = {f[len("tests/contract/api-v2/"):]: f for f in glob(["tests/contract/api-v2/*.json"])},
-    visibility = ["//service/api:", "//site:"],
+    visibility = [
+        "//service/api:",
+        "//service/mojo/mopm_web:",
+        "//site:",
+    ],
 )
 
 # ---- What the Rust crates (service/lambda/*) read -----------------------------------

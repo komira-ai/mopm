@@ -1,9 +1,32 @@
-# The `toolchains` cell, both from buildrules: the Rust toolchain of the cargo_unit rules (rust_toolchains: rustc, cargo, clippy, rustfmt,
-# zig as the linker, busybox, all sha256-pinned) and the hermetic C/C++ toolchain on the pinned zig (cxx), which AWS-LC is built
-# with. No komira toolchain remains.
+# The `toolchains` cell. From buildrules: the Rust toolchain of the cargo_unit rules (rust_toolchains: rustc, cargo, clippy,
+# rustfmt, zig as the linker, busybox, all sha256-pinned) and the hermetic C/C++ toolchain on the pinned zig (cxx), which AWS-LC
+# is built with. From komira, for the Mojo packages under service/mojo/ (docs/design/mojo-mopm.md, section 4): komira's Mojo
+# toolchain (`:mojo`, which komira's mojo_library takes), and the pinned mopm and the Mojo toolchain its unit graph names, which a
+# komira library built with buildrules' `mojo_package` (komira//src/json:json) looks up here.
 load("@buildrules//rules/cxx:toolchain.bzl", "cxx_toolchains")
+load("@buildrules//rules/mojo:toolchain.bzl", "mojo_toolchains")
+load("@buildrules//rules/mopm:toolchain.bzl", "mopm_toolchains")
 load("@buildrules//rules/rust:toolchain.bzl", "rust_toolchains")
+load("@komira//tools/build/toolchains:defs.bzl", "komira_toolchains")
+load(":mojo_pins.bzl", "MOJO_TOOLCHAINS")
+load(":mopm_pins.bzl", "EXTRA_MOPM_VERSIONS")
 
 rust_toolchains()
 
 cxx_toolchains()
+
+# komira's Mojo toolchain only. Not its `:cxx`, `:cxx_no_default_deps` and `:python_bootstrap`: buildrules' cxx_toolchains above
+# declares the same three names, and AWS-LC keeps the toolchain it is built with (no Mojo package here links C, so none needs
+# komira's). Not its `:rust`: buildrules' above is the one the Cargo workspace builds with. Not its Mojo proto toolchain, whose
+# plugin is built with komira's own `:rust`; no package here generates Mojo from a `.proto`.
+komira_toolchains(omit = [
+    "cxx",
+    "proto",
+    "rust",
+])
+
+# mojo_pins.bzl and mopm_pins.bzl are komira's (tools/build/cells/toolchains/) at the commit .buckconfig pins, written by
+# `buildrules mojo sync`; do not edit. A bump of that pin copies them again.
+mopm_toolchains(extra = EXTRA_MOPM_VERSIONS)
+
+mojo_toolchains(MOJO_TOOLCHAINS)

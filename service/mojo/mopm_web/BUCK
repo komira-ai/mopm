@@ -1,0 +1,28 @@
+load("@komira//tools/build/mojo:defs.bzl", "mojo_library")
+
+# The website layer of the Mojo registry functions (docs/design/mojo-mopm.md, section 2.3), on komira's `json`. It is
+# written step by step in the order of that page's section 6; today it holds the body of an error answer
+# (mopm_web/envelope.mojo), the bytes service/lambda/web/src/envelope.rs writes.
+#
+# `buck2 build //service/mojo/mopm_web:mopm_web` runs every test of `test_srcs` and the examples of README.md, and
+# makes the package only once they all pass.
+mojo_library(
+    name = "mopm_web",
+    srcs = glob(["mopm_web/*.mojo"]),
+    # Nothing publishes this package: it is built into the functions of this repository.
+    conda = False,
+    deps = ["komira//src/json:json"],
+    test_data = {
+        # The website's contract examples (the files the Rust crate's contract tests read), at their path in the
+        # repository: both builds are held to the same error bodies.
+        "tests/test_envelope_contract.mojo": {
+            "tests/contract/api-v2": "//:contract_api_v2",
+        },
+    },
+    test_srcs = [
+        "tests/test_envelope_contract.mojo",
+        "tests/test_envelope_escaping.mojo",
+        "tests/test_envelope_rust_bodies.mojo",
+    ],
+    visibility = ["PUBLIC"],
+)
