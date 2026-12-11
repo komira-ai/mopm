@@ -6,9 +6,11 @@
 //! is one app, so the stage is not in the key. `sourceRef` is the full CloudWatch name, where a person finds the alarm.
 //!
 //! Title and body are fixed text per alarm: nothing of the message (its reason, its description, a metric's value) is
-//! copied into a notification.
+//! copied into a notification. The table is `alarm.json`, which this module embeds and the stacks' test of the
+//! registration records (service/infra/stacks/test/registration.test.ts) reads.
 
 use jiff::Timestamp;
+use mopm_web::embedded::{same, Json};
 use serde::Deserialize;
 use thiserror::Error;
 
@@ -22,6 +24,21 @@ pub enum Severity {
 }
 
 impl Severity {
+    /// The severity spelled `text`; any other text is refused (a compile error in the `const` tables).
+    pub(crate) const fn read(text: &str) -> Severity {
+        if same(text, "info") {
+            Severity::Info
+        } else if same(text, "warning") {
+            Severity::Warning
+        } else if same(text, "error") {
+            Severity::Error
+        } else if same(text, "critical") {
+            Severity::Critical
+        } else {
+            panic!("a severity that is not info, warning, error or critical")
+        }
+    }
+
     pub fn as_str(self) -> &'static str {
         match self {
             Severity::Info => "info",
@@ -44,65 +61,34 @@ pub struct Alarm {
     pub body: &'static str,
 }
 
-/// The eight alarms, in the order of section 4.1's table.
-pub const ALARMS: [Alarm; 8] = [
+const TABLE: Json = Json::new(include_bytes!("alarm.json")).get("alarms");
+
+/// The alarm of row `i` of `alarm.json`.
+const fn row(i: usize) -> Alarm {
+    let a = TABLE.at(i);
     Alarm {
-        name: "native-mirror-failed",
-        kind: "native_mirror_failed",
-        severity: Severity::Error,
-        title: "The native mirror failed",
-        body: "The native mirror failed at least once in its 6-hour period. It clears after a period with no errors.",
-    },
-    Alarm {
-        name: "validate-dlq-depth",
-        kind: "dead_letters",
-        severity: Severity::Error,
-        title: "A validate message is in the dead-letter queue",
-        body: "A message of the validate queue failed 3 times and sits in its dead-letter queue. It clears when the queue is redriven or emptied.",
-    },
-    Alarm {
-        name: "index-dlq-depth",
-        kind: "dead_letters",
-        severity: Severity::Error,
-        title: "An index message is in the dead-letter queue",
-        body: "A message of the index queue failed 3 times and sits in its dead-letter queue. It clears when the queue is redriven or emptied.",
-    },
-    Alarm {
-        name: "group-dlq-depth",
-        kind: "dead_letters",
-        severity: Severity::Error,
-        title: "A group message is in the dead-letter queue",
-        body: "A message of the group queue failed 3 times and sits in its dead-letter queue. It clears when the queue is redriven or emptied.",
-    },
-    Alarm {
-        name: "group-invariant",
-        kind: "group_invariant",
-        severity: Severity::Critical,
-        title: "A committed group has a member a reader cannot account for",
-        body: "A reader found a committed group with a member it cannot account for. It clears after a period with no such reading.",
-    },
-    Alarm {
-        name: "group-pending-rows",
-        kind: "group_pending_rows",
-        severity: Severity::Warning,
-        title: "A package holds 100 or more pending version rows",
-        body: "A package holds 100 or more pending version rows. It clears when the maximum drops below 100.",
-    },
-    Alarm {
-        name: "group-oldest-active",
-        kind: "group_stalled",
-        severity: Severity::Warning,
-        title: "A group shows no sign of life",
-        body: "A validating or committed group has shown no sign of life for 30 minutes. It clears when the age drops below 30 minutes.",
-    },
-    Alarm {
-        name: "group-stalled",
-        kind: "group_stalled",
-        severity: Severity::Error,
-        title: "The sweeper gave up resending a group",
-        body: "The sweeper gave up resending a group, and a person decides what happens to it. It clears when the group is ended or left.",
-    },
-];
+        name: a.get("name").as_str(),
+        kind: a.get("kind").as_str(),
+        severity: Severity::read(a.get("severity").as_str()),
+        title: a.get("title").as_str(),
+        body: a.get("body").as_str(),
+    }
+}
+
+/// The eight alarms of `alarm.json`, in the order of section 4.1's table.
+pub const ALARMS: [Alarm; 8] = {
+    assert!(TABLE.count() == 8, "alarm.json: not eight alarms");
+    [
+        row(0),
+        row(1),
+        row(2),
+        row(3),
+        row(4),
+        row(5),
+        row(6),
+        row(7),
+    ]
+};
 
 /// The alarm named `name` (without `mopm-<stage>-`), if it is one of the eight.
 pub fn alarm(name: &str) -> Option<&'static Alarm> {

@@ -1,0 +1,22 @@
+{
+  "kinds": [
+    {
+      "name": "namespace_member_added",
+      "severity": "info",
+      "title": "A member was added to a namespace",
+      "body": "An owner of a mopm organization namespace added a member to it. You are that member or another owner of the namespace."
+    },
+    {
+      "name": "namespace_member_removed",
+      "severity": "info",
+      "title": "A member was removed from a namespace",
+      "body": "An owner of a mopm organization namespace removed a member from it. You are that member or another owner of the namespace."
+    },
+    {
+      "name": "api_token_created",
+      "severity": "info",
+      "title": "An API token was created for your account",
+      "body": "A new mopm API token was created for your account. If you did not create it, revoke it."
+    }
+  ]
+}

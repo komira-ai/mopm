@@ -1,0 +1,8 @@
+{
+  "failure_codes": {
+    "AccessDenied": "access_denied",
+    "TwoFactorRequired": "two_factor_required",
+    "LoginExpired": "login_expired",
+    "Unavailable": "unavailable"
+  }
+}

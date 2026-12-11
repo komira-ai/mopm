@@ -22,7 +22,7 @@ dead letter and makes no HTTPS call. The alarms themselves are unchanged in Clou
 | `group-stalled` | `group_stalled` | error |
 
 A publish is `POST {central_notifications_url}/v1/notifications` with `kind`, `severity`, a fixed `title` and `body` per alarm
-(`src/alarm.rs`; nothing of the alarm's message is copied), `sourceRef` the alarm's CloudWatch name, `dedupeKey`
+(`src/alarm.json`, which `src/alarm.rs` embeds; nothing of the alarm's message is copied), `sourceRef` the alarm's CloudWatch name, `dedupeKey`
 `<kind>:<alarm>:<episode>` (`<alarm>` without `mopm-<stage>-`, `<episode>` the time of the `ALARM` transition in microseconds) and
 `resolve`. No `link`, no `recipients`.
 
@@ -35,7 +35,7 @@ A publish is `POST {central_notifications_url}/v1/notifications` with `kind`, `s
 ## Account events
 
 The queue is a standard SQS queue taken by an event source mapping with batch size 1, so a failed invocation fails one message. A
-record with `eventSource` `aws:sqs` and a string `body` is one account event, a JSON object (`src/account.rs`); a record with an `Sns`
+record with `eventSource` `aws:sqs` and a string `body` is one account event, a JSON object (`src/account.rs`, its kinds and their text in `src/account.json`); a record with an `Sns`
 member is an alarm; any other record goes to the dead-letter queue at once. Members the function does not read are ignored.
 
 | `kind` | message members | title | `sourceRef` | `dedupeKey` |

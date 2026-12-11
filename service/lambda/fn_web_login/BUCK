@@ -74,24 +74,25 @@ filegroup(
     visibility = ["//:"],
 )
 
-# The constants docs/what-mopm-stores.md states (site/test/docs-stores.test.ts reads them).
+# The constants docs/what-mopm-stores.md states, which login.rs and github.rs embed (site/test/docs-stores.test.ts reads them).
 export_file(
-    name = "site_login.rs",
-    src = "src/login.rs",
+    name = "login.json",
+    src = "src/login.json",
     mode = "reference",
     visibility = ["//site:"],
 )
 export_file(
-    name = "site_github.rs",
-    src = "src/github.rs",
+    name = "github.json",
+    src = "src/github.json",
     mode = "reference",
     visibility = ["//site:"],
 )
 
-# The codes a refused sign-in is sent back with, which the site's banner explains (site/test/account.test.ts reads them).
+# The codes a refused sign-in is sent back with, which outcome.rs embeds and the site's banner explains
+# (site/test/account.test.ts reads them).
 export_file(
-    name = "site_outcome.rs",
-    src = "src/outcome.rs",
+    name = "outcome.json",
+    src = "src/outcome.json",
     mode = "reference",
     visibility = ["//site:"],
 )

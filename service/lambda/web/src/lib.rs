@@ -7,6 +7,8 @@
 //! * [`apigw`]: the adapter from and to API Gateway's HTTP API event (payload format 2.0);
 //! * [`cookie`]: reading `__Host-mopm_session` and `__Host-mopm_login`, and their `Set-Cookie` forms;
 //! * [`edge`]: the `x-mopm-edge` check every request passes first;
+//! * [`embedded`]: the JSON files a function embeds and reads in `const` items (`login.json`, `log.json`, `alarm.json`,
+//!   ...), which the TypeScript tests read too;
 //! * [`csrf`]: the checks of a cookie-authenticated `POST`;
 //! * [`session`]: [`SessionAuth`], the session a cookie names;
 //! * [`envelope`]: the website routes' errors and their `{"error": {...}}` answer;
@@ -16,6 +18,7 @@ pub mod apigw;
 pub mod cookie;
 pub mod csrf;
 pub mod edge;
+pub mod embedded;
 pub mod envelope;
 pub mod request;
 pub mod response;

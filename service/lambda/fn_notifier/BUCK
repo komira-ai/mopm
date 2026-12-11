@@ -55,18 +55,19 @@ export_file(
     visibility = ["//service/infra/stacks:"],
 )
 
-# The table of the account notice kinds and the table of the alarms and their kinds: the stacks' test of the
-# registration records (service/infra/stacks/test/registration.test.ts) holds each record's kinds to the kinds it publishes.
+# The table of the account notice kinds and the table of the alarms and their kinds, which account.rs and alarm.rs embed: the
+# stacks' test of the registration records (service/infra/stacks/test/registration.test.ts) holds each record's kinds to the
+# kinds it publishes.
 export_file(
-    name = "account.rs",
-    src = "src/account.rs",
+    name = "account.json",
+    src = "src/account.json",
     mode = "reference",
     visibility = ["//service/infra/stacks:"],
 )
 
 export_file(
-    name = "alarm.rs",
-    src = "src/alarm.rs",
+    name = "alarm.json",
+    src = "src/alarm.json",
     mode = "reference",
     visibility = ["//service/infra/stacks:"],
 )

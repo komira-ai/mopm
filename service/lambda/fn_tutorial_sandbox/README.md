@@ -9,7 +9,8 @@ signed-in browser a sandbox on E2B and what it needs to reach it. A Rust functio
 | `src/handler.rs` | `Function`: the checks in order, the E2B call, the answer and its log line; the API Gateway adapter |
 | `src/start.rs` | the cold start: stage, settings, edge secret, E2B key; the two AWS clients |
 | `src/key.rs` | the E2B key: read at the cold start, kept once it is there, read again until then |
-| `src/log.rs` | the four log lines |
+| `src/log.rs` | the four log lines, written from `src/log.json` |
+| `src/log.json` | the lines' event, outcomes and keys in order, embedded at compile time; the site's `docs-stores.test.ts` reads it |
 | `src/args.rs` | the command line (one flag) |
 | `src/clock.rs` | the system's time, shared |
 | `tests/fixtures/grants.json` | what the function's role may call, as the fake DynamoDB's grants; the stack's jest test holds the role to it |

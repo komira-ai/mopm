@@ -25,4 +25,6 @@ pub use login::WebLogin;
 pub use runtime::{cold_start, run, App, RunError, StartupError};
 
 #[cfg(test)]
+mod json_files_tests;
+#[cfg(test)]
 mod test_support;

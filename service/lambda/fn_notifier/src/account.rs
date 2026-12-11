@@ -10,8 +10,10 @@
 //!
 //! `member`, `actor` and `github_id` are GitHub account ids. Members the notifier does not read are ignored. Title and
 //! body are fixed text per kind: nothing of the message is copied into a notification but the namespace or the token's
-//! id as `sourceRef` and in the `dedupeKey`.
+//! id as `sourceRef` and in the `dedupeKey`. The kinds are `account.json`, which this module embeds and the stacks' test
+//! of the registration records (service/infra/stacks/test/registration.test.ts) reads.
 
+use mopm_web::embedded::{same, Json};
 use serde_json::{json, Value};
 use thiserror::Error;
 
@@ -28,30 +30,39 @@ pub struct Kind {
     pub body: &'static str,
 }
 
-/// The three kinds, in the order of section 4.2's table.
-pub const KINDS: [Kind; 3] = [
+const TABLE: Json = Json::new(include_bytes!("account.json")).get("kinds");
+
+/// The kind of row `i` of `account.json`.
+const fn row(i: usize) -> Kind {
+    let k = TABLE.at(i);
     Kind {
-        name: "namespace_member_added",
-        severity: Severity::Info,
-        title: "A member was added to a namespace",
-        body: "An owner of a mopm organization namespace added a member to it. You are that member or another owner of the namespace.",
-    },
-    Kind {
-        name: "namespace_member_removed",
-        severity: Severity::Info,
-        title: "A member was removed from a namespace",
-        body: "An owner of a mopm organization namespace removed a member from it. You are that member or another owner of the namespace.",
-    },
-    Kind {
-        name: "api_token_created",
-        severity: Severity::Info,
-        title: "An API token was created for your account",
-        body: "A new mopm API token was created for your account. If you did not create it, revoke it.",
-    },
-];
+        name: k.get("name").as_str(),
+        severity: Severity::read(k.get("severity").as_str()),
+        title: k.get("title").as_str(),
+        body: k.get("body").as_str(),
+    }
+}
+
+/// The three kinds of `account.json`, in the order of section 4.2's table.
+pub const KINDS: [Kind; 3] = {
+    assert!(TABLE.count() == 3, "account.json: not three kinds");
+    [row(0), row(1), row(2)]
+};
 
 /// The kind of an `api_token_created` event.
-const TOKEN_CREATED: &Kind = &KINDS[2];
+const TOKEN_CREATED: &Kind = &KINDS[kind_index(&KINDS, "api_token_created")];
+
+/// Where the kind `name` is in `kinds`; a name that is not there is refused (a compile error for [`TOKEN_CREATED`]).
+pub(crate) const fn kind_index(kinds: &[Kind], name: &str) -> usize {
+    let mut i = 0;
+    while i < kinds.len() {
+        if same(kinds[i].name, name) {
+            return i;
+        }
+        i += 1;
+    }
+    panic!("account.json: a kind the notifier reads is not there")
+}
 
 /// Why a message is not an account event. None of these is retried: the same message would be refused again.
 #[derive(Debug, Error, PartialEq, Eq)]

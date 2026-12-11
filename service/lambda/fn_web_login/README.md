@@ -64,9 +64,10 @@ region, endpoint).
 | `src/runtime.rs` | the clock, the OS randomness, the config table over DynamoDB, `cold_start`, the log, `run` |
 | `src/handler.rs` | API Gateway event in and out, the edge check, the route, the log line |
 | `src/start.rs`, `src/callback.rs` | the two routes, over the ports (`login::WebLogin`) |
-| `src/github.rs` | the authorize URL, the code exchange, `GET /user`, over `HttpClient` |
+| `src/github.rs` | the authorize URL, the code exchange, `GET /user`, over `HttpClient`; the scope is `src/github.json`'s |
 | `src/oauth.rs` | the OAuth app's secret |
-| `src/outcome.rs` | the failure codes |
+| `src/outcome.rs` | the failure codes, `src/outcome.json`'s |
+| `src/login.json`, `src/github.json`, `src/outcome.json` | the login's lifetime, the GitHub scope and the failure codes, embedded at compile time; the site's tests read them |
 | `tests/process.rs`, `e2e_test.zig` | the executable against a fake Lambda runtime API, DynamoDB and Secrets Manager (Cargo, Buck2) |
 
 ## Tests

@@ -7,8 +7,8 @@ them; they are data for that registration.
 
 - They differ only in `name`, `display_name`, `url` and `health_url`. The `url` and `health_url` are the stage's site and
   its API's health route, from `service/config/<stage>.json`.
-- `notification_kinds` are the eight kinds the notifier publishes: the five alarm kinds (`service/lambda/fn_notifier/src/alarm.rs`)
-  and the three account notice kinds, `info` (`service/lambda/fn_notifier/src/account.rs`); a kind missing from a record
+- `notification_kinds` are the eight kinds the notifier publishes: the five alarm kinds (`service/lambda/fn_notifier/src/alarm.json`)
+  and the three account notice kinds, `info` (`service/lambda/fn_notifier/src/account.json`); a kind missing from a record
   makes the notification service answer 422.
 - `settings` is empty: mopm's values are its stage configuration.
 - The values in angle brackets are placeholders the administrator fills in: the environment, the organization, the owner

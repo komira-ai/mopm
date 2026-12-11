@@ -6,6 +6,7 @@ use std::fmt;
 use std::time::Duration;
 
 use mopm_ports::http::{HttpClient, HttpRequest, HttpResponse, Method};
+use mopm_web::embedded::Json;
 use serde::Deserialize;
 
 use crate::oauth::OAuthApp;
@@ -13,8 +14,11 @@ use crate::outcome::{FailureCode, Refusal};
 
 /// The `User-Agent` of every request to GitHub (GitHub's API refuses a request without one).
 pub const USER_AGENT: &str = "mopm-registry";
-/// The scope asked for: the account and its two-factor flag.
-pub const SCOPE: &str = "read:user";
+/// The scope asked for: the account and its two-factor flag. `scope` of `github.json`, which
+/// site/test/docs-stores.test.ts reads too.
+pub const SCOPE: &str = Json::new(include_bytes!("github.json"))
+    .get("scope")
+    .as_str();
 /// The longest the whole exchange with GitHub may take, connecting included. A field of the request.
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(8);
 

@@ -128,7 +128,7 @@ export async function showAccount<N>(port: AccountPort<N>, slot: N | null, web: 
 
 // ---- a refused sign-in ------------------------------------------------------------------------------------------
 
-/** The codes a refused sign-in comes back with (fn_web_login's `outcome.rs`, the callback's failure redirect). */
+/** The codes a refused sign-in comes back with (fn_web_login's `outcome.json`, the callback's failure redirect). */
 export const SIGN_IN_ERRORS = ['access_denied', 'two_factor_required', 'login_expired', 'unavailable'] as const;
 export type SignInError = (typeof SIGN_IN_ERRORS)[number];
 

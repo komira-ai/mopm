@@ -5,6 +5,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
 use mopm_ports::env::Rng;
 use mopm_web::edge::EdgeCheck;
+use mopm_web::embedded::Json;
 use mopm_web::settings::StageSettings;
 use sha2::{Digest, Sha256};
 
@@ -16,8 +17,11 @@ pub const START_PATH: &str = "/api/v2/auth/web/start";
 /// The path of the route GitHub sends the browser back to.
 pub const CALLBACK_PATH: &str = "/api/v2/auth/web/callback";
 
-/// How long a login transaction lives, in seconds: the login cookie's `Max-Age`, and the row's expiry.
-pub const LOGIN_SECONDS: i64 = 600;
+/// How long a login transaction lives, in seconds: the login cookie's `Max-Age`, and the row's expiry. `login_seconds`
+/// of `login.json`, which site/test/docs-stores.test.ts reads too.
+pub const LOGIN_SECONDS: i64 = Json::new(include_bytes!("login.json"))
+    .get("login_seconds")
+    .as_i64();
 
 /// The web sign-in, over its ports: the stores of the account (`auth`, `namespaces`), of the login transaction
 /// (`logins`), HTTPS to GitHub (`http`), time and randomness.

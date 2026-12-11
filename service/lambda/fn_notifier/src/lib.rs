@@ -50,6 +50,8 @@ mod credential_tests;
 #[cfg(test)]
 mod handler_tests;
 #[cfg(test)]
+mod json_files_tests;
+#[cfg(test)]
 mod startup_tests;
 #[cfg(test)]
 mod test_support;

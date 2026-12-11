@@ -56,10 +56,11 @@ filegroup(
     visibility = ["//:"],
 )
 
-# The constants docs/what-mopm-stores.md states (site/test/docs-stores.test.ts reads them).
+# The log lines' event, outcomes and keys, which log.rs embeds and docs/what-mopm-stores.md shows (site/test/docs-stores.test.ts
+# reads them).
 export_file(
-    name = "site_log.rs",
-    src = "src/log.rs",
+    name = "log.json",
+    src = "src/log.json",
     mode = "reference",
     visibility = ["//site:"],
 )

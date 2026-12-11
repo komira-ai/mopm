@@ -1,0 +1,9 @@
+{
+  "event": "tutorial_sandbox",
+  "lines": {
+    "created": {"outcome": "created", "keys": ["event", "github_id", "outcome", "request_id", "sandbox_id"]},
+    "unavailable": {"outcome": "unavailable", "keys": ["event", "outcome", "reason", "request_id"]},
+    "refused": {"outcome": "refused", "keys": ["event", "outcome", "reason", "request_id"]},
+    "internal": {"outcome": "error", "reason": "internal_error", "keys": ["event", "outcome", "reason", "request_id"]}
+  }
+}

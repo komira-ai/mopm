@@ -3,6 +3,23 @@
 
 use std::fmt;
 
+use mopm_web::embedded::Json;
+
+/// `failure_codes` of `outcome.json`, one member per [`FailureCode`] variant, by the variant's name. site/test/account.test.ts
+/// reads the same file.
+const CODES: Json = {
+    let codes = Json::new(include_bytes!("outcome.json")).get("failure_codes");
+    assert!(
+        codes.count() == 4,
+        "outcome.json: failure_codes has a member for each FailureCode and no other"
+    );
+    codes
+};
+const ACCESS_DENIED: &str = CODES.get("AccessDenied").as_str();
+const TWO_FACTOR_REQUIRED: &str = CODES.get("TwoFactorRequired").as_str();
+const LOGIN_EXPIRED: &str = CODES.get("LoginExpired").as_str();
+const UNAVAILABLE: &str = CODES.get("Unavailable").as_str();
+
 /// The error codes the tutorial page explains.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FailureCode {
@@ -20,10 +37,10 @@ impl FailureCode {
     /// The code as it appears in `?error=` and in the log.
     pub const fn as_str(self) -> &'static str {
         match self {
-            FailureCode::AccessDenied => "access_denied",
-            FailureCode::TwoFactorRequired => "two_factor_required",
-            FailureCode::LoginExpired => "login_expired",
-            FailureCode::Unavailable => "unavailable",
+            FailureCode::AccessDenied => ACCESS_DENIED,
+            FailureCode::TwoFactorRequired => TWO_FACTOR_REQUIRED,
+            FailureCode::LoginExpired => LOGIN_EXPIRED,
+            FailureCode::Unavailable => UNAVAILABLE,
         }
     }
 }
