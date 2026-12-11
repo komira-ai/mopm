@@ -1,7 +1,8 @@
 # mopm in Mojo: the inventory of the Rust, the package map, the threads, the build and the switch
 
-Status: **step L0 of section 6.2 is in this repository; nothing else on this page is built.** The Rust functions keep
-serving every stage until each one switches. Until then the Rust of the four functions and their libraries gets its
+Status: **steps L0 and L2 of section 6.2 are in this repository (`service/mojo/mopm_web`, started, and
+`service/mojo/mopm_registry_core`); nothing else on this page is built.** The Rust functions keep serving every stage
+until each one switches. Until then the Rust of the four functions and their libraries gets its
 normal work, and the Mojo port follows main (Decision D10).
 
 ## The inventory
@@ -262,7 +263,7 @@ letter) and the mopm packages (from 2.3). The workspace has 17,170 production li
 
 | Modules | Lines | Disp. | Goes to | Notes and evidence |
 |---|---:|---|---|---|
-| `error` | 423 | d | `mopm_registry_core` | The codes, their statuses and the four message catalogues; the public contract of every answer, held by the contract examples (`tests/contract/api/errors.json`, exported to the crate by `BUCK:1279-1284`). |
+| `error` | 423 | d | `mopm_registry_core` | The codes, their statuses and the four message catalogues; the public contract of every answer, held by the contract examples (`tests/contract/api/errors.json`, exported to the crate by `//:lambda.contract.errors.json`). |
 | `token`, `csrf` | 185 | d | `mopm_registry_core`; `crypto`, `encoding` | The token grammar (`mopm_`, base32 of 25 bytes), its SHA-256 hash, the CSRF value `base64url(SHA-256("mopm-csrf\0" + token))`; vectors shared with the TypeScript (`core/tests/fixtures/token_vectors.json`). |
 | `return_to`, `version` | 205 | d | `mopm_registry_core` | The site paths a sign-in may return to; the version grammar. |
 | `types`, `state` | 432 | e | — | Package and version records and their state machine: used only by the store and publish adapters (open question 1). |
@@ -421,7 +422,7 @@ or the step adds it.
 
 | Format | Defined in | Fixtures |
 |---|---|---|
-| The routes' answers: statuses, headers, cookies, bodies, the error envelope | `spec/api/openapi-v2.yaml`; `service/lambda/web/src/envelope.rs`, `cookie.rs`; `core/src/error.rs` | `tests/contract/api-v2/web-auth.json` and `tutorial-sandbox.json` (`BUCK:1287-1299`); the catalogue's `tests/contract/api/errors.json` (`BUCK:1279-1284`); each function's `e2e_test.zig` |
+| The routes' answers: statuses, headers, cookies, bodies, the error envelope | `spec/api/openapi-v2.yaml`; `service/lambda/web/src/envelope.rs`, `cookie.rs`; `core/src/error.rs` | `tests/contract/api-v2/web-auth.json` and `tutorial-sandbox.json` (`//:lambda.contract.v2.web-auth.json`, `//:lambda.contract.v2.tutorial-sandbox.json`); the catalogue's `tests/contract/api/errors.json` (`//:lambda.contract.errors.json`); each function's `e2e_test.zig` |
 | The `stage_settings` item | `service/infra/stacks/lib/stage-settings.ts`; `service/lambda/web/src/settings.rs` | `service/lambda/web/tests/fixtures/stage_settings_item.json`, `stage_settings_item_central.json` (held by the stack's test too) |
 | The `users`, `namespaces` and `tokens` rows of a sign-in | `service/lambda/fn_web_login/src/callback.rs`; the TypeScript device login | `service/lambda/fn_web_login/tests/fixtures/device_login_rows.json` (held by `service/api/test/auth/device-login-rows.test.ts` too) |
 | A session's `tokens` row and its touch and revoke | `service/lambda/web/src/session.rs` | `web_session_tokens.json`, `web_session_users.json` (exported by `fn_web_session/BUCK`) |

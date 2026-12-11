@@ -174,9 +174,14 @@ export_file(
 export_file(
     name = "routes.json",
     src = "test/fixtures/routes.json",
-    # At its own path, so mopm_core's include_str! (service/lambda/core/tests/return_to_routes.rs) finds it.
+    # At its own path, so mopm_core's include_str! (service/lambda/core/tests/return_to_routes.rs) finds it. The Mojo
+    # port's test (service/mojo/mopm_registry_core) stages it at the same path.
     mode = "reference",
-    visibility = ["//service/infra/stacks:", "//service/lambda/core:"],
+    visibility = [
+        "//service/infra/stacks:",
+        "//service/lambda/core:",
+        "//service/mojo/mopm_registry_core:",
+    ],
 )
 
 # This package's files, for //:hygiene (the repository-wide scan reads every file, and a

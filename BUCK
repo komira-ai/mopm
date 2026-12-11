@@ -1265,26 +1265,36 @@ filegroup(
 
 # ---- What the Rust crates (service/lambda/*) read -----------------------------------
 # Their sources `include_str!` / `include_bytes!` these at their real paths (cargo_package's `extra_srcs` makes them inputs).
-# The error table of the API specification and the contract fixtures' rendered errors, and the validator corpus.
+# The error table of the API specification and the contract fixtures' rendered errors, and the validator corpus. The Mojo
+# port's tests (service/mojo/mopm_registry_core) stage the first three at the same paths.
 export_file(
     name = "lambda.spec.openapi.yaml",
     src = "spec/api/openapi.yaml",
     mode = "reference",
-    visibility = ["//service/lambda/core:"],
+    visibility = [
+        "//service/lambda/core:",
+        "//service/mojo/mopm_registry_core:",
+    ],
 )
 
 export_file(
     name = "lambda.spec.openapi-v2.yaml",
     src = "spec/api/openapi-v2.yaml",
     mode = "reference",
-    visibility = ["//service/lambda/core:"],
+    visibility = [
+        "//service/lambda/core:",
+        "//service/mojo/mopm_registry_core:",
+    ],
 )
 
 export_file(
     name = "lambda.contract.errors.json",
     src = "tests/contract/api/errors.json",
     mode = "reference",
-    visibility = ["//service/lambda/core:"],
+    visibility = [
+        "//service/lambda/core:",
+        "//service/mojo/mopm_registry_core:",
+    ],
 )
 
 # The website's contract examples, for mopm_web's error envelope test.
@@ -1670,6 +1680,7 @@ _LINT_PACKAGES = [
     "service/lambda/ports",
     "service/lambda/testing",
     "service/lambda/web",
+    "service/mojo/mopm_registry_core",
     "service/mojo/mopm_web",
     "site",
     "tools/lambda",

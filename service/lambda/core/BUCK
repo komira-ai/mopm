@@ -26,11 +26,16 @@ cargo_package(
 
 # The web session row the Rust writes (tests/fixtures/web_session_record.json): mopm_ports' test holds its TokenRecord to
 # it, and service/api's jest test feeds it to the TypeScript Authenticator. The token vectors are read by that jest test too.
+# The Mojo port (service/mojo/mopm_registry_core) holds itself to both.
 [export_file(
     name = f,
     src = "tests/fixtures/" + f,
     mode = "reference",
-    visibility = ["//service/lambda/ports:", "//service/api:"],
+    visibility = [
+        "//service/api:",
+        "//service/lambda/ports:",
+        "//service/mojo/mopm_registry_core:",
+    ],
 ) for f in ["token_vectors.json", "web_session_record.json"]]
 
 # This package's files, for //:hygiene (a package boundary hides them from the root package's glob).
