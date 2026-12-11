@@ -1256,11 +1256,7 @@ filegroup(
 filegroup(
     name = "contract_api_v2",
     srcs = {f[len("tests/contract/api-v2/"):]: f for f in glob(["tests/contract/api-v2/*.json"])},
-    visibility = [
-        "//service/api:",
-        "//service/mojo/mopm_web:",
-        "//site:",
-    ],
+    visibility = ["//service/api:", "//site:"],
 )
 
 # ---- What the Rust crates (service/lambda/*) read -----------------------------------
@@ -1640,10 +1636,9 @@ filegroup(
 # Every tracked file hygiene scans (tests/drivers/hygiene.zig), staged by path under
 # BUILDRULES_TEST_WORK: the root package's files (a glob skips dotfiles, so those are named)
 # and each sub-package's `lint_files` (a package boundary hides its files from this glob).
-# Not scanned: platforms/BUCK, a byte copy of komira's file that cannot carry a `lint_files` target of
-# its own without ceasing to be a copy (komira's own hygiene scan reads the original), and the files of
-# toolchains/, another cell, which the root package's glob does not reach: its BUCK (buildrules' and komira's
-# toolchain calls, no value of its own) and mojo_pins.bzl and mopm_pins.bzl, komira's pins files verbatim.
+# Not scanned: platforms/BUCK and toolchains/BUCK, byte copies of komira's files that
+# cannot carry a `lint_files` target of their own (toolchains is another cell) without
+# ceasing to be copies; komira's own hygiene scan reads the originals.
 _LINT_DOTFILES = [
     ".buckconfig",
     ".gitignore",
@@ -1670,7 +1665,6 @@ _LINT_PACKAGES = [
     "service/lambda/ports",
     "service/lambda/testing",
     "service/lambda/web",
-    "service/mojo/mopm_web",
     "site",
     "tools/lambda",
     "tools/node",

@@ -100,8 +100,7 @@ workspace's `//:ci` (built by `farm.yml`) builds `//:fmt`, the pinned rustfmt, r
 
 ### Mojo
 
-The Mojo here is the packages of the registry functions (`service/mojo/`, `docs/design/mojo-mopm.md`), and test fixtures,
-examples and the scaffold goldens (`tests/`, `examples/`). The rules apply to added lines.
+The Mojo here is test fixtures, examples and the scaffold goldens (`tests/`, `examples/`). The rules apply to added lines.
 
 - M1 BLOCK. No pointer type in a public API. No public `fn`/`def`/struct field takes or returns `UnsafePointer`, `Pointer[`, or an alias that resolves to one. Expose values, `ref [origin] T`, `ByteView`, `OwnedPointer[T]`, or `ArcPointer[T]`.
 - M2 SHOULD. Prefer, in order: no pointer, `OwnedPointer`, `ArcPointer` (shared ownership only), then a concrete-origin `UnsafePointer` inside a body or private signature.
