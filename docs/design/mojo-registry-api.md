@@ -13,8 +13,8 @@ answered its open questions as follows. This page is written to those answers:
    `service/api` to Mojo directly.
 2. A function ships as Mojo only once komira links a Mojo program statically (K60); there is no `lib/` fallback.
 3. No code of ours reads `SSL_CERT_FILE`. The entry takes a `--trust-pem <file>` flag that only the end-to-end tests
-   pass. It is one of the test-only flags [mojo-mopm.md](mojo-mopm.md)'s Decision D8 allows (with the endpoint flags of
-   its Decision D16), and this page uses the same flag.
+   pass. It is the one exception the owner made to [mojo-mopm.md](mojo-mopm.md)'s Decision D8 (no new flag), and this
+   page uses the same flag.
 4. x86_64, as today, through [mojo-mopm.md](mojo-mopm.md)'s step L14.
 5. Init durations are readings written in each switch's pull request, never a test.
 6. A function for events that are not HTTP gets `runs-on = "aws-lambda"` through `app_entry`'s `run`.
