@@ -9,7 +9,7 @@
     "template": "ts-node --prefer-ts-exts build.ts"
   },
   "dependencies": {
-    "e2b": "2.64.0"
+    "e2b": "2.67.1"
   },
   "devDependencies": {
     "@types/jest": "29.5.14",
