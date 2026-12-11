@@ -73,3 +73,12 @@ def test_every_text_reads_back_unchanged() raises:
     assert_equal(err.get("code").as_string(), code)
     assert_equal(err.get("message").as_string(), message)
     assert_equal(err.get("hint").as_string(), hint)
+
+
+def main() raises:
+    test_the_rust_tests_quoted_message_is_escaped()
+    test_control_bytes_get_short_or_hex_escapes()
+    test_del_line_separator_and_utf8_pass_through()
+    test_empty_texts_are_empty_strings()
+    test_every_text_reads_back_unchanged()
+    print("test_envelope_escaping: ALL PASS")

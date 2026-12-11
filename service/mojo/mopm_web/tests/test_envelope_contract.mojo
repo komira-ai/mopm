@@ -69,3 +69,9 @@ def test_the_web_auth_error_bodies() raises:
 def test_the_tutorial_sandbox_error_bodies() raises:
     """The sandbox route's refusals, `tutorial_unavailable` included."""
     assert_true(_check_error_bodies("tutorial-sandbox.json") > 0, "tutorial-sandbox.json has no error body")
+
+
+def main() raises:
+    test_the_web_auth_error_bodies()
+    test_the_tutorial_sandbox_error_bodies()
+    print("test_envelope_contract: ALL PASS")

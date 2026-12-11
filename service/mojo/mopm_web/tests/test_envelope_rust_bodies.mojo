@@ -78,3 +78,13 @@ def test_internal_error_is_the_rust_body() raises:
         ),
         '{"error":{"code":"internal_error","message":"Something went wrong on our side.","hint":"Try again; report the request id if it persists."}}',
     )
+
+
+def main() raises:
+    test_session_required_is_the_rust_body()
+    test_route_not_found_is_the_rust_body()
+    test_csrf_failed_is_the_rust_body()
+    test_an_authorization_header_refusal_is_the_rust_body()
+    test_tutorial_unavailable_is_the_rust_body()
+    test_internal_error_is_the_rust_body()
+    print("test_envelope_rust_bodies: ALL PASS")
