@@ -1,8 +1,8 @@
 # mopm in Mojo: the inventory of the Rust, the package map, the threads, the build and the switch
 
-Status: **step L0 of section 6.2 is in this repository; nothing else on this page is built.** The Rust functions keep
-serving every stage until each one switches. Until then the Rust of the four functions and their libraries gets its
-normal work, and the Mojo port follows main (Decision D10).
+Status: **proposal, for review. Nothing on this page is built.** No komira package work and no port work starts before the
+owner approves this page. The Rust functions keep serving every stage until each one switches. Until then the Rust of
+the four functions and their libraries gets its normal work, and the Mojo port follows main (Decision D10).
 
 ## The inventory
 
@@ -382,17 +382,6 @@ The same answer as tierstore's page, section 4, as the other sibling pages resta
    `komira_toolchains(omit = ["proto", "rust"])`, as tierstore's does; one target platform is also the one execution
    platform.
 5. Step L0 makes points 2 to 4 and proves them with one package that depends on `komira//src/json:json`.
-
-**What step L0 settled.** `toolchains/BUCK` calls `komira_toolchains(omit = ["cxx", "proto", "rust"])` beside
-buildrules' `rust_toolchains()` and `cxx_toolchains()`, and `mopm_toolchains` and `mojo_toolchains` with komira's
-`mojo_pins.bzl` and `mopm_pins.bzl` at the pinned commit. `cxx` is omitted too, unlike tierstore's: buildrules'
-`cxx_toolchains()` declares the same three names (`:cxx`, `:cxx_no_default_deps`, `:python_bootstrap`), AWS-LC keeps the
-toolchain it is built with, and komira's Mojo rules take `:cxx` only for a package that links C, which no package here
-does. Point 3 holds as tierstore's holds it: the buildrules pin of `.buckconfig` is a descendant of the one komira's
-`.buckconfig` names at the pinned commit, with the same `rules/mojo` and `rules/mopm` (`git diff <komira's>
-<mopm's> -- rules/mojo rules/mopm` is empty), and buildrules is one cell, so the root's pin is the one read. The
-package is `service/mojo/mopm_web`, started with the body of an error answer (`envelope.rs`'s), which every function
-answers through `mopm_web`; step L5 completes it.
 
 The Cargo workspace and the Mojo packages build side by side in the one Buck2 graph until step L15. A pull request
 builds and tests on Linux x86_64 only (rule B9 of this repository), which is the functions' own platform.
