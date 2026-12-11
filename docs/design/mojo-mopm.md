@@ -1,8 +1,8 @@
 # mopm in Mojo: the inventory of the Rust, the package map, the threads, the build and the switch
 
-Status: **proposal, for review. Nothing on this page is built.** No komira package work and no port work starts before the
-owner approves this page. The Rust functions keep serving every stage until each one switches. Until then the Rust of
-the four functions and their libraries gets its normal work, and the Mojo port follows main (Decision D10).
+Status: **step L0 of section 6.2 is in this repository; nothing else on this page is built.** The Rust functions keep
+serving every stage until each one switches. Until then the Rust of the four functions and their libraries gets its
+normal work, and the Mojo port follows main (Decision D10).
 
 ## The inventory
 
@@ -110,9 +110,8 @@ function.
   functions take the variables the Rust ones take: those Lambda sets (`AWS_LAMBDA_RUNTIME_API`,
   `AWS_LAMBDA_FUNCTION_NAME`) and the provider-standard `AWS_*` credentials, region and endpoint. `tutorial-sandbox` keeps
   its one flag, `--aws-endpoint-url`. One variable changes hands: `SSL_CERT_FILE`, which only the end-to-end tests set,
-  is read today by the `rustls-native-certs` library, not by mopm's code. Until L14 the end-to-end tests set it for the
-  unchanged Rust binaries under a scoped exception to rule S2; the Mojo entry takes a `--trust-pem <file>` flag instead
-  (open question 3, ruled).
+  is read today by the `rustls-native-certs` library, not by mopm's code; in Mojo the entry would read it, which needs
+  the owner's ruling under rule S2 (open question 3).
 - The deployment: the CDK construct (`rust-function.ts`: `provided.al2023`, x86_64, 256 MB, the timeouts), the
   `function_zips` bundle with its `sums` file, the `promote.yml` chain (beta, gamma, prod at one commit), the checks of
   `deploy.yml` (`check-zips` before, `check-deployed` after).
@@ -384,6 +383,17 @@ The same answer as tierstore's page, section 4, as the other sibling pages resta
    platform.
 5. Step L0 makes points 2 to 4 and proves them with one package that depends on `komira//src/json:json`.
 
+**What step L0 settled.** `toolchains/BUCK` calls `komira_toolchains(omit = ["cxx", "proto", "rust"])` beside
+buildrules' `rust_toolchains()` and `cxx_toolchains()`, and `mopm_toolchains` and `mojo_toolchains` with komira's
+`mojo_pins.bzl` and `mopm_pins.bzl` at the pinned commit. `cxx` is omitted too, unlike tierstore's: buildrules'
+`cxx_toolchains()` declares the same three names (`:cxx`, `:cxx_no_default_deps`, `:python_bootstrap`), AWS-LC keeps the
+toolchain it is built with, and komira's Mojo rules take `:cxx` only for a package that links C, which no package here
+does. Point 3 holds as tierstore's holds it: the buildrules pin of `.buckconfig` is a descendant of the one komira's
+`.buckconfig` names at the pinned commit, with the same `rules/mojo` and `rules/mopm` (`git diff <komira's>
+<mopm's> -- rules/mojo rules/mopm` is empty), and buildrules is one cell, so the root's pin is the one read. The
+package is `service/mojo/mopm_web`, started with the body of an error answer (`envelope.rs`'s), which every function
+answers through `mopm_web`; step L5 completes it.
+
 The Cargo workspace and the Mojo packages build side by side in the one Buck2 graph until step L15. A pull request
 builds and tests on Linux x86_64 only (rule B9 of this repository), which is the functions' own platform.
 
@@ -447,11 +457,9 @@ A function switches to Mojo only when, on the pull request of its switch step:
 3. the rows of 5.1 written by one build are read by the other.
 
 Today each `e2e_test.zig` runs a narrow path: `web-session` answers one session read; `web-login` only `GET /start`;
-`tutorial-sandbox` two events refused before any table or E2B call; the notifier a stage without `central`, and a stage with
-`central` up to its calls to the login and notification services, which it never reaches: its cold start, its episode
-and recipient reads and its dead letters (the header comment of each file). The paths the port changes most (the
-callback and its GitHub calls, the E2B call, the ES256 credential and the notifier's publish) are held today only by unit
-tests. So each
+`tutorial-sandbox` two events refused before any table or E2B call; the notifier a stage without `central`, which
+publishes, signs and writes nothing (the header comment of each file). The paths the port changes most (the callback and
+its GitHub calls, the E2B call, the ES256 credential, the dead letters) are held today only by unit tests. So each
 function's port step first extends its `e2e_test.zig` against the Rust `bootstrap`, in a pull request of its own, green
 on Rust (steps L8a, L10a, L12a); item 1 then judges the Mojo program on those paths too.
 
@@ -518,10 +526,10 @@ lists are one.
 | L10a | Zig only: `fn_tutorial_sandbox/e2e_test.zig` gains a signed-in request answered by an E2B stand-in, and one answered by E2B's 429 | — | the new events, against the Rust `bootstrap`: the 201 body byte for byte; the 503 with `retry-after: 30` |
 | L10 | `mopm_fn_tutorial_sandbox` with E2B, its binary and its zip | L6, L10a | the ported `handler_tests.rs`, `start_tests.rs`, `unavailable_tests.rs` and `e2b/src/lib_tests.rs`; each failure class gives its reason word; a key read that fails is retried on the next request; `e2e_test.zig` unchanged |
 | L11 | The switch of `tutorial-sandbox` | L9, L10 | the gate of 5.3 |
-| L12a | Zig only: `fn_notifier/e2e_test.zig` gains a stage with `central`, up to its calls to the login and notification services: the cold start, alarm and account events that publish nothing, and refused records that dead-letter. A stand-in for those two services is not reachable from the unchanged Rust (the settings take only `https://` URLs with no port), so the token request, the credential and the publish stay held by unit tests until L12b (D16) | — | the new events, against the Rust `bootstrap`: every AWS call's body byte for byte, in order, each against its event; the dead letter's `SendMessage` |
+| L12a | Zig only: `fn_notifier/e2e_test.zig` gains a stage with `central`: a token and a notifications stand-in, an alarm event and an account event, and a 4xx that dead-letters | — | the new events, against the Rust `bootstrap`: the request bodies byte for byte, the credential's header and claims, its signature checked under the fixture key; the dead letter's `SendMessage` |
 | L12 | `mopm_fn_notifier`, its binary and its zip | K62, K63, L6, L12a | the ported tests of `alarm`, `account`, `credential`, `tokens`, `handler`, `account_handler` and `startup`; a credential's signature verifies under the key derived from the fixture scalar and its header and claims equal the Rust bytes; episode rows written by each build are read by the other; `e2e_test.zig` unchanged |
 | L13 | The switch of `notifier` | L11, L12 | the gate of 5.3 |
-| L14 | Delete the four `fn_*` crates, `mopm_web`, `mopm_e2b`, the canary and the Rust zips, after every function has run Mojo on prod for the soak of open question 8. `mopm_core`, `mopm_ports`, `mopm_aws`, `mopm_validate` and `mopm_testing` stay whole: the unported Rust uses them | L13 | a deletion with no test of its own: every `e2e_test.zig` passes against the Mojo zips with no function crate left; the Cargo workspace builds without them; no `e2e_test.zig` sets `SSL_CERT_FILE`, which ends the exception of open question 3; the supersession check (rule B22) |
+| L14 | Delete the four `fn_*` crates, `mopm_web`, `mopm_e2b`, the canary and the Rust zips, after every function has run Mojo on prod for the soak of open question 8. `mopm_core`, `mopm_ports`, `mopm_aws`, `mopm_validate` and `mopm_testing` stay whole: the unported Rust uses them | L13 | a deletion with no test of its own: every `e2e_test.zig` passes against the Mojo zips with no function crate left; the Cargo workspace builds without them; the supersession check (rule B22) |
 | L15 | The last Rust deletion, once open question 1 is answered (a step of the registry's page if it recommends so): the remaining crates, `Cargo.toml`, `Cargo.lock`, `buildrules.lock.bzl`, `third_party/buildrules`, the `//:fmt` and `//:lint` targets, and AGENTS.md section 2's Rust rules | L14, open question 1 | a deletion: `//:agents` passes with the section gone; no target names a removed crate; the supersession check (rule B22) |
 
 ## 7. Decisions this page makes
@@ -537,8 +545,7 @@ lists are one.
 - **D5.** The zip stays one file named `bootstrap`. No function ships as Mojo before komira links a Mojo program
   statically (K60), unless the owner takes the fallback of open question 2.
 - **D6.** The Zig end-to-end tests and the fixtures of 5.1 are the gate both builds face, with unchanged expected bytes.
-  Each end-to-end test is first extended, against Rust, to the paths its port changes that the unchanged Rust binary
-  can reach (L8a, L10a, L12a). The notifier's calls to the login and notification services are not among them (D16).
+  Each end-to-end test is first extended, against Rust, to the paths its port changes (L8a, L10a, L12a).
 - **D7.** A function switches by its entry in the `function_zips` bundle and switches back by the revert. No alias, no
   stage setting and no traffic split is added (rule B20).
 - **D8.** No new environment variable, flag, secret, table, row field or grant comes with the port.
@@ -557,13 +564,6 @@ lists are one.
   komira's connector seam; the wire is judged from outside by the Zig tests.
 - **D15.** The Lambda packaging tools stay Zig (build tooling). The Rust canary is deleted at L14; the first Mojo
   function, `web-session`, is the proof of the Mojo path through the same rules.
-- **D16.** The notifier's end-to-end test (L12a) covers a stage with `central` up to its calls to the login and
-  notification services, and makes none of them. The settings take those services only as `https://` URLs with no
-  port, and the Rust client dials port 443 through the system resolver, so no loopback stand-in is reachable without a
-  product change; no port is allowed in the central URLs and no namespace test is written. The credential and the
-  request bodies stay held by `credential_tests.rs` and the other Rust unit tests, and by their Mojo ports in L12
-  against the same bytes. A follow-up step, L12b, adds a test-only `--central-endpoint` to the notifier and extends
-  the test to those calls once the shared TLS stand-in of L8a exists.
 
 ## 8. Open questions
 
@@ -587,10 +587,7 @@ Each question has the recommended answer.
    markers, secrets, provider credentials). **Ask the owner for a scoped ruling that this one variable is allowed, read
    once at start by the entry and only to replace the root file.** If not given, the routed functions take a
    `--trust-pem <file>` flag that only the tests pass, which is a new flag against D8, and the owner's ruling decides
-   between the two. **Ruled:** the Mojo entry takes `--trust-pem <file>`, and no code of ours reads `SSL_CERT_FILE`.
-   **Scoped exception to rule S2, to be removed at L14:** an end-to-end test may set `SSL_CERT_FILE` in the child
-   environment of an unchanged Rust Lambda binary (`fn_web_login`, `fn_tutorial_sandbox` and `fn_notifier`'s
-   `e2e_test.zig`), where the `rustls-native-certs` library reads it. No Mojo test and no test of new code sets it.
+   between the two.
 4. **x86_64 or arm64?** **x86_64, as today**, through L14. K60 covers both platforms; a move to arm64 is a later change of
    the construct and the bundle, with its own end-to-end runs.
 5. **The cold start.** A static Mojo program may start faster or slower than the Rust one, and sign-in is a page a user
