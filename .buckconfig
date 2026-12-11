@@ -6,8 +6,9 @@
 # keeping it gives komira's toolchain actions the same digests as in a
 # komira checkout, so both share remote-cache entries.
 #
-# Two directories here are copies from komira:
-#   toolchains/BUCK  from tools/build/cells/toolchains/BUCK
+# Two directories here started as copies from komira:
+#   toolchains/BUCK  from tools/build/cells/toolchains/BUCK (its comments say which toolchains are buildrules'
+#                    and which komira's; mojo_pins.bzl and mopm_pins.bzl beside it are komira's, verbatim)
 #   platforms/BUCK   from tools/build/platforms/default/BUCK
 # and `buck2` / `tools/buck2` are komira's, byte for byte: the same buck2
 # release as komira's, so the actions are keyed alike.
@@ -45,8 +46,10 @@
 
 [external_cell_komira]
   git_origin = https://github.com/komira-ai/komira.git
-  # komira, kept for the Mojo compiler of the end-to-end tests (komira//tools/build/toolchains:mojo_compiler): the Zig,
-  # node, C/C++ and Rust rules, and AWS-LC, are buildrules'. Bump it with farm.yml.
+  # komira: the Mojo compiler of the end-to-end tests (komira//tools/build/toolchains:mojo_compiler), and the Mojo rules,
+  # toolchain and packages the Mojo packages under service/mojo/ build with and depend on (docs/design/mojo-mopm.md, section 4).
+  # The Zig, node, C/C++ and Rust rules, and AWS-LC, are buildrules'. Bump it with farm.yml, and with toolchains/mojo_pins.bzl and
+  # mopm_pins.bzl copied again from komira's tools/build/cells/toolchains/ at the new commit.
   # aefee5326: komira main at the merge of komira-ai/komira#2094, whose farm-connect gives a farm PING 60 s
   # to come back and sends at most 4 blobs of an action at once (a slow farm connection is no longer dropped
   # with KeepAliveTimedOut).
