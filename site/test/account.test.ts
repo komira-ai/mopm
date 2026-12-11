@@ -328,13 +328,16 @@ describe('a refused sign-in', () => {
     jest.dontMock('../src/links');
   });
 
-  // Held to the codes fn_web_login's outcome.rs writes into `?error=` (each `FailureCode::X => "code"` arm). Defect
-  // caught: a code added to the callback that the page would not explain, or one the page reads that never comes.
+  // Held to the codes fn_web_login writes into `?error=`: the values of `failure_codes` in its outcome.json, which
+  // outcome.rs embeds at compile time (one per FailureCode variant). Defect caught: a code added to the callback that the
+  // page would not explain, or one the page reads that never comes.
   test('the codes are the ones the callback sends', () => {
-    const outcome = readFileSync(join(__dirname, '..', '..', 'service', 'lambda', 'fn_web_login', 'src', 'outcome.rs'), 'utf8');
-    const sent = [...outcome.matchAll(/FailureCode::\w+ => "([a-z_]+)"/g)].map((m) => m[1]);
+    const outcome = JSON.parse(readFileSync(join(__dirname, '..', '..', 'service', 'lambda', 'fn_web_login', 'src', 'outcome.json'), 'utf8'));
+    const sent: unknown[] = Object.values(outcome.failure_codes);
     expect(sent).toHaveLength(4);
+    expect(sent.every((c) => typeof c === 'string' && /^[a-z_]+$/.test(c))).toBe(true);
+    expect(new Set(sent).size).toBe(4);
     expect([...SIGN_IN_ERRORS].sort()).toEqual(sent.sort());
-    expect(signInError('/tutorial', `?error=${sent[0]}`)).toBe(sent[0]);
+    expect(signInError('/tutorial', `?error=${sent[0] as string}`)).toBe(sent[0]);
   });
 });

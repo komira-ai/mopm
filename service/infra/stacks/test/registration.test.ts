@@ -7,10 +7,12 @@ import { STAGES, Stage, stageConfig } from '../lib/config';
 
 type Json = Record<string, any>;
 const DIR = path.resolve(__dirname, '../../../config/registration');
-/** The notifier's table of the eight alarms and their kinds; every kind it publishes must be one a record declares. */
-const ALARM_RS = path.resolve(__dirname, '../../../lambda/fn_notifier/src/alarm.rs');
-/** The notifier's table of the three account notice kinds. */
-const ACCOUNT_RS = path.resolve(__dirname, '../../../lambda/fn_notifier/src/account.rs');
+/** The notifier's table of the eight alarms and their kinds, which alarm.rs embeds; every kind it publishes must be one a record declares. */
+const ALARM_JSON = path.resolve(__dirname, '../../../lambda/fn_notifier/src/alarm.json');
+/** The notifier's table of the three account notice kinds, which account.rs embeds. */
+const ACCOUNT_JSON = path.resolve(__dirname, '../../../lambda/fn_notifier/src/account.json');
+const alarmTable = (): Json[] => JSON.parse(fs.readFileSync(ALARM_JSON, 'utf8')).alarms;
+const accountTable = (): Json[] => JSON.parse(fs.readFileSync(ACCOUNT_JSON, 'utf8')).kinds;
 
 const text = (s: Stage) => fs.readFileSync(path.join(DIR, `${s}.json`), 'utf8');
 const record = (s: Stage): Json => JSON.parse(text(s));
@@ -70,12 +72,19 @@ describe.each(STAGES)('the registration record of %s', (stage) => {
     expect(info).toEqual(['api_token_created', 'namespace_member_added', 'namespace_member_removed']);
   });
 
-  test('its kinds are exactly the kinds the notifier publishes (service/lambda/fn_notifier/src/alarm.rs and account.rs)', () => {
-    const alarms = [...fs.readFileSync(ALARM_RS, 'utf8').matchAll(/^\s*kind: "([a-z_]+)",$/gm)].map((m) => m[1]!);
+  test('its kinds are exactly the kinds the notifier publishes (service/lambda/fn_notifier/src/alarm.json and account.json)', () => {
+    const alarms = alarmTable().map((a) => a.kind);
     expect(alarms).toHaveLength(8);
-    const accounts = [...fs.readFileSync(ACCOUNT_RS, 'utf8').matchAll(/^\s*name: "([a-z_]+)",$/gm)].map((m) => m[1]!);
+    const accounts = accountTable().map((k) => k.name);
     expect(accounts).toHaveLength(3);
+    for (const k of [...alarms, ...accounts]) expect(k).toMatch(/^[a-z_]+$/);
     expect(r.notification_kinds.map((k: Json) => k.name)).toEqual([...new Set([...alarms, ...accounts])].sort());
+  });
+
+  test("each account notice kind's severity is the one the notifier sends it with", () => {
+    const sent = accountTable().map((k) => [k.name, k.severity]);
+    const declared = sent.map(([name]) => [name, r.notification_kinds.find((k: Json) => k.name === name)?.default_severity]);
+    expect(declared).toEqual(sent);
   });
 });
 

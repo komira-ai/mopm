@@ -1,11 +1,12 @@
 // docs/what-mopm-stores.md states how long the service keeps each thing and what its log line holds. Each of those
 // facts is read here from the source that decides it: the session's lifetime (mopm_core's WEB_SESSION_LIFETIME), the
-// cookies' Max-Age (mopm_web's cookie.rs), the sign-in's lifetime (fn_web_login's LOGIN_SECONDS), how often a request
+// cookies' Max-Age (mopm_web's cookie.rs), the sign-in's lifetime (fn_web_login's login.json), how often a request
 // writes last_used_at (mopm_web's TOUCH_EVERY), the Rust functions' log retention (the stack's RustFunction), the
-// sandbox timeout (the stack's stage settings), the sandbox route's log line (fn_tutorial_sandbox's log.rs) and the
-// draft's storage key (src/tutorial/page.ts). A changed lifetime, retention or log field fails here until the page says
-// so. The page's text is never copied into an expectation: the expected text is built from the value found in the
-// source.
+// sandbox timeout (the stack's stage settings), the sandbox route's log line (fn_tutorial_sandbox's log.json), the
+// GitHub scope (fn_web_login's github.json) and the draft's storage key (src/tutorial/page.ts). The three JSON files are
+// the ones the functions embed at compile time (`include_bytes!`), so the value read here is the one the function uses.
+// A changed lifetime, retention or log field fails here until the page says so. The page's text is never copied into an
+// expectation: the expected text is built from the value found in the source.
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import { DOC_PAGES } from '../src/links';
@@ -24,6 +25,37 @@ function found(src: string, re: RegExp, what: string): string {
 }
 
 const int = (s: string) => Number(s.replace(/_/g, ''));
+
+/** The member at `path` of the JSON document `doc`, or a failure that names what was looked for. */
+function member(doc: unknown, path: string[], what: string): unknown {
+  let v = doc;
+  for (const key of path) {
+    if (typeof v !== 'object' || v === null || Array.isArray(v) || !Object.hasOwn(v, key)) throw new Error(`source: no ${what}`);
+    v = (v as Record<string, unknown>)[key];
+  }
+  return v;
+}
+
+/** A string member of `doc`, or a failure that names it. */
+function text(doc: unknown, path: string[], what: string): string {
+  const v = member(doc, path, what);
+  if (typeof v !== 'string') throw new Error(`source: ${what} is not a string`);
+  return v;
+}
+
+/** A whole-number member of `doc`, or a failure that names it. */
+function whole(doc: unknown, path: string[], what: string): number {
+  const v = member(doc, path, what);
+  if (!Number.isSafeInteger(v)) throw new Error(`source: ${what} is not a whole number`);
+  return v as number;
+}
+
+/** A member of `doc` that is a list of strings, or a failure that names it. */
+function texts(doc: unknown, path: string[], what: string): string[] {
+  const v = member(doc, path, what);
+  if (!Array.isArray(v) || !v.every((x) => typeof x === 'string')) throw new Error(`source: ${what} is not a list of strings`);
+  return v;
+}
 
 /** A whole number of seconds as the page writes it: in days, else minutes, else seconds; plural unless one. */
 function duration(seconds: number): string {
@@ -67,11 +99,11 @@ function row(src: string, first: string): string[] {
 const token = read('service/lambda/core/src/token.rs');
 const cookie = read('service/lambda/web/src/cookie.rs');
 const session = read('service/lambda/web/src/session.rs');
-const login = read('service/lambda/fn_web_login/src/login.rs');
+const login: unknown = JSON.parse(read('service/lambda/fn_web_login/src/login.json'));
 const rustFunction = read('service/infra/stacks/lib/rust-function.ts');
 const stageSettings = read('service/infra/stacks/lib/stage-settings.ts');
-const sandboxLog = read('service/lambda/fn_tutorial_sandbox/src/log.rs');
-const github = read('service/lambda/fn_web_login/src/github.rs');
+const sandboxLog: unknown = JSON.parse(read('service/lambda/fn_tutorial_sandbox/src/log.json'));
+const github: unknown = JSON.parse(read('service/lambda/fn_web_login/src/github.json'));
 const dataStack = read('service/infra/stacks/lib/data-stack.ts');
 const apiStack = read('service/infra/stacks/lib/api-stack.ts');
 const app = read('service/infra/stacks/lib/app.ts');
@@ -80,7 +112,7 @@ const stages = ['beta', 'gamma', 'prod'].map((s) => [s, JSON.parse(read(`service
 const sessionSeconds = int(found(token, /WEB_SESSION_LIFETIME: SignedDuration = SignedDuration::from_hours\((\d+) \* 24\);/, 'WEB_SESSION_LIFETIME')) * 86_400;
 const sessionMaxAge = int(found(cookie, /pub const SESSION_MAX_AGE: u64 = ([\d_]+);/, 'SESSION_MAX_AGE'));
 const loginMaxAge = int(found(cookie, /pub const LOGIN_MAX_AGE: u64 = ([\d_]+);/, 'LOGIN_MAX_AGE'));
-const loginSeconds = int(found(login, /pub const LOGIN_SECONDS: i64 = ([\d_]+);/, 'LOGIN_SECONDS'));
+const loginSeconds = whole(login, ['login_seconds'], 'login_seconds');
 const touchSeconds = int(found(session, /const TOUCH_EVERY: SignedDuration = SignedDuration::from_secs\(([\d_]+)\);/, 'TOUCH_EVERY'));
 const sandboxSeconds = int(found(stageSettings, /export const DEFAULT_SANDBOX_TIMEOUT_S = ([\d_]+);/, 'DEFAULT_SANDBOX_TIMEOUT_S'));
 const sessionCookie = found(cookie, /pub const SESSION_COOKIE: &str = "([^"]+)";/, 'SESSION_COOKIE');
@@ -100,6 +132,24 @@ describe('the helpers', () => {
     expect(() => found('const X: u64 = 1;', /const Y: u64 = (\d+);/, 'Y')).toThrow('source: no Y');
     expect(() => row('| a | b |', '`c`')).toThrow('no row for `c`');
     expect(row('| `a` table | b | 7 days |', '`a`')).toEqual(['`a` table', 'b', '7 days']);
+  });
+
+  test('member, text, whole and texts read a JSON document and name what they did not find', () => {
+    const doc = { a: { b: 'x', n: 600, keys: ['k', 'l'], half: 1.5, mixed: ['k', 1] }, list: [1] };
+    expect(member(doc, ['a', 'b'], 'b')).toBe('x');
+    expect(text(doc, ['a', 'b'], 'b')).toBe('x');
+    expect(whole(doc, ['a', 'n'], 'n')).toBe(600);
+    expect(texts(doc, ['a', 'keys'], 'keys')).toEqual(['k', 'l']);
+    expect(() => member(doc, ['a', 'c'], 'c')).toThrow('source: no c');
+    expect(() => member(doc, ['a', 'b', 'c'], 'c')).toThrow('source: no c');
+    expect(() => member(null, ['a'], 'a')).toThrow('source: no a');
+    expect(() => member(doc, ['list', '0'], 'the first')).toThrow('source: no the first');
+    expect(() => member(doc, ['a', 'toString'], 'toString')).toThrow('source: no toString');
+    expect(() => text(doc, ['a', 'n'], 'n')).toThrow('source: n is not a string');
+    expect(() => whole(doc, ['a', 'b'], 'b')).toThrow('source: b is not a whole number');
+    expect(() => whole(doc, ['a', 'half'], 'half')).toThrow('source: half is not a whole number');
+    expect(() => texts(doc, ['a', 'b'], 'b')).toThrow('source: b is not a list of strings');
+    expect(() => texts(doc, ['a', 'mixed'], 'mixed')).toThrow('source: mixed is not a list of strings');
   });
 });
 
@@ -145,15 +195,15 @@ describe('docs/what-mopm-stores.md', () => {
   });
 
   test("the sandbox route's log line on the page has exactly the keys, in order, of the line the function writes", () => {
-    const fn = sandboxLog.slice(sandboxLog.indexOf('pub fn created('));
-    const template = found(fn, /r#"(\{.*\})"#/, 'the created line');
+    // log.json is what fn_tutorial_sandbox's log.rs writes each line from: its event, each line's outcome and keys in order.
     const keys = (s: string) => [...s.matchAll(/"([a-z_]+)":/g)].map((m) => m[1]);
     const block = found(page, /```json\n(\{"event":"tutorial_sandbox".*\})\n```/, 'the log line block');
-    expect(keys(block)).toEqual(keys(template));
+    expect(keys(block)).toEqual(texts(sandboxLog, ['lines', 'created', 'keys'], 'the created line\'s keys'));
     // The constant parts of the line are the function's: the event name and the outcome of a created sandbox.
-    expect(JSON.parse(block)).toMatchObject({ event: 'tutorial_sandbox', outcome: 'created' });
-    expect(template).toContain('"event":"tutorial_sandbox"');
-    expect(template).toContain('"outcome":"created"');
+    const event = text(sandboxLog, ['event'], 'the event');
+    const outcome = text(sandboxLog, ['lines', 'created', 'outcome'], 'the created line\'s outcome');
+    expect(JSON.parse(block)).toMatchObject({ event, outcome });
+    expect([event, outcome]).toEqual(['tutorial_sandbox', 'created']);
   });
 
   test("the browser: the draft's key and the cookies' names are the ones the code uses", () => {
@@ -175,7 +225,7 @@ describe('docs/what-mopm-stores.md', () => {
   });
 
   test('the GitHub scope the page names is the one the sign-in asks for', () => {
-    const scope = found(github, /pub const SCOPE: &str = "([^"]+)";/, 'SCOPE');
+    const scope = text(github, ['scope'], 'scope');
     expect(page).toContain(`OAuth web flow with the scope \`${scope}\``);
   });
 
