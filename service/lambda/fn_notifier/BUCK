@@ -8,7 +8,8 @@
 #   :test      the unit tests of the library (against a fake DynamoDB and a fake SQS on loopback, and scripted answers of
 #              the login service and the notification service), and the integration tests (the process entry against a
 #              fake Lambda runtime API and DynamoDB; the executable run as a process), one marker each
-#   :e2e_test  runs the release executable against a loopback server that plays the Lambda runtime API and DynamoDB
+#   :e2e_test  runs the release executable against a loopback server that plays the Lambda runtime API, DynamoDB,
+#              Secrets Manager and SQS, on a stage without `central` and on a stage with it
 #   :zip       the deployment package; not built unless :test and :e2e_test passed on that binary
 #   :lint      clippy, -D warnings
 #   :fmt       rustfmt

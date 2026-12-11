@@ -115,7 +115,7 @@ read its key's secret, take the notify queue's messages, and `GetQueueUrl` and
 | `src/startup_tests.rs` | a stage without `central` takes each SNS or SQS message and calls nothing; a hooked-in stage reads the stage's own `namespace_members` and `users`; a hooked-in stage's start, and each missing piece by name |
 | `tests/runtime_test.rs` | the process entry on a stage without `central`: two alarm events answered with success, and one call, the settings item |
 | `tests/main_test.rs` | the executable run as a process with a malformed function name exits with a failure |
-| `e2e_test.zig` | the release executable on a stage without `central`: one alarm event, the answer and the calls exactly |
+| `e2e_test.zig` | the release executable on a stage without `central` (one alarm event) and on a stage with `central` (its cold start, an `OK` with no live episode, account events with no linked recipient, and four refused records dead-lettered): each answer, and every AWS call in order and byte for byte; no event reaches the login or notification service |
 
 Each file of `tests/` that sets the process's environment holds one test. Everything is on loopback with ports from the system; the
 login service and the notification service are scripted in memory.
