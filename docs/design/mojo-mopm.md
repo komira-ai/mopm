@@ -446,9 +446,11 @@ A function switches to Mojo only when, on the pull request of its switch step:
 3. the rows of 5.1 written by one build are read by the other.
 
 Today each `e2e_test.zig` runs a narrow path: `web-session` answers one session read; `web-login` only `GET /start`;
-`tutorial-sandbox` two events refused before any table or E2B call; the notifier a stage without `central`, which
-publishes, signs and writes nothing (the header comment of each file). The paths the port changes most (the callback and
-its GitHub calls, the E2B call, the ES256 credential, the dead letters) are held today only by unit tests. So each
+`tutorial-sandbox` two events refused before any table or E2B call; the notifier a stage without `central`, and a stage with
+`central` up to its calls to the login and notification services, which it never reaches: its cold start, its episode
+and recipient reads and its dead letters (the header comment of each file). The paths the port changes most (the
+callback and its GitHub calls, the E2B call, the ES256 credential and the notifier's publish) are held today only by unit
+tests. So each
 function's port step first extends its `e2e_test.zig` against the Rust `bootstrap`, in a pull request of its own, green
 on Rust (steps L8a, L10a, L12a); item 1 then judges the Mojo program on those paths too.
 
