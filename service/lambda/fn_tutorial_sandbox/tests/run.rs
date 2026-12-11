@@ -166,6 +166,6 @@ async fn an_argument_the_function_does_not_take_fails_before_anything_is_read() 
         .expect_err("the start fails");
     assert_eq!(
         error.to_string(),
-        r#"unknown argument "--help"; the only flag is --aws-endpoint-url <url>"#
+        r#"unknown argument "--help"; the flags are --aws-endpoint-url <url> and --e2b-api-url <https origin>"#
     );
 }

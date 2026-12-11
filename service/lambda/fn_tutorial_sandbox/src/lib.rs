@@ -2,7 +2,7 @@
 //! `POST /api/v2/tutorial/sandbox` gives a signed-in browser a sandbox on E2B and what it needs to reach it. All the
 //! logic is here; `src/main.rs` forwards to [`run`].
 //!
-//! * [`args`]: the one flag, `--aws-endpoint-url`;
+//! * [`args`]: the two flags, `--aws-endpoint-url` and the end-to-end test's `--e2b-api-url`;
 //! * [`start`]: the cold start and the AWS clients;
 //! * [`handler`]: the request, [`Function`]: the checks in order, the E2B call, the answer and its one log line;
 //! * [`key`]: the E2B key, kept once it has been read;
@@ -37,12 +37,13 @@ pub fn process_args() -> Vec<String> {
 }
 
 /// The function: parses `args` (the arguments after the program's name), starts, and serves Lambda invocations until
-/// the runtime stops them. `http` is the outbound client and `e2b_api` is E2B's base URL.
+/// the runtime stops them. `http` is the outbound client and `e2b_api` is E2B's base URL unless `--e2b-api-url` gives
+/// another.
 pub async fn run<H: HttpClient>(args: Vec<String>, http: H, e2b_api: &str) -> Result<(), Error> {
     let options = Options::parse(args)?;
     let parts = Parts {
         http,
-        e2b_api: e2b_api.to_string(),
+        e2b_api: options.e2b_api(e2b_api),
         clock: Arc::new(clock::SystemClock),
         sink: log::stdout_sink(),
     };

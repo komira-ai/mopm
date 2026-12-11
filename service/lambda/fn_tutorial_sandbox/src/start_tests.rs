@@ -1,4 +1,4 @@
-//! The cold start, the command line, the environment, the API Gateway adapter's paths, and the failures of the stores.
+//! The cold start, the command line's AWS endpoint, the environment, the API Gateway adapter's paths, and the failures of the stores.
 
 use mopm_ports::env::Clock;
 
@@ -22,16 +22,6 @@ async fn start_error(spec: Spec) -> String {
 // ---- the command line -------------------------------------------------------------------------------------------
 
 #[test]
-fn no_arguments_set_nothing() {
-    assert_eq!(
-        args(&[]),
-        Ok(Options {
-            aws_endpoint_url: None
-        })
-    );
-}
-
-#[test]
 fn the_endpoint_flag_takes_a_url_and_points_both_clients_at_it() {
     let options = args(&["--aws-endpoint-url", "http://127.0.0.1:4566"]).expect("the flag parses");
     assert_eq!(
@@ -50,38 +40,9 @@ fn the_endpoint_flag_takes_a_url_and_points_both_clients_at_it() {
 }
 
 #[test]
-fn any_other_argument_and_a_flag_without_its_value_fail_the_start() {
+fn a_refused_command_line_fails_the_start_with_its_message() {
     assert_eq!(
-        args(&["--verbose"]),
-        Err(ArgsError::Unknown("--verbose".to_string()))
-    );
-    assert_eq!(
-        args(&["http://127.0.0.1:1"]),
-        Err(ArgsError::Unknown("http://127.0.0.1:1".to_string()))
-    );
-    assert_eq!(
-        args(&["--aws-endpoint-url", "http://127.0.0.1:1", "--extra"]),
-        Err(ArgsError::Unknown("--extra".to_string()))
-    );
-    assert_eq!(args(&["--aws-endpoint-url"]), Err(ArgsError::MissingValue));
-    assert_eq!(
-        args(&["--aws-endpoint-url", "a", "--aws-endpoint-url", "b"]),
-        Err(ArgsError::Repeated)
-    );
-    assert_eq!(
-        ArgsError::Unknown("-x".to_string()).to_string(),
-        r#"unknown argument "-x"; the only flag is --aws-endpoint-url <url>"#
-    );
-    assert_eq!(
-        ArgsError::MissingValue.to_string(),
-        "--aws-endpoint-url needs a value"
-    );
-    assert_eq!(
-        ArgsError::Repeated.to_string(),
-        "--aws-endpoint-url is given twice"
-    );
-    assert_eq!(
-        StartError::from(ArgsError::MissingValue).to_string(),
+        StartError::from(ArgsError::MissingValue("--aws-endpoint-url")).to_string(),
         "--aws-endpoint-url needs a value"
     );
 }

@@ -89,7 +89,7 @@ impl Env {
 pub struct Parts<H> {
     /// The outbound HTTPS client (the one to E2B).
     pub http: H,
-    /// E2B's API base, [`mopm_e2b::E2B_API`] in the function.
+    /// E2B's API base: [`mopm_e2b::E2B_API`] in the function, unless `--e2b-api-url` gives another.
     pub e2b_api: String,
     /// The clock.
     pub clock: Arc<dyn Clock>,
