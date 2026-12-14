@@ -42,9 +42,11 @@ cargo_package(
 
 # ---- Packaging and end-to-end
 #
+#   :release_exe the executable `fn_web_session` alone, stored as `bootstrap` in the zip
 #   :e2e_test   runs :release_exe against a loopback server that plays the Lambda runtime API, DynamoDB and Secrets
 #               Manager, and holds its answer to one session event and the calls it made
 #   :zip        the deployment package; not built unless :test and :e2e_test passed on that binary
+
 # The executable alone: `:release` holds the library's `.rlib` too, in an order that follows the units' content ids, and
 # the zip and the e2e test take a target's first output.
 release_exe(
