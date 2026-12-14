@@ -4,12 +4,13 @@
 # Cargo.toml by buildrules' cargo_package: the library, the executable `fn_notifier` (`bootstrap` in the deployment
 # package). See README.md.
 #
-#   :release   the function's executable
+#   :release   the release profile's library and executable (cargo_package's step)
+#   :release_exe the executable `fn_notifier` alone, stored as `bootstrap` in the zip
 #   :test      the unit tests of the library (against a fake DynamoDB and a fake SQS on loopback, and scripted answers of
 #              the login service and the notification service), and the integration tests (the process entry against a
 #              fake Lambda runtime API and DynamoDB; the executable run as a process), one marker each
-#   :e2e_test  runs the release executable against a loopback server that plays the Lambda runtime API, DynamoDB,
-#              Secrets Manager and SQS, on a stage without `central` and on a stage with it
+#   :e2e_test  runs :release_exe against a loopback server that plays the Lambda runtime API, DynamoDB, Secrets Manager
+#              and SQS, on a stage without `central` and on a stage with it
 #   :zip       the deployment package; not built unless :test and :e2e_test passed on that binary
 #   :lint      clippy, -D warnings
 #   :fmt       rustfmt
@@ -20,7 +21,7 @@
 load("@buildrules//rules/core:platform.bzl", "LINUX_X86_64")
 load("@buildrules//rules/zig:zig.bzl", "zig_test")
 load("//:buildrules.bzl", "cargo_package")
-load("//tools/lambda:lambda.bzl", "lambda_zip")
+load("//tools/lambda:lambda.bzl", "lambda_zip", "release_exe")
 
 cargo_package(
     path = ".",
@@ -30,10 +31,18 @@ cargo_package(
     ],
 )
 
-zig_test(  # buck-only: no build.zig counterpart; it runs the Rust executable of :release
+# The executable alone: `:release` holds the library's `.rlib` too, in an order that follows the units' content ids, and
+# the zip and the e2e test take a target's first output.
+release_exe(
+    name = "release_exe",
+    release = ":release",
+    exe = "fn_notifier",
+)
+
+zig_test(  # buck-only: no build.zig counterpart; it runs the Rust executable of :release_exe
     name = "e2e_test",
     src = "e2e_test.zig",
-    env_tools = {"BOOTSTRAP": ":release"},
+    env_tools = {"BOOTSTRAP": ":release_exe"},
     busybox = "buildrules//rules/pins:busybox",
     exec_compatible_with = LINUX_X86_64,
     zig = "buildrules//rules/pins:zig",
@@ -41,7 +50,7 @@ zig_test(  # buck-only: no build.zig counterpart; it runs the Rust executable of
 
 lambda_zip(
     name = "zip",
-    bootstrap = ":release",
+    bootstrap = ":release_exe",
     welded_tests = [":e2e_test", ":test"],
     visibility = ["PUBLIC"],
 )

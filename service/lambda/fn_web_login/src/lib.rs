@@ -8,10 +8,12 @@
 //! * [`github`]: the authorize URL, the code exchange and `GET /user`, over `HttpClient`;
 //! * [`oauth`]: the OAuth app's secret, read at cold start;
 //! * [`outcome`]: the failure codes of the callback;
-//! * [`runtime`]: the real clock and randomness, the stage's config table, the cold start, [`run`].
+//! * [`runtime`]: the real clock and randomness, the stage's config table, the cold start, [`run`];
+//! * [`args`]: the command line, empty on Lambda; the end-to-end test's `--github-origin`.
 //!
-//! `main.rs` forwards to [`run`]. See README.md for what the function decides and what it logs.
+//! `main.rs` forwards to [`run`] with the command line. See README.md for what the function decides and what it logs.
 
+pub mod args;
 mod callback;
 pub mod github;
 pub mod handler;

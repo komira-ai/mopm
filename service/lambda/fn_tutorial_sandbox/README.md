@@ -10,11 +10,11 @@ signed-in browser a sandbox on E2B and what it needs to reach it. A Rust functio
 | `src/start.rs` | the cold start: stage, settings, edge secret, E2B key; the two AWS clients |
 | `src/key.rs` | the E2B key: read at the cold start, kept once it is there, read again until then |
 | `src/log.rs` | the four log lines |
-| `src/args.rs` | the command line (one flag) |
+| `src/args.rs` | the command line: none on Lambda; `--aws-endpoint-url` and `--e2b-api-url` in the tests |
 | `src/clock.rs` | the system's time, shared |
 | `tests/fixtures/grants.json` | what the function's role may call, as the fake DynamoDB's grants; the stack's jest test holds the role to it |
 | `tests/run.rs` | `run` against one loopback server that plays the Lambda runtime API and the AWS endpoint |
-| `e2e_test.zig` | the built executable against the same kind of server (the `:e2e_test` target) |
+| `e2e_test.zig` | the built executable against the same kind of server, which also stands in for E2B behind `mopm_testing`'s TLS front (the `:e2e_test` target) |
 
 ## What it answers
 
@@ -90,10 +90,17 @@ The AWS clients are built without `aws-config`: the region from `AWS_REGION` and
 that request's `tutorial_unavailable` or `internal_error`, and a failed cold start is run again by Lambda. No other environment
 variable is read.
 
-## The flag
+## The flags
 
-`--aws-endpoint-url <url>` (optional) points the DynamoDB and Secrets Manager clients at one endpoint; the end-to-end test uses it.
-Lambda passes no argument. Any other argument, the flag without a value, or the flag twice fails the start.
+Lambda passes no argument, and then the AWS clients use the SDK's endpoints and E2B is `https://api.e2b.app`. Two optional flags
+are for the tests:
+
+- `--aws-endpoint-url <url>` points the DynamoDB and Secrets Manager clients at one endpoint.
+- `--e2b-api-url https://<host>[:<port>]` points E2B's create call at one origin: only `e2e_test.zig` passes it, to reach its E2B
+  stand-in on loopback. The HTTPS client still checks that origin's certificate against the system's roots. A value that is not
+  `https://` followed by a host and an optional port, with nothing after them, fails the start by name.
+
+Any other argument, a flag without a value, or a flag twice fails the start, by name, before anything is read.
 
 ## Tests
 
@@ -107,9 +114,10 @@ small test client: the production client refuses `http://`) or a scripted client
 |---|---|
 | `src/handler_tests.rs` | each refusal answers its exact status and body and E2B sees no request; the create body is the design note's, the key is only in `x-api-key`; the 201 answer, headers and log line; a null domain and the end of the sandbox; two requests both succeed; every error case of `tests/contract/api-v2/tutorial-sandbox.json` |
 | `src/unavailable_tests.rs` | each way of failing is 503 with `retry-after: 30`, the exact body and the exact log line; E2B is not called when the cause is ours; the key written later is picked up, a present key is read once |
-| `src/start_tests.rs` | the command line, the environment, cold-start failures by name, the stores' failures, the API Gateway adapter's paths |
+| `src/args_tests.rs` | the command line: each flag, both together, an `--e2b-api-url` that is not an https origin, anything else refused, each refusal's message |
+| `src/start_tests.rs` | the AWS endpoint flag's clients, the environment, cold-start failures by name, the stores' failures, the API Gateway adapter's paths |
 | `tests/run.rs` | `run` starts, answers one event and posts the answer to the runtime |
-| `e2e_test.zig` | the release executable, run against a loopback runtime API and AWS endpoint |
+| `e2e_test.zig` | the release executable, run against a loopback runtime API, AWS endpoint and E2B stand-in: the cold start's reads in order; two requests refused at the gate before any table or E2B call; a signed-in request that reads the session, reads the key it did not find at the start, sends the exact create call and answers the exact 201; one that E2B answers 429, answered 503 with `retry-after: 30` and no second key read; one exact log line each |
 
 Every answer and log line a test reads is also checked, by `Rig::send`, for the E2B key, the access token (except in the 201
 body), the session token, the CSRF value and the edge value.

@@ -157,9 +157,9 @@ rustversion 1.0.23 21013
 ruzstd 0.9.1 106716
 ryu 1.0.23 52823
 semver 1.0.28 33064
-serde 1.0.229 83669
-serde_core 1.0.229 63100
-serde_derive 1.0.229 59864
+serde 1.0.230 83171
+serde_core 1.0.230 62430
+serde_derive 1.0.230 59724
 serde_dynamo 4.3.0 72316
 serde_json 1.0.154 158079
 serde_path_to_error 0.1.20 18046

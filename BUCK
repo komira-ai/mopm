@@ -1283,7 +1283,8 @@ export_file(
     visibility = ["//service/lambda/core:"],
 )
 
-# The website's contract examples, for mopm_web's error envelope test.
+# The website's contract examples, for the error envelope test of the Rust crate in service/lambda/web
+# (an `extra_srcs` of its cargo_package).
 export_file(
     name = "lambda.contract.v2.web-auth.json",
     src = "tests/contract/api-v2/web-auth.json",
@@ -1636,9 +1637,9 @@ filegroup(
 # Every tracked file hygiene scans (tests/drivers/hygiene.zig), staged by path under
 # BUILDRULES_TEST_WORK: the root package's files (a glob skips dotfiles, so those are named)
 # and each sub-package's `lint_files` (a package boundary hides its files from this glob).
-# Not scanned: platforms/BUCK and toolchains/BUCK, byte copies of komira's files that
-# cannot carry a `lint_files` target of their own (toolchains is another cell) without
-# ceasing to be copies; komira's own hygiene scan reads the originals.
+# Not scanned: platforms/ and toolchains/, mopm's own files (not copies of komira's). Neither
+# has a `lint_files` target and neither is in _LINT_PACKAGES; toolchains/ is another cell
+# (.buckconfig [cells]).
 _LINT_DOTFILES = [
     ".buckconfig",
     ".gitignore",

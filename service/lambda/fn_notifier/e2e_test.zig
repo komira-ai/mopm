@@ -533,7 +533,13 @@ fn run(script: *const Script) !void {
     state.finished.wait();
     std.posix.kill(child.id, std.posix.SIG.KILL) catch {};
     watcher.join();
-    _ = child.wait() catch {};
+    // How the process ended: its own exit (code or signal) when it died first, else the kill above. Zig reports a
+    // failed exec of the child here, as the error of `wait`, not from `spawn`.
+    var wait_error: ?anyerror = null;
+    const term: ?std.process.Child.Term = child.wait() catch |e| blk: {
+        wait_error = e;
+        break :blk null;
+    };
 
     state.mu.lock();
     defer state.mu.unlock();
@@ -543,7 +549,9 @@ fn run(script: *const Script) !void {
         return error.Unexpected;
     }
     if (state.bodies.items.len != script.events.len) {
-        std.debug.print("{d} of {d} events answered (exited: {})\n", .{ state.bodies.items.len, script.events.len, state.exited });
+        std.debug.print("{d} of {d} events answered (exited: {}, ended: {any}, wait error: {any})\n", .{
+            state.bodies.items.len, script.events.len, state.exited, term, wait_error,
+        });
         return error.NoResponse;
     }
     for (state.paths.items, state.bodies.items, 1..) |path, body, n| {

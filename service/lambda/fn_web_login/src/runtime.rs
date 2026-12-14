@@ -1,12 +1,14 @@
 //! What turns the library into a running Lambda function: the real clock and random source, the stage's `config` table
 //! over DynamoDB, the cold start that reads everything the function needs once ([`cold_start`]), the log format, and
-//! [`run`], which `main.rs` forwards to.
+//! [`run`], which `main.rs` forwards to with the command line.
 //!
 //! The environment variable the function reads is `AWS_LAMBDA_FUNCTION_NAME` (`mopm-<stage>-<function>`), a
 //! platform-set marker that names the stage and so its tables and secrets. The AWS SDK reads its own provider-standard
 //! variables (credentials, region, endpoint). Nothing else is configuration from the environment: the redirect URI, the
-//! site origin and the two-factor rule are the `stage_settings` item.
+//! site origin and the two-factor rule are the `stage_settings` item. The command line is empty on Lambda; the
+//! end-to-end test alone passes `--github-origin` ([`crate::args`]).
 
+use std::ffi::OsString;
 use std::fmt;
 use std::sync::Arc;
 
@@ -28,6 +30,7 @@ use mopm_web::settings::{
 use thiserror::Error;
 use tracing_subscriber::fmt::MakeWriter;
 
+use crate::args::{Args, ArgsError};
 use crate::github::GitHubEndpoints;
 use crate::login::WebLogin;
 use crate::oauth::{OAuthApp, OAuthError};
@@ -122,8 +125,12 @@ pub enum StartupError {
 }
 
 /// Reads what the function needs once, at cold start: the stage's settings, the edge secret and the OAuth app, and the
-/// system's root certificates for HTTPS to GitHub. Anything missing or invalid fails the start.
-pub async fn cold_start(config: &SdkConfig, name: &FunctionName) -> Result<App, StartupError> {
+/// system's root certificates for HTTPS to GitHub, found at `github`. Anything missing or invalid fails the start.
+pub async fn cold_start(
+    config: &SdkConfig,
+    name: &FunctionName,
+    github: GitHubEndpoints,
+) -> Result<App, StartupError> {
     let http =
         HyperHttpClient::with_native_roots(MAX_RESPONSE_BYTES).map_err(StartupError::HttpClient)?;
     build(
@@ -131,6 +138,7 @@ pub async fn cold_start(config: &SdkConfig, name: &FunctionName) -> Result<App, 
         SecretsManagerReader::new(aws_sdk_secretsmanager::Client::new(config)),
         name,
         http,
+        github,
     )
     .await
 }
@@ -140,6 +148,7 @@ async fn build(
     secrets: SecretsManagerReader,
     name: &FunctionName,
     http: HyperHttpClient,
+    github: GitHubEndpoints,
 ) -> Result<App, StartupError> {
     let stage = &name.stage;
     let settings = StageSettings::load(&DynamoConfigTable::new(
@@ -153,7 +162,7 @@ async fn build(
         settings,
         edge,
         app,
-        github: GitHubEndpoints::production(),
+        github,
         auth: DynamoAuthStore::new(
             dynamo.clone(),
             AuthTables::for_stage(stage.as_str()),
@@ -190,6 +199,8 @@ where
 /// Why [`run`] returned. `Debug` is the message, so that the process's exit prints it as written.
 #[derive(Error)]
 pub enum RunError {
+    #[error("the command line: {0}")]
+    Args(#[from] ArgsError),
     #[error("installing the log: {0}")]
     Logging(#[from] tracing::subscriber::SetGlobalDefaultError),
     #[error("the function cannot start: {0}")]
@@ -204,12 +215,14 @@ impl fmt::Debug for RunError {
     }
 }
 
-/// Installs the log, starts, and serves invocations until the runtime stops.
-pub async fn run() -> Result<(), RunError> {
+/// Reads the command line (`args`, the arguments after the program's name), installs the log, starts, and serves
+/// invocations until the runtime stops. A command line that is refused stops it before anything else.
+pub async fn run<I: IntoIterator<Item = OsString>>(args: I) -> Result<(), RunError> {
+    let args = Args::parse(args)?;
     tracing::subscriber::set_global_default(subscriber(std::io::stdout))?;
     let name = function_name_from_env().map_err(StartupError::from)?;
     let config = aws_config::load_defaults(BehaviorVersion::latest()).await;
-    let app = Arc::new(cold_start(&config, &name).await?);
+    let app = Arc::new(cold_start(&config, &name, args.github).await?);
     let handler = service_fn(move |event: LambdaEvent<ApiGatewayV2httpRequest>| {
         let app = app.clone();
         async move { Ok::<_, std::convert::Infallible>(app.handle_event(event.payload).await) }

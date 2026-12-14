@@ -56,18 +56,25 @@ for HTTPS to GitHub. Anything missing or invalid fails the start by name, withou
 variable the function reads is `AWS_LAMBDA_FUNCTION_NAME` (`mopm-<stage>-<function>`); the AWS SDK reads its own (credentials,
 region, endpoint).
 
+The command line is empty on Lambda, and then GitHub is `https://github.com` and `https://api.github.com`. The one flag,
+`--github-origin https://<host>[:<port>]`, points both at one origin: only `e2e_test.zig` passes it, to reach its GitHub stand-in on
+loopback (`src/args.rs`). The HTTPS client still checks that origin's certificate against the system's roots. Any other argument, or
+an origin that is not `https://` and a host with nothing after it, stops the start by name before anything is called.
+
 ## Layout
 
 | file | what |
 |---|---|
-| `src/main.rs` | forwards to `run` |
+| `src/main.rs` | forwards to `run` with the command line |
+| `src/args.rs` | the command line: none on Lambda, `--github-origin` in the end-to-end test |
 | `src/runtime.rs` | the clock, the OS randomness, the config table over DynamoDB, `cold_start`, the log, `run` |
 | `src/handler.rs` | API Gateway event in and out, the edge check, the route, the log line |
 | `src/start.rs`, `src/callback.rs` | the two routes, over the ports (`login::WebLogin`) |
 | `src/github.rs` | the authorize URL, the code exchange, `GET /user`, over `HttpClient` |
 | `src/oauth.rs` | the OAuth app's secret |
 | `src/outcome.rs` | the failure codes |
-| `tests/process.rs`, `e2e_test.zig` | the executable against a fake Lambda runtime API, DynamoDB and Secrets Manager (Cargo, Buck2) |
+| `tests/process.rs` | the executable against a fake Lambda runtime API, DynamoDB and Secrets Manager: one start; a refused command line |
+| `e2e_test.zig` | the release executable against the same fakes and a GitHub stand-in behind `mopm_testing`'s TLS front (Buck2): a start, a sign-in with its rows, a replay, a wrong state, an account without two-factor authentication |
 
 ## Tests
 

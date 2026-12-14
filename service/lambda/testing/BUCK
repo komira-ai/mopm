@@ -1,6 +1,7 @@
-# mopm_testing: in-memory adapters and the contract scenarios the real adapters are held to. Built from Cargo.toml by
-# buildrules' cargo_package.
+# mopm_testing: in-memory adapters and the contract scenarios the real adapters are held to, and `tls_front`, the TLS front of
+# the functions' end-to-end tests. Built from Cargo.toml by buildrules' cargo_package.
 load("//:buildrules.bzl", "cargo_package")
+load("//tools/lambda:lambda.bzl", "release_exe")
 
 # The web sign-in function's grants (tests/fixtures/web_login_grants.json): `fake_dynamo` reads them with `include_str!`
 # from the library's sources, so they are an input of every compile of this crate, not only of its tests.
@@ -19,9 +20,26 @@ export_file(
     visibility = ["//service/infra/stacks:"],
 )
 
+# src/tls_front.rs embeds the test certificate for 127.0.0.1 and its key, and its tests the CA, from mopm_aws's fixtures with
+# `include_bytes!` at their real paths.
 cargo_package(
     path = ".",
-    extra_srcs = [":web_login_grants.json", ":web_session_grants.json"],
+    extra_srcs = [
+        "//service/lambda/aws:ca.der",
+        "//service/lambda/aws:leaf.der",
+        "//service/lambda/aws:leaf_key.der",
+        ":web_login_grants.json",
+        ":web_session_grants.json",
+    ],
+)
+
+# The executable `tls_front` alone (the `:release` step holds the library's `.rlib` too): the TLS front a function's
+# e2e_test.zig puts before its plain loopback server, given to the test in an environment variable (`env_tools`).
+release_exe(
+    name = "tls_front",
+    release = ":release",
+    exe = "tls_front",
+    visibility = ["//service/lambda/..."],
 )
 
 # This package's files, for //:hygiene (a package boundary hides them from the root package's glob).

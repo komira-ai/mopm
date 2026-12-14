@@ -1,16 +1,17 @@
-# Buck2 configuration of mopm: komira's build rules, with komira fetched as a
-# git external cell. This is komira's tools/build/consumer.buckconfig with the
-# root cell named `mopm`; see that file for what each section is for.
+# Buck2 configuration of mopm: buildrules' rules, and komira for the Mojo
+# compiler of the end-to-end tests, each fetched as a git external cell. It
+# began as komira's tools/build/consumer.buckconfig with the root cell named
+# `mopm`.
 #
 # The cell must be called `komira`: output paths contain the cell name, and
 # keeping it gives komira's toolchain actions the same digests as in a
 # komira checkout, so both share remote-cache entries.
 #
-# Two directories here are copies from komira:
-#   toolchains/BUCK  from tools/build/cells/toolchains/BUCK
-#   platforms/BUCK   from tools/build/platforms/default/BUCK
-# and `buck2` / `tools/buck2` are komira's, byte for byte: the same buck2
-# release as komira's, so the actions are keyed alike.
+# `buck2` / `tools/buck2` are komira's, byte for byte: the same buck2 release
+# as komira's, so the actions are keyed alike. toolchains/BUCK (the
+# `toolchains` cell) and platforms/BUCK are mopm's own, not copies of komira's:
+# toolchains/BUCK holds buildrules' rust_toolchains and cxx_toolchains, and
+# platforms/BUCK registers buildrules' execution platforms.
 #
 # Remote execution is not configured here: no endpoint or worker property
 # set belongs in this public repository. Without any, every action runs on

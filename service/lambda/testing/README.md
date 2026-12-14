@@ -1,6 +1,6 @@
 # mopm_testing
 
-Test support for the ports; no function links it.
+Test support for the ports; no function links it, and no zip holds `tls_front`.
 
 * `memory_store`, `memory_auth`, `memory_publish`, `memory_namespaces`, `memory_web_login`: the in-memory implementations. Each method takes its lock, checks and
   writes, and never awaits while holding it, so it is atomic, which is what the DynamoDB adapters get from conditions.
@@ -34,3 +34,8 @@ Test support for the ports; no function links it.
   (`tests/fixtures/web_login_grants.json`: put and update on `web_logins`, get and put on `namespaces`, no delete; every
   other table denied).
 * `fake_http`: a scripted HTTP server on loopback for the adapters of the other AWS services.
+* `tls_front`, and the executable of the same name: the TLS side of the functions' end-to-end tests (`fn_*/e2e_test.zig`).
+  `tls_front --to 127.0.0.1:<port>` listens on 127.0.0.1, port 0, with the test-only certificate for 127.0.0.1 of
+  `service/lambda/aws/tests/fixtures` (rustls on AWS-LC), writes its address and a newline to stdout, passes each connection's
+  decrypted bytes to the test's plain server and back, and ends when its stdin ends. A failed handshake or a refused backend
+  closes that connection only, named on stderr.

@@ -205,6 +205,7 @@ async fn a_cold_start_reads_the_settings_the_edge_secret_and_the_oauth_app_and_a
         secrets_reader(&aws.endpoint()),
         &function(),
         no_roots_client(),
+        GitHubEndpoints::production(),
     )
     .await
     .unwrap();
@@ -265,6 +266,7 @@ async fn start_failure(
         secrets_reader(&aws.endpoint()),
         &function(),
         no_roots_client(),
+        GitHubEndpoints::production(),
     )
     .await
     .err()
@@ -321,7 +323,13 @@ async fn a_cold_start_builds_the_https_client_from_the_systems_roots_or_fails_na
         vec![("mopm/t/edge-origin", EDGE), ("mopm/t/github-oauth", OAUTH)],
         Some(settings_item()),
     );
-    match cold_start(&sdk_config(&aws.endpoint()), &function()).await {
+    match cold_start(
+        &sdk_config(&aws.endpoint()),
+        &function(),
+        GitHubEndpoints::production(),
+    )
+    .await
+    {
         Ok(app) => assert_eq!(app.settings.site_origin, "https://mopm.test"),
         Err(err) => assert!(
             err.to_string().starts_with(
@@ -343,9 +351,46 @@ fn a_run_that_stops_says_why_in_debug_as_in_display() {
         format!("{stopped:?}"),
         "the Lambda runtime stopped: the runtime API closed"
     );
+    let args = RunError::from(ArgsError::Unknown("serve".to_string()));
+    assert_eq!(
+        format!("{args:?}"),
+        "the command line: unknown argument \"serve\""
+    );
     let startup = RunError::from(StartupError::from(SetupError::FunctionNameMissing));
     assert_eq!(
         format!("{startup:?}"),
         "the function cannot start: AWS_LAMBDA_FUNCTION_NAME is not set"
+    );
+}
+
+#[tokio::test]
+async fn a_cold_start_sends_the_browser_to_the_github_it_is_given() {
+    let dynamo = dynamo_with(ROLE_GRANTS);
+    dynamo.seed("mopm-t-config", settings_item());
+    let aws = aws_fake(
+        vec![("mopm/t/edge-origin", EDGE), ("mopm/t/github-oauth", OAUTH)],
+        None,
+    );
+    let app = build(
+        dynamo_client(&dynamo.endpoint()),
+        secrets_reader(&aws.endpoint()),
+        &function(),
+        no_roots_client(),
+        GitHubEndpoints::new("https://127.0.0.1:4443", "https://127.0.0.1:4443"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        app.github,
+        GitHubEndpoints::new("https://127.0.0.1:4443", "https://127.0.0.1:4443")
+    );
+    let resp = app.handle(&start_request(Some("/tutorial/hello"))).await;
+    assert_eq!(resp.status, 302);
+    let location = resp.header("location").unwrap();
+    assert!(
+        location.starts_with(
+            "https://127.0.0.1:4443/login/oauth/authorize?client_id=Ov23liFakeClientId00&"
+        ),
+        "{location}"
     );
 }
