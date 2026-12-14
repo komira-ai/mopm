@@ -47,6 +47,8 @@ const State = struct {
     finished: std.Thread.ResetEvent = .{},
     /// Set when the bootstrap's stdout reached EOF: the process is gone or going.
     exited: bool = false,
+    /// Everything the bootstrap printed on stdout (its JSON log lines), shown when it posts no response.
+    stdout: std.ArrayList(u8),
 };
 
 /// Drains the bootstrap's stdout until EOF, which is the process ending, then signals `finished` so the
@@ -56,6 +58,9 @@ fn watchChild(state: *State, file: std.fs.File) void {
     while (true) {
         const n = file.read(&tmp) catch break;
         if (n == 0) break;
+        state.mu.lock();
+        state.stdout.appendSlice(tmp[0..n]) catch {};
+        state.mu.unlock();
     }
     state.mu.lock();
     state.exited = true;
@@ -207,7 +212,7 @@ test "bootstrap takes an alarm event on a stage without central and reads nothin
     const a = arena_state.allocator();
     const exe = try std.process.getEnvVarOwned(a, "BOOTSTRAP");
 
-    var state = State{ .gpa = a, .calls = std.ArrayList([]u8).init(a) };
+    var state = State{ .gpa = a, .calls = std.ArrayList([]u8).init(a), .stdout = std.ArrayList(u8).init(a) };
     const addr = try std.net.Address.parseIp("127.0.0.1", 0);
     var server = try addr.listen(.{});
     defer server.deinit();
@@ -247,7 +252,13 @@ test "bootstrap takes an alarm event on a stage without central and reads nothin
     state.finished.wait();
     std.posix.kill(child.id, std.posix.SIG.KILL) catch {};
     watcher.join();
-    _ = child.wait() catch {};
+    // How the process ended: its own exit (code or signal) when it died first, else the kill above. Zig reports a
+    // failed exec of the child here, as the error of `wait`, not from `spawn`.
+    var wait_error: ?anyerror = null;
+    const term: ?std.process.Child.Term = child.wait() catch |e| blk: {
+        wait_error = e;
+        break :blk null;
+    };
 
     state.mu.lock();
     defer state.mu.unlock();
@@ -256,7 +267,7 @@ test "bootstrap takes an alarm event on a stage without central and reads nothin
         return error.UnexpectedCall;
     }
     const body = state.posted_body orelse {
-        std.debug.print("bootstrap posted no response (exited: {})\n", .{state.exited});
+        std.debug.print("bootstrap posted no response (exited: {}, ended: {any}, wait error: {any}); stdout:\n{s}\n", .{ state.exited, term, wait_error, state.stdout.items });
         return error.NoResponse;
     };
     try std.testing.expectEqualStrings(response_path, state.posted_path.?);

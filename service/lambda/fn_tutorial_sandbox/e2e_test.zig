@@ -662,7 +662,13 @@ test "the function refuses two requests at the gate, creates a sandbox for a sig
     state.finished.wait();
     std.posix.kill(child.id, std.posix.SIG.KILL) catch {};
     watcher.join();
-    _ = child.wait() catch {};
+    // How the process ended: its own exit (code or signal) when it died first, else the kill above. Zig reports a
+    // failed exec of the child here, as the error of `wait`, not from `spawn`.
+    var wait_error: ?anyerror = null;
+    const term: ?std.process.Child.Term = child.wait() catch |e| blk: {
+        wait_error = e;
+        break :blk null;
+    };
 
     state.mu.lock();
     defer state.mu.unlock();
@@ -672,8 +678,8 @@ test "the function refuses two requests at the gate, creates a sandbox for a sig
     }
     if (state.responses.items.len < invocations.len) {
         std.debug.print(
-            "function posted {d} of {d} responses (child exited: {}); calls: {d}; stdout:\n{s}\n",
-            .{ state.responses.items.len, invocations.len, state.exited, state.calls.items.len, state.stdout.items },
+            "function posted {d} of {d} responses (child exited: {}, ended: {any}, wait error: {any}); calls: {d}; stdout:\n{s}\n",
+            .{ state.responses.items.len, invocations.len, state.exited, term, wait_error, state.calls.items.len, state.stdout.items },
         );
         return error.MissingResponse;
     }
