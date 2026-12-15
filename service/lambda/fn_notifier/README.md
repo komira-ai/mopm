@@ -4,7 +4,8 @@ The stage's notifier (`docs/design/central-login-and-notifications.md`, sections
 alarms sends its `ALARM` and `OK` transitions to the SNS topic `mopm-<stage>-alarms`; the API sends account events (a member added to
 or removed from a namespace, an API token created) to the SQS queue `mopm-<stage>-notify`. This function takes the messages of both
 and publishes them to the environment's notification service. The library holds everything; `src/main.rs` calls
-`fn_notifier::runtime::main` and nothing else (the executable is `fn_notifier`, `bootstrap` in the deployment package).
+`fn_notifier::runtime::main` with its arguments and nothing else (the executable is `fn_notifier`, `bootstrap` in the deployment
+package).
 
 **A stage without a `central` block is not hooked in.** The function reads the stage's `stage_settings` item at cold start and, when
 it has no `central_*` attributes, takes every message (SNS or SQS) and answers it with success: it reads no secret, writes no row, sends no
@@ -80,6 +81,21 @@ A cold start on a hooked-in stage stops by name when the key's secret is missing
 found, or when the HTTPS client cannot be built. Each record's outcome is one log line (`tracing`, JSON lines); no token, credential or
 key is logged.
 
+## The flag
+
+Lambda passes no argument, and then the login service and the notification service are where the stage's settings say. One
+optional flag is for the end-to-end test only:
+
+- `--central-endpoint https://<host>[:<port>]` replaces the origin (scheme, host and port) of both `central_issuer_url` and
+  `central_notifications_url` with the one given, and keeps their paths. Only `e2e_test.zig` passes it, to reach its stand-in of
+  both services on loopback; nothing passes it on Lambda. The HTTPS client still checks that origin's certificate against the
+  system's roots. The stage's settings keep refusing a port in the `central_*` URLs and gain no key: this flag is the only way to
+  a port, and no environment variable does the same.
+
+A value that is not `https://` followed by a host and an optional port, with nothing after them, any other argument, the flag
+without a value, or the flag twice stops the start: the log line names it and the process exits with a failure before it reads
+its name or makes any call.
+
 ## Modules
 
 | module | what |
@@ -94,7 +110,8 @@ key is logged.
 | `call` | `Failure`: what a status or a missing answer means for the message; the 10-second timeout |
 | `dead_letters` | `DeadLetters`: `SendMessage` to the notifier's queue |
 | `handler` | `Notifier`: one SNS or SQS event, record by record, and each record's `Outcome` |
-| `startup` | `cold_start`: the settings, then (with `central` only) the key, the queue and the HTTPS client |
+| `args` | the command line: none on Lambda; `--central-endpoint` in the end-to-end test |
+| `startup` | `cold_start`: the settings, then (with `central` only) the key, the queue and the HTTPS client; the flag's origin |
 | `clock`, `runtime` | the system clock; `AWS_LAMBDA_FUNCTION_NAME` (the one variable read), the SDK clients, `lambda_runtime::run` |
 
 The function's role may `GetItem` the `stage_settings` item and `GetItem`, `PutItem` and `UpdateItem` the `alarm_episode#*` rows of
@@ -112,10 +129,13 @@ read its key's secret, take the notify queue's messages, and `GetQueueUrl` and
 | `src/account_tests.rs` | the three kinds and their fixed text; the message read, its keys, and each refusal of it |
 | `src/account_handler_tests.rs` | section 4.2's behaviours: each kind's exact publish, who is told and who is not, no linked recipient, and the failure table |
 | `src/handler_tests.rs` | section 4.1's behaviours and its failure table against scripted services, a fake DynamoDB with the role's grants and a fake SQS |
-| `src/startup_tests.rs` | a stage without `central` takes each SNS or SQS message and calls nothing; a hooked-in stage reads the stage's own `namespace_members` and `users`; a hooked-in stage's start, and each missing piece by name |
+| `src/args_tests.rs` | the command line: no flag, an https origin, each value that is not one, anything else refused, each refusal's message; the origin replaced and the path kept |
+| `src/startup_tests.rs` | a stage without `central` takes each SNS or SQS message and calls nothing; a hooked-in stage reads the stage's own `namespace_members` and `users`; a hooked-in stage's start, and each missing piece by name; both services moved to the flag's origin with their paths, or left where the settings say |
 | `tests/runtime_test.rs` | the process entry on a stage without `central`: two alarm events answered with success, and one call, the settings item |
-| `tests/main_test.rs` | the executable run as a process with a malformed function name exits with a failure |
-| `e2e_test.zig` | the release executable on a stage without `central` (one alarm event) and on a stage with `central` (its cold start, an `OK` with no live episode, account events with no linked recipient, and four refused records dead-lettered): each answer, and every AWS call in order and byte for byte; no event reaches the login or notification service |
+| `tests/main_test.rs` | the executable run as a process with a malformed function name, or with a command line it does not take, exits with a failure and logs why, and calls nothing |
+| `e2e_test.zig`, `e2e_checks.zig` | the release executable on a stage without `central` (one alarm event) and on a stage with `central` (its cold start, an `OK` with no live episode, account events with no linked recipient, and four refused records dead-lettered); then, with `--central-endpoint` and a stand-in of the login service and the notification service behind `mopm_testing`'s TLS front, an alarm, its resolve and an account event published, and each answer of the services (422, 503, 401 then 201, 401 twice, a 404 of the login service): each answer, every call in order and byte for byte, and each app credential's header, claims and signature |
 
 Each file of `tests/` that sets the process's environment holds one test. Everything is on loopback with ports from the system; the
-login service and the notification service are scripted in memory.
+login service and the notification service are scripted in memory in the unit tests and played by `e2e_test.zig`'s stand-in in the
+end-to-end test. The end-to-end test sets `SSL_CERT_FILE` in the executable's environment to the test CA: the HTTPS library
+(rustls-native-certs) reads it in place of the system's roots, and the function's own code reads no such variable.
