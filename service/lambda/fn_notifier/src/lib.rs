@@ -16,13 +16,15 @@
 //! * [`call`]: what a failed call means for the message;
 //! * [`dead_letters`]: the notifier's dead-letter queue;
 //! * [`handler`]: one SNS or SQS event;
+//! * [`args`]: the command line, empty on Lambda; `--central-endpoint` for the end-to-end test;
 //! * [`startup`]: the cold start, generic over the config table, the secret reader, the HTTPS client and the clock;
 //! * [`clock`]: the system clock;
 //! * [`runtime`]: the wiring to the AWS SDK and `lambda_runtime`; the executable (`src/main.rs`) only calls
-//!   [`runtime::main`].
+//!   [`runtime::main`] with its arguments.
 
 pub mod account;
 pub mod alarm;
+pub mod args;
 pub mod call;
 pub mod clock;
 pub mod credential;

@@ -1,5 +1,6 @@
 //! The cold start: a stage without `central` is not hooked in and reads nothing past its settings; a stage with it
-//! reads its key and finds its queue, and each missing piece stops the start by name.
+//! reads its key and finds its queue, and each missing piece stops the start by name; `--central-endpoint`'s origin
+//! moves both central services, keeping their paths.
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -12,6 +13,7 @@ use mopm_testing::memory_publish::MemorySecrets;
 use mopm_web::settings::{parse_function_name, FunctionName};
 use serde_json::{json, Value};
 
+use crate::args::CentralEndpoint;
 use crate::handler::{Notifier, Outcome};
 use crate::startup::{cold_start, AwsClients, StartupError};
 use crate::test_support::{
@@ -99,6 +101,7 @@ async fn start_with(
         fakes.clients(),
         http,
         clock(),
+        None,
     )
     .await
 }
@@ -332,5 +335,70 @@ async fn a_queue_url_missing_from_the_answer_stops_the_start() {
     assert_eq!(
         r.err().unwrap().to_string(),
         "the dead-letter queue: infrastructure fault: sqs GetQueueUrl of mopm-beta-notifier-dlq answered no URL"
+    );
+}
+
+#[tokio::test]
+async fn a_central_endpoint_moves_both_services_to_its_origin_and_keeps_their_paths() {
+    let fakes = Fakes::start(fake_sqs(200));
+    let secrets = MemorySecrets::new();
+    secrets.set(SECRET, &key_secret());
+    let http = Shared::new(vec![token("svc-1", 300), reply(201, "{}")]);
+    let handle = http.clone();
+    let mut item = settings(true);
+    item.get_mut("stage_settings").unwrap()["central_notifications_url"] =
+        json!("https://notify.example.com/v1");
+    let endpoint = CentralEndpoint::parse("https://127.0.0.1:4443".to_string()).unwrap();
+    let notifier = cold_start(
+        &name(),
+        &item,
+        &secrets,
+        fakes.clients(),
+        || Ok(http),
+        clock(),
+        Some(&endpoint),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        notifier
+            .handle_event(&event("mopm-beta-group-dlq-depth", "ALARM", FIRST.0))
+            .await,
+        Ok(vec![Outcome::Published {
+            key: "dead_letters:group-dlq-depth:1796465730123000".to_string(),
+            resolve: false
+        }])
+    );
+    let urls: Vec<String> = handle.requests().into_iter().map(|r| r.url).collect();
+    assert_eq!(
+        urls,
+        vec![
+            "https://127.0.0.1:4443/v1/identity/service-token".to_string(),
+            "https://127.0.0.1:4443/v1/v1/notifications".to_string(),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn without_a_central_endpoint_both_services_are_where_the_settings_say() {
+    let fakes = Fakes::start(fake_sqs(200));
+    let secrets = MemorySecrets::new();
+    secrets.set(SECRET, &key_secret());
+    let http = Shared::new(vec![token("svc-1", 300), reply(201, "{}")]);
+    let handle = http.clone();
+    let notifier = start_with(true, &secrets, &fakes, || Ok(http))
+        .await
+        .unwrap();
+    notifier
+        .handle_event(&event("mopm-beta-group-dlq-depth", "ALARM", FIRST.0))
+        .await
+        .unwrap();
+    let urls: Vec<String> = handle.requests().into_iter().map(|r| r.url).collect();
+    assert_eq!(
+        urls,
+        vec![
+            "https://login.example.com/v1/identity/service-token".to_string(),
+            "https://notify.example.com/v1/notifications".to_string(),
+        ]
     );
 }

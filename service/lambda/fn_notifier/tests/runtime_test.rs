@@ -1,4 +1,4 @@
-//! The process entry (`fn_notifier::runtime::main`) end to end on a stage without `central`: it reads its name from the
+//! The process entry (`fn_notifier::runtime::main`, with no arguments, as Lambda starts it) end to end on a stage without `central`: it reads its name from the
 //! environment, builds the AWS clients from the SDK's own configuration, reads the stage's settings, polls a fake Lambda
 //! runtime API for two SNS events (an `ALARM` and an `OK` of an alarm), answers each with success, and exits with a
 //! failure when the runtime API stops. The one call it makes is the read of the `stage_settings` item: no secret, no
@@ -179,7 +179,7 @@ fn a_stage_without_central_takes_each_alarm_message_and_reads_nothing_but_its_se
         std::env::set_var(k, v);
     }
 
-    let exit = fn_notifier::runtime::main();
+    let exit = fn_notifier::runtime::main(Vec::new());
 
     assert!(
         exit == ExitCode::FAILURE,
