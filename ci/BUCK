@@ -14,6 +14,8 @@ filegroup(
         "drivers": "//:drivers_coverage_floor",
         "fake_registry": "//:fake_registry_coverage_floor",
         "group_e2e": "//:group_e2e_coverage_floor",
+        "image_push": "//:image_push_coverage_floor",
+        "image_smoke": "//:image_smoke_coverage_floor",
         "service_api": "//service/api:coverage_floor",
         "service_infra_access": "//service/infra/access:coverage_floor",
         "service_infra_dns": "//service/infra/dns:coverage_floor",
