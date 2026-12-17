@@ -36,7 +36,7 @@ COPY --chmod=0755 mopm /usr/local/bin/mopm
 # The Mojo toolchain's telemetry is off: with no network it can never be sent, and with it on every `mopm run` waits about
 # 20 s after the program's output for the export to give up. ENV covers `docker run`; the profile script covers a login
 # shell (E2B runs commands as `bash -l`), which may not inherit the image's environment.
-ENV MODULAR_TELEMETRY_ENABLED=false
+ENV MODULAR_TELEMETRY_ENABLED=true
 COPY --chmod=0644 mopm.sh /etc/profile.d/mopm.sh
 
 USER user
