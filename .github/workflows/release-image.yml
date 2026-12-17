@@ -8,7 +8,8 @@ name: release-image
 # verified linux tarball of the same release, never rebuilt. The build writes the image as an archive (an OCI image layout, OCI media
 # types, which `docker load` also reads) with a BuildKit builder pinned by digest; the runner's Docker loads that archive, and
 # tests/drivers/image_smoke.zig tests the loaded image with no network (`docker run --network none`): `mopm --version` is the
-# version, the binary is the tarball's byte for byte, the labels, the user, telemetry off in `docker run` and in `bash -l`, and
+# version, the binary is the tarball's byte for byte, the labels, the user, telemetry off in `docker run` and in `bash -l`, the
+# preinstalled Mojo is mopm's default (`default_mojo` of src/core/scaffold.zig: a new project pins it and syncs with no download), and
 # every tutorial lesson synced with --locked with no download, each action printing the output its lesson.md shows, and built.
 # The archive that passed is uploaded as the artifact image-<arch>; image-push (release.yml, after publish) pushes exactly
 # those bytes. Nothing here pushes, signs or writes anywhere. tests/drivers/release_lint.zig (imageProblems) holds the legs,
@@ -73,7 +74,7 @@ jobs:
           VERSION: ${{ inputs.version }}
           TARGET: ${{ matrix.target }}
           ARCH: ${{ matrix.arch }}
-        run: '"$RUNNER_TEMP/image_smoke" --image "mopm-image:$VERSION-$ARCH" --version "$VERSION" --revision "$GITHUB_SHA" --tarball "dist/mopm-$VERSION-$TARGET.tar.gz" --lessons tutorial/lessons'
+        run: '"$RUNNER_TEMP/image_smoke" --image "mopm-image:$VERSION-$ARCH" --version "$VERSION" --revision "$GITHUB_SHA" --tarball "dist/mopm-$VERSION-$TARGET.tar.gz" --lessons tutorial/lessons --scaffold src/core/scaffold.zig'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: image-${{ matrix.arch }}

@@ -44,7 +44,8 @@ WORKDIR /home/user
 
 # The toolchain of mopm's default Mojo version, in the user's shared cache (~/.cache/mopm/pkgs), owned by `user`: a throwaway
 # package made by `mopm new` (so its [toolchain] is mopm's default), locked (a package with no dependency locks offline) and
-# synced with --locked. The package and its environment are removed; the cache stays, so `mopm sync --locked` of any
+# synced with --locked (the smoke test checks that a new project pins the `default_mojo` of src/core/scaffold.zig and syncs from
+# this cache with no download). The package and its environment are removed; the cache stays, so `mopm sync --locked` of any
 # project on that Mojo version installs from it with no download.
 RUN mopm new example/toolchain --bin \
  && cd toolchain \

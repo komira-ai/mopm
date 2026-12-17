@@ -1206,7 +1206,7 @@ pub fn imageProblems(a: Allocator, text: []const u8, out: *Out) !void {
     } else if (unpack_at == null or unpack_at.? > build_at.?) {
         try c.problem(a, out, prefix ++ f ++ "image must unpack the verified binary before the build", .{});
     }
-    const smoke = "\"$RUNNER_TEMP/image_smoke\" --image \"mopm-image:$VERSION-$ARCH\" --version \"$VERSION\" --revision \"$GITHUB_SHA\" --tarball \"dist/mopm-$VERSION-$TARGET.tar.gz\" --lessons tutorial/lessons";
+    const smoke = "\"$RUNNER_TEMP/image_smoke\" --image \"mopm-image:$VERSION-$ARCH\" --version \"$VERSION\" --revision \"$GITHUB_SHA\" --tarball \"dist/mopm-$VERSION-$TARGET.tar.gz\" --lessons tutorial/lessons --scaffold src/core/scaffold.zig";
     const smoke_at = stepIndexRunContaining(job, "image_smoke\" ");
     if (smoke_at == null or !std.mem.eql(u8, stepRunContaining(job, "image_smoke\" ").?, smoke)) {
         try c.problem(a, out, prefix ++ f ++ "image must run exactly `" ++ smoke ++ "` (tests/drivers/image_smoke.zig)", .{});

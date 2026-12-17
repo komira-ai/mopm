@@ -2,13 +2,14 @@
 //! against the image the runner's Docker loaded from the archive the build wrote, before the release is tagged. Every
 //! container runs with no network (`--network none`), as the tutorial's sandboxes do.
 //!
-//!     image_smoke --image <ref> --version <v> --revision <commit> --tarball <mopm-v-target.tar.gz> --lessons <dir> [--docker <exe>]
+//!     image_smoke --image <ref> --version <v> --revision <commit> --tarball <mopm-v-target.tar.gz> --lessons <dir> --scaffold <file> [--docker <exe>]
 //!
 //!   --image     the loaded image (`docker load` of the archive)
 //!   --version   the release's version: `mopm --version` must print `mopm <v>`, and the label org.opencontainers.image.version must be it
 //!   --revision  the commit: the label org.opencontainers.image.revision must be it
 //!   --tarball   the verified linux tarball of the release: /usr/local/bin/mopm in the image must be its `mopm-<v>-<target>/mopm`, byte for byte
 //!   --lessons   tutorial/lessons: every lesson is copied in and run as the tutorial runs it
+//!   --scaffold  src/core/scaffold.zig: its `default_mojo` is mopm's default Mojo, the one the image must hold
 //!   --docker    the docker command line (default `docker`)
 //!
 //! The checks, each printed `ok` or `FAIL` with what differs; the program exits 1 when any fails, after running them all:
@@ -19,6 +20,9 @@
 //!   user        `id` says uid 1000 (user), gid 1000 (user); `pwd` is /home/user
 //!   telemetry   MODULAR_TELEMETRY_ENABLED is `false` in `docker run`, and in `bash -l` when the container was started with it
 //!               `true` (so /etc/profile.d/mopm.sh sets it, for a sandbox that does not pass on the image's environment)
+//!   toolchain   in the container of the lessons: `mopm new` makes a project that pins mopm's default Mojo (`default_mojo` of
+//!               src/core/scaffold.zig, read here, never written down twice), and that project locks and syncs with
+//!               --locked and downloads nothing: the image holds the default toolchain, not an older one
 //!   lessons     in one container: each lesson's project/ copied to /home/user/lessons/<id> and given to `user`, then
 //!               `mopm sync --locked` exits 0 and downloads nothing (the toolchain is the image's cache), each action of
 //!               lesson.json exits 0 and prints its block of lesson.md (lesson_output.zig `sameOutput`), and `mopm build`
@@ -62,6 +66,8 @@ pub const Opts = struct {
     revision: []const u8,
     tarball: []const u8,
     lessons: []const u8,
+    /// src/core/scaffold.zig: its `default_mojo` is the Mojo the image must have preinstalled.
+    scaffold: []const u8,
 };
 
 /// The checks that failed, each `<check>: <what differs>`; every check is printed as it is decided.
@@ -229,7 +235,33 @@ fn lessons(c: *Ctx) !void {
     const container = trim(started.text);
     defer if (c.d.run(a, &.{ "rm", "--force", container }, .both)) |_| {} else |_| {};
     if (!try mustExec(c, "lessons: " ++ lessons_dir ++ " is made", container, false, null, &.{ "mkdir", "-p", lessons_dir })) return;
+    try toolchain(c, container);
     for (ids) |id| try lesson(c, container, id);
+}
+
+/// The `default_mojo` of src/core/scaffold.zig's text, or null.
+pub fn defaultMojo(scaffold: []const u8) ?[]const u8 {
+    const key = "pub const default_mojo = \"";
+    const at = (std.mem.indexOf(u8, scaffold, key) orelse return null) + key.len;
+    const end = std.mem.indexOfScalarPos(u8, scaffold, at, '"') orelse return null;
+    if (end == at) return null;
+    return scaffold[at..end];
+}
+
+/// The project `mopm new` makes in the image pins mopm's default Mojo, and that toolchain is the image's: it syncs with no download.
+fn toolchain(c: *Ctx, container: []const u8) !void {
+    const a = c.a;
+    const want = defaultMojo(try std.fs.cwd().readFileAlloc(a, c.o.scaffold, 1 << 20)) orelse
+        return c.checks.check("toolchain: src/core/scaffold.zig names mopm's default Mojo", false, try std.fmt.allocPrint(a, "{s} has no `pub const default_mojo = \"<version>\"`", .{c.o.scaffold}));
+    const dir = lessons_dir ++ "/default_mojo";
+    if (!try mustExec(c, "toolchain: mopm new makes a project in the image", container, false, lessons_dir, &.{ "mopm", "new", "example/default_mojo", "--bin" })) return;
+    const toml = try exec(c, container, false, dir, &.{ "cat", "mopm.toml" });
+    const pin = try std.fmt.allocPrint(a, "\nmojo = \"{s}\"\n", .{want});
+    try c.checks.check(try std.fmt.allocPrint(a, "toolchain: a new project pins mopm's default Mojo {s} (src/core/scaffold.zig)", .{want}), toml.code == 0 and std.mem.indexOf(u8, toml.text, pin) != null, try said(a, toml));
+    if (!try mustExec(c, "toolchain: the new project locks offline", container, false, dir, &.{ "mopm", "lock" })) return;
+    const synced = try exec(c, container, false, dir, &.{ "mopm", "sync", "--locked" });
+    const ok = synced.code == 0 and std.mem.indexOf(u8, synced.text, "downloading ") == null;
+    try c.checks.check(try std.fmt.allocPrint(a, "toolchain: Mojo {s} is preinstalled: the new project syncs with --locked and downloads nothing", .{want}), ok, try said(a, synced));
 }
 
 fn lesson(c: *Ctx, container: []const u8, id: []const u8) !void {
@@ -290,11 +322,11 @@ pub fn smoke(a: Allocator, d: Docker, o: Opts) !Checks {
 /// The command line: the options, and the docker command (`--docker`, default `docker`).
 pub const Cli = struct { opts: Opts, docker: []const u8 = "docker" };
 
-pub const usage = "usage: image_smoke --image <ref> --version <v> --revision <commit> --tarball <tgz> --lessons <dir> [--docker <exe>]\n";
+pub const usage = "usage: image_smoke --image <ref> --version <v> --revision <commit> --tarball <tgz> --lessons <dir> --scaffold <file> [--docker <exe>]\n";
 
 /// The command line `args` (without the program's name), or null when a flag is unknown, lacks its value, or a required one is missing.
 pub fn parseArgs(args: []const []const u8) ?Cli {
-    var cli = Cli{ .opts = .{ .image = "", .version = "", .revision = "", .tarball = "", .lessons = "" } };
+    var cli = Cli{ .opts = .{ .image = "", .version = "", .revision = "", .tarball = "", .lessons = "", .scaffold = "" } };
     var i: usize = 0;
     while (i < args.len) : (i += 2) {
         if (i + 1 >= args.len) return null;
@@ -310,12 +342,14 @@ pub fn parseArgs(args: []const []const u8) ?Cli {
             cli.opts.tarball = v;
         } else if (std.mem.eql(u8, k, "--lessons")) {
             cli.opts.lessons = v;
+        } else if (std.mem.eql(u8, k, "--scaffold")) {
+            cli.opts.scaffold = v;
         } else if (std.mem.eql(u8, k, "--docker")) {
             cli.docker = v;
         } else return null;
     }
     const o = cli.opts;
-    if (o.image.len == 0 or o.version.len == 0 or o.revision.len == 0 or o.tarball.len == 0 or o.lessons.len == 0) return null;
+    if (o.image.len == 0 or o.version.len == 0 or o.revision.len == 0 or o.tarball.len == 0 or o.lessons.len == 0 or o.scaffold.len == 0) return null;
     return cli;
 }
 

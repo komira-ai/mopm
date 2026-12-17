@@ -258,7 +258,9 @@ sandboxes that run with the network off (the interactive tutorial). `packaging/i
 
 **The smoke tests** (`tests/drivers/image_smoke.zig`, each `docker run --network none`): the labels; `mopm --version` prints the release's
 version; `/usr/local/bin/mopm` is the verified tarball's `mopm`, byte for byte (sha256); the container runs as `uid=1000(user) gid=1000(user)`
-in `/home/user`; telemetry is false in `docker run` and in `bash -l` started with it true; then every tutorial lesson
+in `/home/user`; telemetry is false in `docker run` and in `bash -l` started with it true; the preinstalled Mojo is mopm's default:
+the smoke test reads `default_mojo` from `src/core/scaffold.zig` (never a version written down twice), and a project `mopm new` makes
+in the image must pin it and sync with `--locked` with no download, so the image can never ship an older default; then every tutorial lesson
 (`tutorial/lessons/*/project`) is copied in, `mopm sync --locked` succeeds with no download, each action of its `lesson.json` exits 0 and
 prints the output block of its `lesson.md` (`tests/drivers/lesson_output.zig`, the same comparison as `//:autolink`), and `mopm build`
 links its programs. A failure prints the check and what was seen, and the leg goes red.

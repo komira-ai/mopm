@@ -31,6 +31,10 @@ const World = struct {
     run: Ran = .{ .code = 0, .text = "Hello, world!\n" },
     test_: Ran = .{ .code = 0, .text = "\nPASS test_add (12 ms)\n1 passed\n" },
     build: Ran = .{ .code = 0, .text = "" },
+    new_: Ran = .{ .code = 0, .text = "mopm new: example/default_mojo\n" },
+    toml: Ran = .{ .code = 0, .text = "[package]\nname = \"example/default_mojo\"\n\n[toolchain]\nmojo = \"1.0.0\"\n" },
+    lock: Ran = .{ .code = 0, .text = "" },
+    default_sync: Ran = .{ .code = 0, .text = "installed 0 packages for linux-64 (mojo 1.0.0, 52 toolchain files) from the cache\n" },
     calls: std.ArrayList([]const u8),
 
     fn init(a: Allocator) World {
@@ -62,6 +66,11 @@ const World = struct {
         if (std.mem.eql(u8, line, "exec " ++ container ++ " mkdir -p /home/user/lessons")) return w.mkdir;
         if (std.mem.startsWith(u8, line, "cp ")) return w.copy;
         if (std.mem.startsWith(u8, line, "exec --user root " ++ container ++ " chown -R user:user /home/user/lessons/")) return w.chown;
+        const fresh = "exec --workdir /home/user/lessons/default_mojo " ++ container ++ " ";
+        if (std.mem.eql(u8, line, "exec --workdir /home/user/lessons " ++ container ++ " mopm new example/default_mojo --bin")) return w.new_;
+        if (std.mem.eql(u8, line, fresh ++ "cat mopm.toml")) return w.toml;
+        if (std.mem.eql(u8, line, fresh ++ "mopm lock")) return w.lock;
+        if (std.mem.eql(u8, line, fresh ++ "mopm sync --locked")) return w.default_sync;
         if (std.mem.startsWith(u8, line, "exec --workdir /home/user/lessons/")) {
             const cmd = line[std.mem.indexOf(u8, line, " " ++ container ++ " ").? + container.len + 2 ..];
             if (std.mem.eql(u8, cmd, "mopm sync --locked")) return w.sync;
@@ -97,6 +106,7 @@ const Fixture = struct {
         });
         try lessonAt(tmp.dir, "hello", "{\"actions\": {\"run\": \"mopm run src/main.mojo\"}}", "Text.\n\n```output run\nHello, world!\n```\n");
         try lessonAt(tmp.dir, "tests", "{\"actions\": {\"run\": \"mopm run src/main.mojo\", \"test\": \"mopm test\"}}", "```output run\nHello, world!\n```\n\n```output test\nPASS test_add (81 ms)\n1 passed\n```\n");
+        try tmp.dir.writeFile("scaffold.zig", "/// The Mojo a new package gets.\npub const default_mojo = \"1.0.0\";\n");
         // A file beside the lessons is not a lesson.
         try tmp.dir.writeFile("lessons/README.md", "not a lesson");
         return .{ .tmp = tmp, .root = root };
@@ -113,6 +123,7 @@ const Fixture = struct {
             .revision = "abc123",
             .tarball = try std.fs.path.join(a, &.{ f.root, "mopm.tar.gz" }),
             .lessons = try std.fs.path.join(a, &.{ f.root, "lessons" }),
+            .scaffold = try std.fs.path.join(a, &.{ f.root, "scaffold.zig" }),
         };
     }
 };
@@ -178,9 +189,9 @@ test "a good image passes every check, every container has no network, and the l
     defer teardown(s);
     const checks = try check(s);
     try expectFailures(checks, &.{});
-    // labels, version, binary, id, pwd, two telemetry, lessons found, container, mkdir, then per lesson: copy, chown, sync, its
-    // actions (1 and 2) and the build.
-    try std.testing.expectEqual(@as(usize, 7 + 3 + 2 * 4 + 1 + 2), checks.passed);
+    // labels, version, binary, id, pwd, two telemetry, lessons found, container, mkdir, the toolchain (new, pin, lock, sync),
+    // then per lesson: copy, chown, sync, its actions (1 and 2) and the build.
+    try std.testing.expectEqual(@as(usize, 7 + 3 + 4 + 2 * 4 + 1 + 2), checks.passed);
     for (s.world.calls.items) |l| {
         if (std.mem.startsWith(u8, l, "run ")) try std.testing.expect(std.mem.startsWith(u8, l, "run --rm --network none "));
     }
@@ -374,13 +385,14 @@ test "lessonIds: the directories, sorted, and no file" {
 }
 
 test "parseArgs: every flag read, --docker defaulted; an unknown flag, a flag without its value and a missing flag refused" {
-    const full = [_][]const u8{ "--image", "i", "--version", "1.2.3", "--revision", "abc", "--tarball", "t.tgz", "--lessons", "l" };
+    const full = [_][]const u8{ "--image", "i", "--version", "1.2.3", "--revision", "abc", "--tarball", "t.tgz", "--lessons", "l", "--scaffold", "s.zig" };
     const cli = smoke.parseArgs(&full).?;
     try std.testing.expectEqualStrings("i", cli.opts.image);
     try std.testing.expectEqualStrings("1.2.3", cli.opts.version);
     try std.testing.expectEqualStrings("abc", cli.opts.revision);
     try std.testing.expectEqualStrings("t.tgz", cli.opts.tarball);
     try std.testing.expectEqualStrings("l", cli.opts.lessons);
+    try std.testing.expectEqualStrings("s.zig", cli.opts.scaffold);
     try std.testing.expectEqualStrings("docker", cli.docker);
     try std.testing.expectEqualStrings("podman", smoke.parseArgs(&(full ++ [_][]const u8{ "--docker", "podman" })).?.docker);
     try std.testing.expect(smoke.parseArgs(&(full ++ [_][]const u8{ "--network", "host" })) == null);
@@ -408,4 +420,39 @@ test "verdict: exit 1 with the count when any check failed, 0 when none did" {
     const bad = try smoke.verdict(a, checks);
     try std.testing.expectEqual(@as(u8, 1), bad.code);
     try std.testing.expectEqualStrings("1 check(s) failed, 2 passed\n", bad.line);
+}
+
+test "toolchain: an older Mojo pinned or preinstalled than mopm's default, a default the scaffold does not name, and a new, lock or sync that fails" {
+    const s = try setup();
+    defer teardown(s);
+    // The image's mopm pins another Mojo than the code's default (a binary of another commit).
+    s.world.toml = .{ .code = 0, .text = "[toolchain]\nmojo = \"0.9.0\"\n" };
+    try expectFailures(try check(s), &.{"toolchain: a new project pins mopm's default Mojo 1.0.0 (src/core/scaffold.zig): exit 0, printed:\n[toolchain]\nmojo = \"0.9.0\"\n"});
+    s.world.toml = .{ .code = 0, .text = "[toolchain]\nmojo = \"1.0.0\"\n" };
+    // The default's toolchain is not in the cache (an older one was preinstalled): the sync downloads.
+    s.world.default_sync = .{ .code = 0, .text = "downloading mojo-compiler-1.0.0-0.conda (91234567 bytes)\n" };
+    try expectFailures(try check(s), &.{"toolchain: Mojo 1.0.0 is preinstalled: the new project syncs with --locked and downloads nothing: exit 0, printed:\ndownloading mojo-compiler-1.0.0-0.conda (91234567 bytes)\n"});
+    s.world.default_sync = .{ .code = 1, .text = "mopm sync: no network\n" };
+    try expectFailures(try check(s), &.{"toolchain: Mojo 1.0.0 is preinstalled: the new project syncs with --locked and downloads nothing: exit 1, printed:\nmopm sync: no network\n"});
+    s.world.default_sync = .{ .code = 0, .text = "" };
+    s.world.lock = .{ .code = 1, .text = "mopm lock: no network\n" };
+    try expectFailures(try check(s), &.{"toolchain: the new project locks offline: exit 1, printed:\nmopm lock: no network\n"});
+    try std.testing.expectEqual(@as(usize, 0), s.world.count("exec --workdir /home/user/lessons/default_mojo " ++ container ++ " mopm sync"));
+    s.world.lock = .{ .code = 0, .text = "" };
+    const calls_before = s.world.calls.items.len;
+    s.world.new_ = .{ .code = 1, .text = "mopm new: exists\n" };
+    try expectFailures(try check(s), &.{"toolchain: mopm new makes a project in the image: exit 1, printed:\nmopm new: exists\n"});
+    for (s.world.calls.items[calls_before..]) |l| try std.testing.expect(std.mem.indexOf(u8, l, "default_mojo " ++ container) == null);
+    s.world.new_ = .{ .code = 0, .text = "" };
+    // The lessons still run after a toolchain failure; a scaffold with no default stops only the toolchain checks.
+    try s.fixture.tmp.dir.writeFile("scaffold.zig", "pub const default_mojo = \"\";\n");
+    const o = try s.fixture.opts(s.a());
+    try expectFailures(try run(s.a(), &s.world, o), &.{try std.fmt.allocPrint(s.a(), "toolchain: src/core/scaffold.zig names mopm's default Mojo: {s} has no `pub const default_mojo = \"<version>\"`", .{o.scaffold})});
+}
+
+test "defaultMojo: the quoted version of default_mojo; none when the constant is missing, empty or unterminated" {
+    try std.testing.expectEqualStrings("1.3.0", smoke.defaultMojo("const x = 1;\npub const default_mojo = \"1.3.0\";\n").?);
+    try std.testing.expectEqual(@as(?[]const u8, null), smoke.defaultMojo("pub const default_mojo_old = 1;\n"));
+    try std.testing.expectEqual(@as(?[]const u8, null), smoke.defaultMojo("pub const default_mojo = \"\";"));
+    try std.testing.expectEqual(@as(?[]const u8, null), smoke.defaultMojo("pub const default_mojo = \"1.3.0"));
 }
