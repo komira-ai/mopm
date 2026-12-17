@@ -69,7 +69,7 @@ const Out = c.Out;
 pub const prefix = "release-lint: ";
 
 /// The jobs of the release itself, in the order they run.
-pub const base_jobs = [_][]const u8{ "beta", "lint", "beta-macos", "plan", "build", "beta-user", "attest", "verify", "tag", "publish", "tap", "bump" };
+pub const base_jobs = [_][]const u8{ "beta", "lint", "beta-macos", "plan", "build", "beta-user", "attest", "verify", "image", "tag", "publish", "tap", "bump", "image-push" };
 
 /// The apt jobs (RELEASING.md, "The apt repository"), after `publish`: three attempts of read (the cloud role, OIDC), index (the signing
 /// key, no cloud) and write (the cloud role, OIDC). A lost write (412) hands over to the next attempt, which reads again.
@@ -123,6 +123,8 @@ pub const writers = [_][2][]const u8{
     // farm-connect's token, in the workflow beta-macos calls (farm-macos.yml): it joins the farm's network, and writes nothing.
     .{ "beta-macos", "id-token" },
     .{ "attest", "attestations" },
+    // The job token's push of the tested image to ghcr.io/komira-ai/mopm; image-push holds exactly this and contents: read.
+    .{ "image-push", "packages" },
     .{ "publish", "contents" },
 };
 
@@ -133,10 +135,12 @@ const needs = [_]struct { job: []const u8, needs: []const []const u8 }{
     .{ .job = "beta-user", .needs = &.{ "plan", "build" } },
     .{ .job = "attest", .needs = &.{ "plan", "build", "beta-user" } },
     .{ .job = "verify", .needs = &.{ "plan", "build", "attest" } },
-    .{ .job = "tag", .needs = &.{ "plan", "build", "beta-user", "verify" } },
+    .{ .job = "image", .needs = &.{ "plan", "build", "beta-user", "verify" } },
+    .{ .job = "tag", .needs = &.{ "plan", "build", "beta-user", "verify", "image" } },
     .{ .job = "publish", .needs = &.{ "tag", "verify" } },
     .{ .job = "tap", .needs = &.{ "tag", "publish", "verify" } },
     .{ .job = "bump", .needs = &.{ "tag", "publish" } },
+    .{ .job = "image-push", .needs = &.{ "tag", "publish", "image" } },
     .{ .job = "apt-deploy-read", .needs = &.{"publish"} },
     .{ .job = "apt-deploy-read-2", .needs = &.{"apt-deploy-write"} },
     .{ .job = "apt-deploy-read-3", .needs = &.{"apt-deploy-write-2"} },
@@ -161,6 +165,7 @@ pub const releases = [_][]const u8{
     "build.zig.zon",
     "BUCK",
     "LICENSE",
+    "packaging/image/Dockerfile",
     "tools/release.zig",
     "tools/cut_release.zig",
     "tests/drivers/golden_test.zig",
@@ -315,7 +320,7 @@ pub fn problems(a: Allocator, text: []const u8, out: *Out) !void {
                 while (it.next()) |e| {
                     if (!c.isStr(e.value_ptr.*, "write")) continue;
                     if (!isWriter(name, e.key_ptr.*)) {
-                        try c.problem(a, out, prefix ++ "release.yml: {s}: {s}: write is not allowed here (only publish holds contents: write; only attest holds attestations, and id-token only attest, beta-macos (farm-connect) and the apt jobs that hold the cloud role; tag, tap and bump hold contents: read: their writes go through the App tokens)", .{ name, e.key_ptr.* });
+                        try c.problem(a, out, prefix ++ "release.yml: {s}: {s}: write is not allowed here (only publish holds contents: write; only attest holds attestations, and id-token only attest, beta-macos (farm-connect) and the apt jobs that hold the cloud role; only image-push holds packages; tag, tap and bump hold contents: read: their writes go through the App tokens)", .{ name, e.key_ptr.* });
                     }
                 }
             }
@@ -331,6 +336,11 @@ pub fn problems(a: Allocator, text: []const u8, out: *Out) !void {
             if (perms == null or perms.? != .object or pk.len != 2 or !c.isStr(c.get(perms, "contents"), "read") or !c.isStr(c.get(perms, "id-token"), "write")) {
                 try c.problem(a, out, prefix ++ "release.yml: {s}: permissions must be exactly contents: read and id-token: write (the OIDC exchange for the publish role), got {s}", .{ name, try c.inspect(a, perms) });
             }
+        } else if (std.mem.eql(u8, name, "image-push")) {
+            const pk = c.keys(perms);
+            if (perms == null or perms.? != .object or pk.len != 2 or !c.isStr(c.get(perms, "contents"), "read") or !c.isStr(c.get(perms, "packages"), "write")) {
+                try c.problem(a, out, prefix ++ "release.yml: image-push: permissions must be exactly contents: read and packages: write (the job token's push of the image), got {s}", .{try c.inspect(a, perms)});
+            }
         } else if (isAptIndex(name)) {
             const pk = c.keys(perms);
             if (perms == null or perms.? != .object or pk.len != 1 or !c.isStr(c.get(perms, "contents"), "read")) {
@@ -339,7 +349,7 @@ pub fn problems(a: Allocator, text: []const u8, out: *Out) !void {
         }
 
         // The `if:` of each job.
-        if (std.mem.eql(u8, name, "tag") or std.mem.eql(u8, name, "publish") or std.mem.eql(u8, name, "tap") or std.mem.eql(u8, name, "bump")) {
+        if (std.mem.eql(u8, name, "tag") or std.mem.eql(u8, name, "publish") or std.mem.eql(u8, name, "tap") or std.mem.eql(u8, name, "bump") or std.mem.eql(u8, name, "image-push")) {
             if (!try ifIs(a, job, push_to_main)) {
                 try c.problem(a, out, prefix ++ "release.yml: {s} must run only under if: {s} (a push to main, never a manual run), got {s}", .{ name, push_to_main, try c.inspect(a, c.get(job, "if")) });
             }
@@ -363,7 +373,7 @@ pub fn problems(a: Allocator, text: []const u8, out: *Out) !void {
                 try c.problem(a, out, prefix ++ "release.yml: {s} must run only under if: {s} (only when the write before it lost to another writer), got {s}", .{ name, want_if, try c.inspect(a, c.get(job, "if")) });
             }
         } else if (!try ifIs(a, job, null)) {
-            try c.problem(a, out, prefix ++ "release.yml: {s} must not have an if: (only build, beta-user, attest, tag, publish, tap, bump and the first read of each apt attempt do)", .{name});
+            try c.problem(a, out, prefix ++ "release.yml: {s} must not have an if: (only build, beta-user, attest, tag, publish, tap, bump, image-push and the first read of each apt attempt do)", .{name});
         }
         if (job == .object and job.object.contains("continue-on-error")) {
             try c.problem(a, out, prefix ++ "release.yml: {s} must not set continue-on-error: a red stage stops the release", .{name});
@@ -406,6 +416,7 @@ pub fn problems(a: Allocator, text: []const u8, out: *Out) !void {
         .{ "beta-macos", "./.github/workflows/farm-macos.yml" },
         .{ "build", "./.github/workflows/release-build.yml" },
         .{ "beta-user", "./.github/workflows/release-beta-user.yml" },
+        .{ "image", "./.github/workflows/release-image.yml" },
     };
     for (calls) |cl| {
         const job = c.get(jv, cl[0]) orelse continue;
@@ -415,7 +426,7 @@ pub fn problems(a: Allocator, text: []const u8, out: *Out) !void {
     // The data flow: the planned version is what is built and user-tested; the candidate is tagged
     // (told the version and the commit) and then released as the tag's version.
     const planned = "${{ needs.plan.outputs.version }}";
-    for ([_][]const u8{ "build", "beta-user" }) |name| {
+    for ([_][]const u8{ "build", "beta-user", "image" }) |name| {
         const job = c.get(jv, name) orelse continue;
         if (!c.isStr(c.get(c.get(job, "with"), "version"), planned)) {
             try c.problem(a, out, prefix ++ "release.yml: {s} must be given version: {s} (the candidate has the planned version), got {s}", .{ name, planned, try c.inspect(a, c.get(c.get(job, "with"), "version")) });
@@ -443,7 +454,7 @@ pub fn problems(a: Allocator, text: []const u8, out: *Out) !void {
     if (c.get(jv, "verify")) |job| {
         if (!envIs(job, "VERSION", planned)) try c.problem(a, out, prefix ++ "release.yml: verify must set VERSION to {s} (it runs before the tag exists)", .{planned});
     }
-    for ([_][]const u8{ "publish", "tap", "bump" }) |name| {
+    for ([_][]const u8{ "publish", "tap", "bump", "image-push" }) |name| {
         const job = c.get(jv, name) orelse continue;
         if (!envIs(job, "VERSION", tag_version)) try c.problem(a, out, prefix ++ "release.yml: {s} must set VERSION to {s}", .{ name, tag_version });
     }
@@ -507,6 +518,7 @@ pub fn problems(a: Allocator, text: []const u8, out: *Out) !void {
     try bumpProblems(a, doc, out);
     try aptProblems(a, doc, out);
     try tapProblems(a, doc, out);
+    try imagePushProblems(a, jv, out);
 }
 
 /// The action that mints an App token: used in `bump` and `tag` alone, one step each, both of the release bot App.
@@ -1055,6 +1067,158 @@ pub fn userBetaProblems(a: Allocator, text: []const u8, out: *Out) !void {
         if (p == .object) {
             for (p.object.values()) |v| if (!c.isStr(v, "read")) try c.problem(a, out, prefix ++ f ++ "user holds a permission other than read", .{});
         } else try c.problem(a, out, prefix ++ f ++ "permissions must be a read-only mapping", .{});
+    }
+}
+
+// ---- the container image ------------------------------------------------------------------------
+//
+// `image` (release-image.yml, before the tag) builds ghcr.io/komira-ai/mopm from the verified files and tests it with no network;
+// `image-push` (after publish) pushes those archives, byte for byte. Nothing else in release.yml or release-image.yml may push
+// to a registry, and nothing needs image-push.
+
+/// What `image-push` runs: the push tool, with the version the tag took, the two archives the image stage uploaded (by the names
+/// release-image.yml gives them), and no token on the line (GH_TOKEN, the job token, is in the environment of the step).
+pub const image_push_run = "\"$RUNNER_TEMP/image_push\" --version \"$VERSION\" --repository ghcr.io/komira-ai/mopm --repo \"$GITHUB_REPOSITORY\" --username \"$GITHUB_ACTOR\" --archive \"images/mopm-image-$VERSION-amd64.tar\" --archive \"images/mopm-image-$VERSION-arm64.tar\" --work \"$RUNNER_TEMP/image\" --summary \"$GITHUB_STEP_SUMMARY\"";
+
+/// The artifacts of the image stage, one per architecture: what image-push downloads.
+pub const image_artifacts = [_][]const u8{ "image-amd64", "image-arm64" };
+
+/// The image legs of release-image.yml: (arch, the release target whose tarball it holds, runner). Every one is required.
+pub const image_legs = [_][3][]const u8{
+    .{ "amd64", "linux-x86_64", "ubuntu-24.04" },
+    .{ "arm64", "linux-aarch64", "ubuntu-24.04-arm" },
+};
+
+/// Words of a `run:` that put an image in a registry: the docker and buildx pushes, a skopeo copy (to docker://), a crane or
+/// oras push, and the push tool. Only image-push may run one.
+const registry_pushes = [_][]const u8{ "docker push", "docker image push", "docker manifest push", "buildx imagetools", "--push", "push=true", "type=registry", "skopeo copy", "crane ", "oras push", "image_push" };
+
+/// The registry push `run` holds, if any.
+fn registryPush(run: []const u8) ?[]const u8 {
+    for (registry_pushes) |p| {
+        if (std.mem.indexOf(u8, run, p) != null) return p;
+    }
+    return null;
+}
+
+/// release.yml's side of the image: nothing but image-push pushes to a registry, nothing needs image-push, and image-push
+/// pushes exactly the image stage's archives with the job token (never a secret) and the version the tag took.
+fn imagePushProblems(a: Allocator, jv: ?Value, out: *Out) !void {
+    for (c.keys(jv)) |name| {
+        const job = c.get(jv, name).?;
+        if (c.containsStr(try c.arrayOf(a, c.get(job, "needs")), "image-push")) {
+            try c.problem(a, out, prefix ++ "release.yml: {s} needs image-push; nothing may (a failed push un-releases nothing and is re-run alone)", .{name});
+        }
+        if (std.mem.eql(u8, name, "image-push")) continue;
+        const steps = c.get(job, "steps") orelse continue;
+        if (steps != .array) continue;
+        for (steps.array.items, 0..) |st, i| {
+            if (registryPush(c.str(c.get(st, "run")) orelse "")) |p| {
+                try c.problem(a, out, prefix ++ "release.yml: {s} step {d} pushes to a registry ({s}); only image-push may, after publish", .{ name, i, p });
+            }
+        }
+    }
+    const job = c.get(jv, "image-push") orelse return;
+    if (mentions(job, "secrets.")) try c.problem(a, out, prefix ++ "release.yml: image-push names a secret; it pushes with the job token (github.token) alone", .{});
+    const got = try downloaded(a, job);
+    if (!c.eqlList(got, &image_artifacts)) try c.problem(a, out, prefix ++ "release.yml: image-push must download exactly the artifacts image-amd64 and image-arm64 (the images the image stage tested), got {s}", .{try c.inspectList(a, got)});
+    const run_at = stepIndexRunContaining(job, "image_push\" ");
+    if (run_at == null or !std.mem.eql(u8, stepRunContaining(job, "image_push\" ").?, image_push_run)) {
+        try c.problem(a, out, prefix ++ "release.yml: image-push must run exactly `" ++ image_push_run ++ "`", .{});
+    } else {
+        const st = c.get(job, "steps").?.array.items[run_at.?];
+        if (!c.isStr(c.get(c.get(st, "env"), "GH_TOKEN"), "${{ github.token }}")) try c.problem(a, out, prefix ++ "release.yml: image-push must give the push step GH_TOKEN: ${{{{ github.token }}}} (the job token, which holds packages: write)", .{});
+        const steps = c.get(job, "steps").?.array.items;
+        if (run_at.? + 1 != steps.len) try c.problem(a, out, prefix ++ "release.yml: image-push must push in its last step (the token is given to nothing after it)", .{});
+        for (steps[0..run_at.?], 0..) |other, i| {
+            if (mentions(other, "GH_TOKEN") or mentions(other, "github.token")) try c.problem(a, out, prefix ++ "release.yml: image-push step {d} is given the token; only the push step is", .{i});
+        }
+    }
+    if (stepRunContaining(job, "zig build-exe tools/image_push.zig") == null) try c.problem(a, out, prefix ++ "release.yml: image-push must build tools/image_push.zig", .{});
+}
+
+/// What differs between release-image.yml and its rules, one line each: called only by release.yml, one job of exactly the
+/// two linux legs, none skipped, optional or allowed to fail; it reads only verify's verified-assets and checks their
+/// SHA256SUMS before the build; the binary comes from the tarball of the leg; the smoke test runs before the upload; it
+/// uploads exactly image-<arch>; it reads only and pushes nothing.
+pub fn imageProblems(a: Allocator, text: []const u8, out: *Out) !void {
+    const f = "release-image.yml: ";
+    const doc = c.load(a, text) catch |err| return c.problem(a, out, prefix ++ f ++ "not readable as YAML: {s}", .{@errorName(err)});
+    const on = try c.onKeys(a, doc);
+    if (!c.eqlList(on, &.{"workflow_call"})) try c.problem(a, out, prefix ++ f ++ "runs on {s}, not exactly workflow_call", .{try c.inspectList(a, on)});
+    const jv = c.get(doc, "jobs");
+    const names = c.keys(jv);
+    if (!c.eqlList(names, &.{"image"})) {
+        try c.problem(a, out, prefix ++ f ++ "jobs are {s}, expected exactly image", .{try c.inspectList(a, names)});
+        return;
+    }
+    const job = c.get(jv, "image").?;
+    for ([_][]const u8{ "if", "continue-on-error", "environment" }) |k| {
+        if (job == .object and job.object.contains(k)) try c.problem(a, out, prefix ++ f ++ "image must not set {s}: every architecture is required", .{k});
+    }
+    for ([_]?Value{ c.get(doc, "permissions"), c.get(job, "permissions") }) |p| {
+        const perms = p orelse continue;
+        if (perms != .object or c.keys(perms).len != 1 or !c.isStr(c.get(perms, "contents"), "read")) try c.problem(a, out, prefix ++ f ++ "permissions must be exactly contents: read, got {s}", .{try c.inspect(a, perms)});
+    }
+    const fail_fast = c.get(c.get(job, "strategy"), "fail-fast");
+    if (fail_fast == null or fail_fast.? != .bool or fail_fast.?.bool) try c.problem(a, out, prefix ++ f ++ "image must set fail-fast: false (each leg reports for itself)", .{});
+    const matrix = c.get(c.get(job, "strategy"), "matrix");
+    for (c.keys(matrix)) |k| {
+        if (!std.mem.eql(u8, k, "include")) try c.problem(a, out, prefix ++ f ++ "the matrix has the key {s}; only include (the two legs) is allowed, so no leg can be excluded or added", .{k});
+    }
+    const include = c.get(matrix, "include");
+    const items: []const Value = if (include != null and include.? == .array) include.?.array.items else &.{};
+    if (items.len != image_legs.len) try c.problem(a, out, prefix ++ f ++ "the matrix has {d} legs, expected exactly {d}", .{ items.len, image_legs.len });
+    for (image_legs) |leg| {
+        var found = false;
+        for (items) |it| {
+            if (c.isStr(c.get(it, "arch"), leg[0]) and c.isStr(c.get(it, "target"), leg[1]) and c.isStr(c.get(it, "os"), leg[2])) found = true;
+        }
+        if (!found) try c.problem(a, out, prefix ++ f ++ "the matrix lacks the leg {s} ({s}) on {s}", .{ leg[0], leg[1], leg[2] });
+    }
+    if (!c.isStr(c.get(job, "runs-on"), "${{ matrix.os }}")) try c.problem(a, out, prefix ++ f ++ "image must run on ${{{{ matrix.os }}}}", .{});
+
+    const steps = c.get(job, "steps");
+    if (steps == null or steps.? != .array) return c.problem(a, out, prefix ++ f ++ "image has no steps", .{});
+    for (steps.?.array.items, 0..) |st, i| {
+        for ([_][]const u8{ "if", "continue-on-error" }) |k| {
+            if (st == .object and st.object.contains(k)) try c.problem(a, out, prefix ++ f ++ "step {d} must not set {s}: no step of a leg may be skipped or allowed to fail", .{ i, k });
+        }
+        if (registryPush(c.str(c.get(st, "run")) orelse "")) |p| try c.problem(a, out, prefix ++ f ++ "step {d} pushes to a registry ({s}); only release.yml's image-push may, after publish", .{ i, p });
+    }
+    const got = try downloaded(a, job);
+    if (!c.eqlList(got, &.{"verified-assets"})) try c.problem(a, out, prefix ++ f ++ "image must download exactly the artifact verified-assets (the files verify checked), got {s}", .{try c.inspectList(a, got)});
+    const sums_at = stepIndexRunContaining(job, "sha256sum --check");
+    const sums = stepRunning(job, "sha256sum --check");
+    if (sums == null or !c.isStr(c.get(sums.?, "run"), "sha256sum --check --strict SHA256SUMS") or !c.isStr(c.get(sums.?, "working-directory"), "dist")) {
+        try c.problem(a, out, prefix ++ f ++ "image must run exactly `sha256sum --check --strict SHA256SUMS` in working-directory dist", .{});
+    }
+    const unpack = "tar -xzf \"dist/mopm-$VERSION-$TARGET.tar.gz\" -C packaging/image --strip-components=1 \"mopm-$VERSION-$TARGET/mopm\"";
+    const unpack_at = stepIndexRunContaining(job, "tar -xzf");
+    if (unpack_at == null or !std.mem.eql(u8, stepRunContaining(job, "tar -xzf").?, unpack)) {
+        try c.problem(a, out, prefix ++ f ++ "image must take the binary from the leg's verified tarball with exactly `" ++ unpack ++ "`", .{});
+    } else if (sums_at == null or sums_at.? > unpack_at.?) {
+        try c.problem(a, out, prefix ++ f ++ "image must check SHA256SUMS before it unpacks the tarball", .{});
+    }
+    const build_at = stepIndexRunContaining(job, "docker buildx build");
+    if (build_at == null) {
+        try c.problem(a, out, prefix ++ f ++ "image must build with docker buildx build", .{});
+    } else if (unpack_at == null or unpack_at.? > build_at.?) {
+        try c.problem(a, out, prefix ++ f ++ "image must unpack the verified binary before the build", .{});
+    }
+    const smoke = "\"$RUNNER_TEMP/image_smoke\" --image \"mopm-image:$VERSION-$ARCH\" --version \"$VERSION\" --revision \"$GITHUB_SHA\" --tarball \"dist/mopm-$VERSION-$TARGET.tar.gz\" --lessons tutorial/lessons";
+    const smoke_at = stepIndexRunContaining(job, "image_smoke\" ");
+    if (smoke_at == null or !std.mem.eql(u8, stepRunContaining(job, "image_smoke\" ").?, smoke)) {
+        try c.problem(a, out, prefix ++ f ++ "image must run exactly `" ++ smoke ++ "` (tests/drivers/image_smoke.zig)", .{});
+    } else if (build_at == null or build_at.? > smoke_at.?) {
+        try c.problem(a, out, prefix ++ f ++ "image must run the smoke test after the build", .{});
+    }
+    const up = try uploadedNames(a, job);
+    const up_at = stepIndexUsing(job, "actions/upload-artifact@");
+    if (!c.eqlList(up, &.{"image-${{ matrix.arch }}"})) {
+        try c.problem(a, out, prefix ++ f ++ "image must upload exactly the artifact image-${{{{ matrix.arch }}}}, got {s}", .{try c.inspectList(a, up)});
+    } else if (smoke_at == null or up_at.? < smoke_at.?) {
+        try c.problem(a, out, prefix ++ f ++ "image must upload the image after the smoke test passed, not before", .{});
     }
 }
 

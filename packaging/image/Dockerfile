@@ -18,10 +18,14 @@ LABEL org.opencontainers.image.source="https://github.com/komira-ai/mopm" \
       org.opencontainers.image.description="mopm, the package manager for Mojo, with the Mojo toolchain preinstalled" \
       org.opencontainers.image.licenses="Apache-2.0"
 
-# ca-certificates: mopm checks the TLS certificate of every download against the system's roots (the toolchain below, and
-# any package a user adds later); debian-slim has none.
+# Only what debian-slim lacks and mopm or Mojo needs:
+# - ca-certificates: mopm checks the TLS certificate of every download against the system's roots (the toolchain below, and
+#   any package a user adds later); debian-slim has none.
+# - gcc and libc6-dev: `mojo build` (and so `mopm build` and `mopm test`, which build each test file) links the program it
+#   compiled with the system C compiler driver and the C runtime's start files; without them it stops with "unable to find
+#   suitable c compiler for linking" (`mopm run` does not link and works without them). The smoke test builds every lesson.
 RUN apt-get update \
- && apt-get install --yes --no-install-recommends ca-certificates \
+ && apt-get install --yes --no-install-recommends ca-certificates gcc libc6-dev \
  && rm -r /var/lib/apt/lists/*
 
 # The sandbox's user: E2B's default user and home, which the tutorial's commands run as.

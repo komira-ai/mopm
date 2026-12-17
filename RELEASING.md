@@ -48,10 +48,12 @@ No job of this repository measures coverage today, so none is reported. `tests/d
 | `beta-user` | `plan`, `build` | the candidate tested as a user (below), on linux x86_64, linux arm64 and macOS 15 (arm64). A red leg on any platform stops the release. |
 | `attest` | `plan`, `build`, `beta-user` | refuses unless each tarball is the exact file the user beta passed (`release tested`), also refuses unless each `.deb` is, byte for byte, the one that its tarball's binary makes, then writes `SHA256SUMS` for the three tarballs and the two `.deb`s, a keyless cosign signature (Sigstore) of each of the six files, and build provenance (a signed attestation) for all six. Runs only on `main` (`if: github.ref == 'refs/heads/main'`), so a manual run from another branch signs and attests nothing; `verify` and the rest are skipped with it. Uploads the artifact `signed-assets`. |
 | `verify` | `plan`, `build`, `attest` | read-only, before any tag exists: exactly the twelve files (the six and the `<file>.sigstore.json` bundle of each: three tarballs, two `.deb`s, `SHA256SUMS`), `SHA256SUMS` matches, each `.deb` rebuilt from its tarball's binary and equal byte for byte, every attestation and every signature accepted and pinned to `release.yml`, the ref, the commit, the trigger (the event of this run: `push` for a release, `workflow_dispatch` for a dry run) and the repository, the tarball layout, the commit on main. Uploads the release notes and the pin (the `linux-x86_64` url, sha256 and size) as the artifact `notes-pin`. A dry run writes no `verified.sha256`, which `publish` requires. |
-| `tag` | `plan`, `build`, `beta-user`, `verify` | creates the annotated tag `v<version>` at the pushed commit, only after the files verified, so a failing attest, signature or verify leaves no orphan tag. The only write before the release. Refuses a superseded commit, and refuses unless the version it would take is the planned one (`--expect-version`), so the tested bytes are the released bytes. The tag ruleset admits only the GitHub App `komira-release-bot` to create `v*` tags, so the job mints that App's token for this repository alone (`repositories: mopm`, `permission-contents: write`, see "The tag token" below) and gives it to the tag step only; the job's own `GITHUB_TOKEN` holds `contents: read`. |
+| `image` | `plan`, `build`, `beta-user`, `verify` | the container image `ghcr.io/komira-ai/mopm` (`release-image.yml`, `packaging/image/Dockerfile`), built from the verified files (artifact `verified-assets`, checked again against its `SHA256SUMS`) on each linux architecture natively (`linux/amd64` on `ubuntu-24.04`, `linux/arm64` on `ubuntu-24.04-arm`), then tested with no network (below). Uploads each image as an OCI archive (artifacts `image-amd64`, `image-arm64`). Holds `contents: read` and writes nothing; it has no `if:`, so a manual run of `main` builds and tests it too. A red leg leaves no tag. |
+| `tag` | `plan`, `build`, `beta-user`, `verify`, `image` | creates the annotated tag `v<version>` at the pushed commit, only after the files verified, so a failing attest, signature or verify leaves no orphan tag. The only write before the release. Refuses a superseded commit, and refuses unless the version it would take is the planned one (`--expect-version`), so the tested bytes are the released bytes. The tag ruleset admits only the GitHub App `komira-release-bot` to create `v*` tags, so the job mints that App's token for this repository alone (`repositories: mopm`, `permission-contents: write`, see "The tag token" below) and gives it to the tag step only; the job's own `GITHUB_TOKEN` holds `contents: read`. |
 | `publish` | `tag`, `verify` | creates the GitHub release for `v<version>` from exactly the verified files (artifacts `verified-assets` and `notes-pin`, nothing else). Runs only for a push to `main`, never a manual run. It holds `contents: write` for the release, and `gh release create` is always called with `--verify-tag`, so it can never create a tag (the lint pins that in `tools/cut_release.zig`). |
 | `tap` | `tag`, `publish`, `verify` | renders `Formula/mopm.rb` from the verified `SHA256SUMS` and opens the pull request in komira-ai/homebrew-tap that adds it, with auto-merge when the tap allows it (below). Writes outside this repository; nothing needs it. |
 | `bump` | `tag`, `publish` | opens the pull request in komira-internal that moves its `mopm` submodule to this release, with auto-merge (below). The last stage with `tap`, the two that write outside this repository; nothing needs either. |
+| `image-push` | `tag`, `publish`, `image` | pushes the archives `image` tested, those bytes, as `ghcr.io/komira-ai/mopm:<version>` (below). The only job that holds `packages: write`, through the job's own token; it names no secret. Runs only for a push to `main`. Nothing needs it: a red push un-releases nothing. |
 | `apt-deploy-read`, `apt-index`, `apt-deploy-write` (up to three attempts) | `publish` | puts the two `.deb`s into the shared apt repository (below). Three jobs per attempt so that no job holds both the signing key and the cloud role. Until the repository owner has made the settings, every one of them ends green with a notice and writes nothing. Nothing needs them: a red apt job goes red alone and un-releases nothing. |
 
 **The minimum macOS.** The `macos-arm64` binary is built on a `macos-15` runner for the Zig target `aarch64-macos.11.7.1` (`release-build.yml`), so it runs on every macOS the release has run on: 11.7.1 is what the Zig 0.12.0 default for `aarch64-macos` is, and a target written without a version would be that default and not the runner's own version. The `build` stage then reads the binary of the tarball with `tools/macho_minos.zig` (the `minos` of its `LC_BUILD_VERSION`, what `otool -l` prints) and fails when it is above 11.7.1; `ci.yml` does the same on the macOS leg of `registry-build` for a build made for that target. A build made natively on the runner, with no target, takes the runner's version (15.x), which is why the pinned target is spelled out. `release_lint.zig` holds the target, the limit and the step together (`macos_min`).
@@ -239,6 +241,56 @@ with it in komira-ai/homebrew-tap, the repository `brew tap komira-ai/tap` reads
   pull request merges itself.
 - **A failed tap un-releases nothing.** No job needs `tap`; re-run the `tap` job of that run, it finds what exists and finishes the rest.
 
+## The container image (the `image` and `image-push` stages)
+
+`ghcr.io/komira-ai/mopm:<version>` is mopm with the default Mojo toolchain installed, for `linux/amd64` and `linux/arm64`, made for
+sandboxes that run with the network off (the interactive tutorial). `packaging/image/Dockerfile`:
+
+- Debian 12 slim, pinned by digest (the Mojo toolchain is a glibc build), with `ca-certificates` for mopm's own downloads;
+- `/usr/local/bin/mopm`: the binary inside the verified linux tarball of the same release, copied in, never rebuilt;
+- the user `user` (uid and gid 1000, home and working directory `/home/user`), which the container runs as;
+- `MODULAR_TELEMETRY_ENABLED=false`, both as the image's environment and in `/etc/profile.d/mopm.sh` (a login shell, `bash -l`, which
+  is what the tutorial's sandbox runs, reads that file and so ends with it false even when the container was started with it true);
+- the default Mojo toolchain (the one `mopm new` pins) in `/home/user/.cache/mopm/pkgs`, owned by `user`: the build runs `mopm sync --locked`
+  in a throwaway project with no dependencies and removes the project, so a project pinned to that Mojo syncs with no download;
+- the labels `org.opencontainers.image.source` (this repository), `.version` and `.revision` (the commit).
+
+**The smoke tests** (`tests/drivers/image_smoke.zig`, each `docker run --network none`): the labels; `mopm --version` prints the release's
+version; `/usr/local/bin/mopm` is the verified tarball's `mopm`, byte for byte (sha256); the container runs as `uid=1000(user) gid=1000(user)`
+in `/home/user`; telemetry is false in `docker run` and in `bash -l` started with it true; then every tutorial lesson
+(`tutorial/lessons/*/project`) is copied in, `mopm sync --locked` succeeds with no download, each action of its `lesson.json` exits 0 and
+prints the output block of its `lesson.md` (`tests/drivers/lesson_output.zig`, the same comparison as `//:autolink`), and `mopm build`
+links its programs. A failure prints the check and what was seen, and the leg goes red.
+
+**The push** (`tools/image_push.zig`, after `publish`) reads the two archives into one OCI layout with an image index of both, then:
+
+- signs in to `ghcr.io` with the job token (`packages: write`), on standard input;
+- looks for the tag `<version>`. Absent, it pushes with `skopeo copy --all --preserve-digests`: each architecture's manifest by digest,
+  then the index under the tag, the digests the image stage made. Present with these bytes (a re-run), it pushes nothing. Present
+  with other bytes, it refuses: a version tag is never pushed again with other bytes;
+- reads the index and each manifest back by digest with no credential, as anyone pulls, and compares the bytes;
+- moves `:latest` to this version only when it is the highest published release (`gh release list`, no drafts or prereleases), and
+  reads it back; otherwise `:latest` stays on the higher release;
+- writes the digests to the job summary.
+
+The registry has refused a valid job token for minutes at a time (`401`, `unauthorized`, `authentication required`): such a refusal at
+any step tries the whole push again after 60, 120, 240 and 480 s, five attempts in all; any other failure ends it at once.
+
+**Who holds `packages: write`.** `image-push` alone, through the job's `GITHUB_TOKEN` (`permissions: contents: read, packages: write`);
+no secret, no App token and no personal token is involved. The workflow lint allows `packages` in `release.yml` only, and the release
+lint holds it to `image-push`, which runs only for a push to `main` and only after `publish`.
+
+**A failed push.** Nothing needs `image-push`, so the release stands. Re-run the `image-push` job of that run: it finds what the
+registry holds, pushes what is missing, and refuses only when the tag names other bytes (then the image stage of that run is not
+what was pushed before: find out why before anything else; never delete a version tag to make room).
+
+**The owner's step, once.** The first push creates the package `komira-ai/mopm` on ghcr.io, private. An owner makes it public
+(the package's settings, "Change visibility", Public) and checks that it is linked to this repository (the label
+`org.opencontainers.image.source` links it). Until then the read back with no credential fails, so the first run's `image-push` goes
+red after its push; re-run it once the package is public, and it goes green without pushing anything again.
+
+Signing the image (cosign on the index digest) and its build provenance are not done yet.
+
 ## The user-level beta
 
 `.github/workflows/release-beta-user.yml` (run only by `release.yml`, after the merge, never on a pull request) uses pinned tools only, and takes the tarball that
@@ -337,6 +389,7 @@ next release would get. It creates no tag and publishes nothing (`tag`, `publish
   adds the missing files or refuses the difference as above. A release that cannot be read is not complete either: not knowing costs a build, never a skipped release.
   `beta` and `lint` still run first. Every later job is skipped too, `bump`, `tap` and the apt deploy among them, so a "Re-run all jobs" of a complete release
   retries none of them: re-run only the failed job. "Complete" here means the files agree with the release's own SHA256SUMS; they are not compared with a build of the commit.
+- If `image-push` fails, the release stands. Re-run the `image-push` job; see "The container image".
 - If `bump` fails, the release stands (it is already published and verified). Re-run the `bump` job; see "The komira-internal
   bump". A bump that cannot succeed because the tag or the old gitlink does not allow it (it refuses with the reason) is
   fixed in komira-internal by hand: move the submodule there with an ordinary pull request.
@@ -438,3 +491,5 @@ These are settings only an owner can change; the automation neither makes nor as
    release at run time, so a release changes nothing on the site and needs no new site artifact (there is no version or
    download section whose text a release would have to change). The production site artifact is the installer file,
    deployed by the site's own deploy.
+5. **The container image's visibility**, once, after the first release that pushes it: make the package `komira-ai/mopm` on
+   ghcr.io public (its settings, "Change visibility") and re-run that run's `image-push` job ("The container image" above).

@@ -36,11 +36,11 @@ const farm_files = [_][]const u8{ "farm.yml", "farm-macos.yml", "function-zips.y
 /// manual run: checked below.
 const kpin_file = "kpin-update.yml";
 const kpin_writes = [_][]const u8{ "contents", "pull-requests" };
-/// release.yml (a push to main releases) holds the three write grants a release with
-/// build-provenance attestations needs, on its jobs only (the top level stays read-only); release_lint.zig
-/// holds each of them to the one job that may have it, and hygiene holds its triggers.
+/// release.yml (a push to main releases) holds the write grants a release with build-provenance attestations and a
+/// container image needs, on its jobs only (the top level stays read-only); release_lint.zig holds each of them to the
+/// one job that may have it (packages: image-push), and hygiene holds its triggers. No other workflow may hold packages.
 const release_file = "release.yml";
-const release_writes = [_][]const u8{ "contents", "id-token", "attestations" };
+const release_writes = [_][]const u8{ "contents", "id-token", "attestations", "packages" };
 /// autopin-commit.yml (the privileged half of the Dependabot pin update) is the one workflow that may be triggered by `workflow_run`, and
 /// the one other that mints an App token (the autopin App, contents write). autopin_lint.zig holds everything else about it.
 const autopin_commit_file = "autopin-commit.yml";
@@ -831,6 +831,7 @@ pub fn repoProblems(a: Allocator, ctx: anytype, out: *Out) !void {
     // release.yml: who may write, what each stage needs, the triggers and the path filter.
     try rl.problems(a, try ctx.read(a, "release.yml"), out);
     try rl.userBetaProblems(a, try ctx.read(a, "release-beta-user.yml"), out);
+    try rl.imageProblems(a, try ctx.read(a, "release-image.yml"), out);
     try rl.buildDebProblems(a, try ctx.read(a, "release-build.yml"), out);
     try rl.ciMinosProblems(a, try ctx.read(a, "ci.yml"), out);
     try rl.ciSwitchProblems(a, try ctx.read(a, "ci.yml"), out);
