@@ -1,6 +1,6 @@
-//! Tests of the unit graph for each Mojo version mopm pins a toolchain for (1.0.0, 1.1.0, 1.2.0): the toolchain
-//! section names that version's mojo-compiler on every platform, each version's closure hash is its own, a lock for
-//! all three versions gives each its own toolchain, and a version mopm pins nothing for is refused naming the pinned ones.
+//! Tests of the unit graph for each Mojo version mopm pins a toolchain for (1.0.0, 1.1.0, 1.2.0, 1.3.0): the
+//! toolchain section names that version's mojo-compiler on every platform, each version's closure hash is its own, a lock
+//! for all four versions gives each its own toolchain, and a version mopm pins nothing for is refused naming the pinned ones.
 //! They are in a file of their own so unit_graph.zig stays under the size limit; mopm_core.zig runs them with the rest.
 
 const std = @import("std");
@@ -67,9 +67,12 @@ const compilers = [_]Compiler{
     .{ .mojo = "1.2.0", .subdir = "linux-64", .sha256 = "a746d7db173a9882e7073ae6d905acfe383a754faecb4a53710b7b90db377e6b", .size = 71258238 },
     .{ .mojo = "1.2.0", .subdir = "linux-aarch64", .sha256 = "a10c210e81877d47369f53b918a2b82da635908d44088ef52ffeb7035b297f23", .size = 69162897 },
     .{ .mojo = "1.2.0", .subdir = "osx-arm64", .sha256 = "1f5811bc7ff86dc8a684ddab6d9612a966529935fa184e204990323e573228de", .size = 63449264 },
+    .{ .mojo = "1.3.0", .subdir = "linux-64", .sha256 = "447ca10a96813d70f8ae7e8cb6e5d0b43b426081456d1cd1b15eea78388448b4", .size = 55336156 },
+    .{ .mojo = "1.3.0", .subdir = "linux-aarch64", .sha256 = "367565fb1ced310ab0c42cc6fb3a681eb5e7eb9304054229222bb643c67c2f74", .size = 54073926 },
+    .{ .mojo = "1.3.0", .subdir = "osx-arm64", .sha256 = "f9f65ca386c73f58d5fad58abb33f08ba2cbcff5d4d8b7360589f28be7c33307", .size = 59349113 },
 };
 
-test "plan --unit-graph for a package of mojo 1.1.0 or 1.2.0 names that version's mojo-compiler on every platform, and each closure hash is its own" {
+test "plan --unit-graph for a package of mojo 1.1.0, 1.2.0 or 1.3.0 names that version's mojo-compiler on every platform, and each closure hash is its own" {
     var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena_state.deinit();
     const a = arena_state.allocator();
@@ -100,7 +103,7 @@ test "plan --unit-graph for a package of mojo 1.1.0 or 1.2.0 names that version'
                 return error.TestUnexpectedResult;
             }
         }
-        // Mojo 1.1.0 and 1.2.0 are linked by the Zig 1.0.0 is linked by, for the same C target.
+        // Mojo 1.1.0, 1.2.0 and 1.3.0 are linked by the Zig 1.0.0 is linked by, for the same C target.
         const old = try toolchainFor(a, "1.0.0", want.subdir, &why);
         try std.testing.expectEqualStrings(old.zig.sha256, g.toolchain.zig.sha256);
         try std.testing.expectEqualStrings(old.cc_target, g.toolchain.cc_target);
@@ -116,11 +119,11 @@ test "plan --unit-graph for a package of mojo 1.1.0 or 1.2.0 names that version'
         }
         try seen.append(h);
     }
-    // Three versions on three platforms: nine toolchains, nine hashes.
-    try std.testing.expectEqual(@as(usize, 9), seen.items.len);
+    // Four versions on three platforms: twelve toolchains, twelve hashes.
+    try std.testing.expectEqual(@as(usize, 12), seen.items.len);
 }
 
-test "a package of mojo 1.0.0, 1.1.0 and 1.2.0 gets one toolchain per version from one lock, and a hash recorded under another version is stale" {
+test "a package of mojo 1.0.0, 1.1.0, 1.2.0 and 1.3.0 gets one toolchain per version from one lock, and a hash recorded under another version is stale" {
     var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena_state.deinit();
     const a = arena_state.allocator();
@@ -130,16 +133,16 @@ test "a package of mojo 1.0.0, 1.1.0 and 1.2.0 gets one toolchain per version fr
     const dir = try tmp.dir.realpathAlloc(a, ".");
     var why: []const u8 = "";
 
-    const versions = [_][]const u8{ "1.0.0", "1.1.0", "1.2.0" };
+    const versions = [_][]const u8{ "1.0.0", "1.1.0", "1.2.0", "1.3.0" };
     var recorded: [versions.len]Recorded = undefined;
     for (versions, 0..) |v, k| recorded[k] = .{ .mojo = v, .closures = try pinnedClosures(a, v, &why) };
     const l = try lockRecording(a, &recorded, &why);
-    try std.testing.expectEqual(@as(usize, 9), l.closures.len);
+    try std.testing.expectEqual(@as(usize, 12), l.closures.len);
     // Written and read again, the lock is the same text.
     const text = try lock.render(a, l);
     try std.testing.expectEqualStrings(text, try lock.render(a, try lock.parse(a, text, &why)));
 
-    const listed = "[\"1.0.0\", \"1.1.0\", \"1.2.0\"]";
+    const listed = "[\"1.0.0\", \"1.1.0\", \"1.2.0\", \"1.3.0\"]";
     for (lock_subdirs, 0..) |subdir, i| {
         var hashes: [versions.len][]const u8 = undefined;
         for (versions, 0..) |v, k| {
@@ -156,7 +159,8 @@ test "a package of mojo 1.0.0, 1.1.0 and 1.2.0 gets one toolchain per version fr
         }
     }
 
-    // A lock that records 1.0.0's closures under 1.1.0 too was not made by this mopm for 1.1.0; 1.0.0 and 1.2.0 are not held to it.
+    // A lock that records 1.0.0's closures under 1.1.0 too was not made by this mopm for 1.1.0; 1.0.0, 1.2.0 and 1.3.0 are not held to
+    // it.
     var stale_rec = recorded;
     stale_rec[1].closures = recorded[0].closures;
     const stale = try lockRecording(a, &stale_rec, &why);
@@ -164,6 +168,7 @@ test "a package of mojo 1.0.0, 1.1.0 and 1.2.0 gets one toolchain per version fr
     try std.testing.expectEqualStrings(try std.fmt.allocPrint(a, "mopm.lock records toolchain closure {s} for mojo 1.1.0 on linux-64, but this mopm pins {s}; run 'mopm lock'", .{ recorded[0].closures[0][1], recorded[1].closures[0][1] }), why);
     _ = try graphFor(a, dir, listed, stale, "1.0.0", "linux-64", &why);
     _ = try graphFor(a, dir, listed, stale, "1.2.0", "linux-64", &why);
+    _ = try graphFor(a, dir, listed, stale, "1.3.0", "linux-64", &why);
 }
 
 test "a Mojo version mopm pins no toolchain for is refused on every platform, naming each version it pins" {
@@ -175,11 +180,11 @@ test "a Mojo version mopm pins no toolchain for is refused on every platform, na
     try emptyApp(tmp.dir);
     const dir = try tmp.dir.realpathAlloc(a, ".");
     var why: []const u8 = "";
-    // The next minor, a patch of a pinned version (1.1.1 and 1.2.1 were never released), one before the first, and
-    // a version string that is not one.
-    for ([_][]const u8{ "1.3.0", "1.1.1", "1.2.1", "0.26.0", "1.1", "" }) |mojo| {
+    // The next minor, a patch of a pinned version (1.1.1, 1.2.1 and 1.3.1 were never released), one before the first,
+    // and a version string that is not one.
+    for ([_][]const u8{ "1.4.0", "1.1.1", "1.2.1", "1.3.1", "0.26.0", "1.1", "" }) |mojo| {
         for (lock_subdirs) |subdir| {
-            const want = try std.fmt.allocPrint(a, "mopm has no pinned toolchain for mojo {s} on {s} (it pins mojo 1.0.0, 1.1.0, 1.2.0 on linux-64, linux-aarch64 and osx-arm64)", .{ mojo, subdir });
+            const want = try std.fmt.allocPrint(a, "mopm has no pinned toolchain for mojo {s} on {s} (it pins mojo 1.0.0, 1.1.0, 1.2.0, 1.3.0 on linux-64, linux-aarch64 and osx-arm64)", .{ mojo, subdir });
             try std.testing.expectError(error.Refused, toolchainFor(a, mojo, subdir, &why));
             try std.testing.expectEqualStrings(want, why);
             try std.testing.expectError(error.Refused, ug.pinnedClosure(a, mojo, subdir, &why));
@@ -187,7 +192,7 @@ test "a Mojo version mopm pins no toolchain for is refused on every platform, na
         }
     }
     // The graph is refused the same way, before any source is read.
-    const l = try lockRecording(a, &.{.{ .mojo = "1.3.0", .closures = &.{.{ "linux-64", "a" ** 64 }} }}, &why);
-    try std.testing.expectError(error.Refused, graphFor(a, dir, "[\"1.3.0\"]", l, "1.3.0", "linux-64", &why));
-    try std.testing.expectEqualStrings("mopm has no pinned toolchain for mojo 1.3.0 on linux-64 (it pins mojo 1.0.0, 1.1.0, 1.2.0 on linux-64, linux-aarch64 and osx-arm64)", why);
+    const l = try lockRecording(a, &.{.{ .mojo = "1.4.0", .closures = &.{.{ "linux-64", "a" ** 64 }} }}, &why);
+    try std.testing.expectError(error.Refused, graphFor(a, dir, "[\"1.4.0\"]", l, "1.4.0", "linux-64", &why));
+    try std.testing.expectEqualStrings("mopm has no pinned toolchain for mojo 1.4.0 on linux-64 (it pins mojo 1.0.0, 1.1.0, 1.2.0, 1.3.0 on linux-64, linux-aarch64 and osx-arm64)", why);
 }

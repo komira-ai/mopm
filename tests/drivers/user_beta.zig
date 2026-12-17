@@ -220,7 +220,7 @@ pub fn run(a: Allocator, rep: *h.Report, o: Opts) !void {
     var c = Ctx{ .a = a, .rep = rep, .o = o, .env = base_env, .ws = ws, .fake = fake, .api = try fake.api(a), .conf = try h.join(a, &.{ o.work, "conf" }) };
 
     if (o.stand_in_toolchain) {
-        const tc = try cp.fakeToolchain(a, try h.join(a, &.{ o.work, "registry" }), fake.base, "channel/toolchain", cp.hostSubdir(), "1.0.0", try h.join(a, &.{ o.work, "toolchain.json" }), "T");
+        const tc = try cp.fakeToolchain(a, try h.join(a, &.{ o.work, "registry" }), fake.base, "channel/toolchain", cp.hostSubdir(), un.new_mojo, try h.join(a, &.{ o.work, "toolchain.json" }), "T");
         c.sync_args = try cat(a, &.{&[_][]const u8{ "--toolchain", tc.closure, "--cache", try h.join(a, &.{ o.work, "toolchain-cache" }) }});
     }
 
@@ -342,14 +342,14 @@ fn publish(c: *Ctx, token: []const u8) !void {
     c.check("the package is precompiled with the toolchain (mojo precompile)", r.code == 0 and Ctx.exists(mojoc), r);
 
     const dist = c.path(&.{ c.o.work, "dist" });
-    r = try c.mopm(lib, &.{ "pack", "--compiler", "1.0.0", "--mojoc", mojoc, "-o", dist });
+    r = try c.mopm(lib, &.{ "pack", "--compiler", un.new_mojo, "--mojoc", mojoc, "-o", dist });
     const pk = parsePacked(r.stdout);
-    const conda = "mojo-beta-user.beta_lib-0.1.0-mojo1.0.0_0.conda";
+    const conda = "mojo-beta-user.beta_lib-0.1.0-mojo" ++ un.new_mojo ++ "_0.conda";
     c.check("pack writes noarch/<file>.conda and prints its sha256", r.code == 0 and pk != null and std.mem.endsWith(u8, pk.?.path, "/noarch/" ++ conda) and Ctx.exists(pk.?.path), r);
     const packed_sha = if (pk) |p| p.sha else "";
 
     const flags = [_][]const u8{ "--registry", c.fake.base, "--config-dir", c.conf };
-    const pub_args = [_][]const u8{ "publish", "--compiler", "1.0.0", "--mojoc", mojoc };
+    const pub_args = [_][]const u8{ "publish", "--compiler", un.new_mojo, "--mojoc", mojoc };
     r = try c.mopm(lib, &(pub_args ++ flags ++ [_][]const u8{"--dry-run"}));
     c.check("publish --dry-run says what it would send and sends nothing", r.code == 0 and h.contains(r.stdout, "would upload noarch/" ++ conda) and
         h.contains(r.stdout, try h.fmt(a, "sha256 {s}", .{packed_sha})) and h.contains(r.stdout, "dry run: nothing was sent"), r);
@@ -405,7 +405,7 @@ fn depend(c: *Ctx) !void {
     const env = c.path(&.{ app, ".mopm/env" });
     const found = try h.findFiles(a, c.path(&.{ env, "lib" }), "beta_lib.mojoc");
     c.check("sync downloads the published package, checks its sha256 against the lock and installs it into .mopm/env", r.code == 0 and h.contains(r.stdout, "installed 1 packages for ") and h.contains(r.stdout, "into .mopm/env") and found.len >= 1, r);
-    c.check("the locked file is kept in .mopm/pkgs", Ctx.exists(c.path(&.{ app, ".mopm/pkgs/mojo-beta-user.beta_lib-0.1.0-mojo1.0.0_0.conda" })), r);
+    c.check("the locked file is kept in .mopm/pkgs", Ctx.exists(c.path(&.{ app, ".mopm/pkgs/mojo-beta-user.beta_lib-0.1.0-mojo" ++ un.new_mojo ++ "_0.conda" })), r);
     c.check(".mopm holds the environment and the kept packages, no pixi project", Ctx.exists(c.path(&.{ app, ".mopm/pkgs" })) and !Ctx.exists(c.path(&.{ app, ".mopm/pixi.toml" })) and !Ctx.exists(c.path(&.{ app, ".mopm/channel" })), r);
     try c.layCompiler(env);
     r = try c.mopm(app, try cat(a, &.{ &[_][]const u8{ "sync", "--locked" }, c.sync_args }));

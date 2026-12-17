@@ -3,7 +3,7 @@ name = "example/demo"
 version = "0.1.0"
 
 [toolchain]
-mojo = "1.0.0"
+mojo = "1.3.0"
 
 [dependencies]
 

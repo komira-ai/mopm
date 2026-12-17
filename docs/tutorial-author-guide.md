@@ -542,8 +542,8 @@ template SDK reference, <https://docs.e2b.dev/sdk-reference/js-sdk/v2.64.0/templ
 and sha256, as the mopm step does. `tutorial/template/test/definition.test.ts` lists the steps, so update it in the
 same pull request. A template build has its own limits: one hour per build and per command
 (<https://docs.e2b.dev/faq/build-limits>), and on the Hobby plan 10 GiB of free disk in the built sandbox, on top of
-the image (the same page). The Mojo toolchain is about 229 MiB compressed, the sum of the sizes in
-`src/core/toolchain/mojo-1.0.0-linux-64.json` (design section 4).
+the image (the same page). The Mojo toolchain the lessons pin (1.3.0) is about 144 MiB compressed, the sum of the sizes in
+`src/core/toolchain/mojo-1.3.0-linux-64.json` (design section 4).
 
 **Who builds it.** Building needs the team's E2B key, so only an operator builds the stages' templates, never CI:
 `npm run template -- --stage <stage> --name <name> --build` in `tutorial/template` (its `README.md`), after which the

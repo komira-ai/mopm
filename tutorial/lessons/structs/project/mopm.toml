@@ -3,7 +3,7 @@ name = "tutorial/structs"
 version = "0.1.0"
 
 [toolchain]
-mojo = "1.0.0"
+mojo = "1.3.0"
 
 [targets]
 bins = [{ name = "structs", path = "src/main.mojo" }]

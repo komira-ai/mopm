@@ -23,6 +23,8 @@ load("@buildrules//ci:workflow_lint.bzl", "actionlint_check")
 load("//:buildrules.bzl", "cargo_workspace")
 load("//tests/compat:tree.bzl", "tree")
 load("//tests/shared_native:defs.bzl", "shared_native_build")
+load("//tests/drivers:mojo_compiler.bzl", "mojo_compiler")
+load("//src/core/toolchain:mojo-1.3.0-linux-64.json", mojo_1_3_0_linux_64 = "value")
 
 # The Rust workspace (Cargo.toml): `:check` (is the generated table what Cargo.toml / Cargo.lock / rust-toolchain.toml say),
 # one aggregate per step, `:fmt :lint :debug :test :release`, over every member, and `:ci` (Cargo.toml's action: fmt, lint,
@@ -1015,7 +1017,7 @@ zig_test(  # buck-only: tests/validator_corpus is what tests/drivers/validator_c
     **_TOOLS
 )
 
-# ---- Mojo end-to-end drivers (komira's pinned Mojo 1.0.0, no pixi) ----------
+# ---- Mojo end-to-end drivers (Mojo 1.3.0 as mopm pins it, no pixi) ----------
 
 zig_exe(  # buck-only: `cc` of the Mojo drivers, zig cc
     name = "zigcc",
@@ -1023,11 +1025,18 @@ zig_exe(  # buck-only: `cc` of the Mojo drivers, zig cc
     **_TOOLS
 )
 
-# What the Mojo drivers get: komira's unpacked Mojo toolchain, its zig (the C
+# The real Mojo of the drivers: the compiler of the Mojo 1.3.0 closure mopm pins for linux-64 (the one `mopm new` writes and
+# `mopm sync` installs), with its C++ runtime libraries, unpacked (tests/drivers/mojo_compiler.bzl).
+mojo_compiler(
+    name = "mojo_compiler_1.3.0",
+    closure = mojo_1_3_0_linux_64,
+)
+
+# What the Mojo drivers get: that unpacked Mojo toolchain, buildrules' zig (the C
 # compiler, through :zigcc), and the built CLI.
 _MOJO_TOOLS = {
     "CC_SHIM": ":zigcc",
-    "MOJO_TOOLCHAIN": "komira//tools/build/toolchains:mojo_compiler",
+    "MOJO_TOOLCHAIN": ":mojo_compiler_1.3.0",
     "ZIG_DIR": "buildrules//rules/pins:zig",
 }
 
@@ -1061,7 +1070,7 @@ zig_test(  # buck-only: the group-publish check (tests/drivers/group_e2e.zig) ag
     **_TOOLS
 )
 
-zig_test(  # buck-only: the same walk with the farm's real Mojo 1.0.0, which builds the packages and the README program
+zig_test(  # buck-only: the same walk with the farm's real Mojo 1.3.0, which builds the packages and the README program
     name = "group_e2e_mojo",
     src = "tests/drivers/group_e2e_test.zig",
     imports = ["tests/drivers/harness.zig", "tests/drivers/mojo_env.zig", "tests/drivers/group_e2e.zig", "tests/drivers/conda_pkg.zig"],

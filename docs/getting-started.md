@@ -79,7 +79,7 @@ A Homebrew tap is planned. It does not exist yet; use the script or the tarball.
 ### A Mojo environment
 
 `mopm build`, `run`, `repl` and `test` run the `mojo` of an environment. You need nothing else installed:
-`mopm sync` (section 3) installs the Mojo toolchain your `mopm.toml` names (Mojo 1.0.0, 1.1.0 or 1.2.0 today), with
+`mopm sync` (section 3) installs the Mojo toolchain your `mopm.toml` names (Mojo 1.0.0, 1.1.0, 1.2.0 or 1.3.0 today), with
 everything it needs, into the project's `.mopm/env`, next to your dependencies. It needs no other package
 manager: every file comes from a list pinned in mopm (`mojo`, `mojo-compiler` and their dependencies, each
 with its sha256 and size), is checked against it, and is unpacked by mopm.
@@ -115,7 +115,7 @@ name = "alice/my_pkg"
 version = "0.1.0"
 
 [toolchain]
-mojo = "1.0.0"
+mojo = "1.3.0"
 
 [dependencies]
 
@@ -278,9 +278,9 @@ mopm whoami                                  # your handle, GitHub id and namesp
 
 mojo precompile -I <dep dirs> src/my_pkg -o my_pkg.mojoc    # build the .mojoc yourself (see below)
 
-mopm pack    --compiler 1.0.0 --mojoc linux-64=my_pkg.mojoc          # writes dist/<subdir>/mojo-<namespace>.my_pkg-<v>-mojo1.0.0_0.conda
-mopm publish --compiler 1.0.0 --mojoc linux-64=my_pkg.mojoc --dry-run # pack and show what would be sent
-mopm publish --compiler 1.0.0 --mojoc linux-64=my_pkg.mojoc            # publish to prod
+mopm pack    --compiler 1.3.0 --mojoc linux-64=my_pkg.mojoc          # writes dist/<subdir>/mojo-<namespace>.my_pkg-<v>-mojo1.3.0_0.conda
+mopm publish --compiler 1.3.0 --mojoc linux-64=my_pkg.mojoc --dry-run # pack and show what would be sent
+mopm publish --compiler 1.3.0 --mojoc linux-64=my_pkg.mojoc            # publish to prod
 mopm publish ... --registry beta                                       # prod (default), gamma, beta, or a URL
 ```
 
@@ -460,7 +460,7 @@ mopm test --retries 2 --deny-flaky --junit report.xml
 name = "alice/app"
 version = "0.1.0"
 [toolchain]
-mojo = "1.0.0"
+mojo = "1.3.0"
 [dependencies]
 "example/crypto" = "0.3"          # ships libcrypto_native.so.1
 ```
