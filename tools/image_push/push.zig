@@ -1,7 +1,8 @@
 //! The push of the release's container image, after the release is published (release.yml, `image-push`). One attempt:
 //!
 //!   1. sign in: `skopeo login --authfile <file> --username <user> --password-stdin <host>`, the token on standard input;
-//!   2. the version tag: `skopeo inspect --raw docker://<repository>:<version>`. Absent (manifest or name unknown), the image
+//!   2. the version tag: `skopeo inspect --raw docker://<repository>:<version>`. Absent (manifest or name unknown, or denied:
+//!      a package that does not exist yet), the image
 //!      is pushed. Present with this release's image index, byte for byte, nothing is pushed again (a re-run). Present with other
 //!      bytes, the push is refused at once: a version tag is never pushed again with other bytes;
 //!   3. the push: `skopeo copy --all --preserve-digests oci:<layout>:<version> docker://<repository>:<version>`, which puts
@@ -12,7 +13,7 @@
 //!      drafts or prereleases, `v<major>.<minor>.<patch>` tags), the same copy to `:latest` and its read back; otherwise
 //!      `:latest` is left on the higher release.
 //!
-//! The registry has refused a valid token for single requests (`401`, unauthorized, "authentication required"), for minutes at
+//! The registry has refused a valid token for single requests (unauthorized, "authentication required"), for minutes at
 //! a time: an attempt that fails so is tried again whole, after 60, 120, 240 and 480 s, five attempts in all. Any other failure,
 //! and other bytes served for a digest, end the push at once. Programs are reached through `Exec` and the wait through `Wait`,
 //! so push_test.zig drives every path with fakes and no clock.
@@ -75,15 +76,18 @@ const Attempt = union(enum) { done: Pushed, retry: []const u8, fail: []const u8 
 
 /// Whether a refusal is the registry's refusal of the token (tried again), not anything else.
 pub fn isAuthRefusal(stderr: []const u8) bool {
-    for ([_][]const u8{ "401", "unauthorized", "authentication required", "unauthenticated" }) |needle| {
+    // Words, not the bare status number: a digest or a size in skopeo's text can hold "401".
+    for ([_][]const u8{ "unauthorized", "authentication required", "unauthenticated" }) |needle| {
         if (std.ascii.indexOfIgnoreCase(stderr, needle) != null) return true;
     }
     return false;
 }
 
-/// Whether `skopeo inspect` failed because the tag (or the repository) does not exist.
+/// Whether `skopeo inspect` of the version tag failed because the tag (or the repository) does not exist. ghcr.io may answer
+/// `denied` for a package that does not exist yet (the first push creates it): that counts as absent too, and if it was in
+/// truth a refusal, the push that follows fails with the registry's own words.
 pub fn isAbsent(stderr: []const u8) bool {
-    for ([_][]const u8{ "manifest unknown", "name unknown" }) |needle| {
+    for ([_][]const u8{ "manifest unknown", "name unknown", "denied" }) |needle| {
         if (std.ascii.indexOfIgnoreCase(stderr, needle) != null) return true;
     }
     return false;

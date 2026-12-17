@@ -246,7 +246,8 @@ with it in komira-ai/homebrew-tap, the repository `brew tap komira-ai/tap` reads
 `ghcr.io/komira-ai/mopm:<version>` is mopm with the default Mojo toolchain installed, for `linux/amd64` and `linux/arm64`, made for
 sandboxes that run with the network off (the interactive tutorial). `packaging/image/Dockerfile`:
 
-- Debian 12 slim, pinned by digest (the Mojo toolchain is a glibc build), with `ca-certificates` for mopm's own downloads;
+- Debian 12 slim, pinned by digest (the Mojo toolchain is a glibc build), with `ca-certificates` for mopm's own downloads and `gcc`
+  and `libc6-dev`, which `mojo build` (so `mopm build` and `mopm test`) links with; nothing else is installed;
 - `/usr/local/bin/mopm`: the binary inside the verified linux tarball of the same release, copied in, never rebuilt;
 - the user `user` (uid and gid 1000, home and working directory `/home/user`), which the container runs as;
 - `MODULAR_TELEMETRY_ENABLED=false`, both as the image's environment and in `/etc/profile.d/mopm.sh` (a login shell, `bash -l`, which
@@ -282,12 +283,16 @@ lint holds it to `image-push`, which runs only for a push to `main` and only aft
 
 **A failed push.** Nothing needs `image-push`, so the release stands. Re-run the `image-push` job of that run: it finds what the
 registry holds, pushes what is missing, and refuses only when the tag names other bytes (then the image stage of that run is not
-what was pushed before: find out why before anything else; never delete a version tag to make room).
+what was pushed before: find out why before anything else; never delete a version tag to make room). The re-run reads the image
+stage's archives, which are kept 30 days (`retention-days` in `release-image.yml`); after that the version's image cannot be pushed
+from that run (a new run of a released commit builds nothing), and the next release pushes its own version and moves `:latest`.
+
+`skopeo` and `gh` are the ones the `ubuntu-24.04` runner image ships (as `docker` is for the image stage); the workflow installs neither.
 
 **The owner's step, once.** The first push creates the package `komira-ai/mopm` on ghcr.io, private. An owner makes it public
 (the package's settings, "Change visibility", Public) and checks that it is linked to this repository (the label
 `org.opencontainers.image.source` links it). Until then the read back with no credential fails, so the first run's `image-push` goes
-red after its push; re-run it once the package is public, and it goes green without pushing anything again.
+red after its push; re-run it once the package is public (within the 30 days above), and it goes green without pushing anything again.
 
 Signing the image (cosign on the index digest) and its build provenance are not done yet.
 
@@ -362,8 +367,8 @@ releases `0.1.1`. This is rare; PATCH is never edited by hand, and the base neve
 ## A dry run
 
 A dry run is never made by a pull request (it used to be: `release-check.yml` is gone). Run the `release` workflow by hand (Actions, `release`, Run workflow) on `main`. It runs `beta`, `lint`, `plan`,
-`build`, `beta-user`, `attest` and `verify`: the candidate is built and tested on every platform, and `plan` prints the version the
-next release would get. It creates no tag and publishes nothing (`tag`, `publish` and `bump` do not run; `attest` and `verify` do, as a rehearsal of the signing, whose signatures carry the trigger `workflow_dispatch` and are verified as such). From any other branch the run stops after `beta-user`: `attest` runs only on `main`, so an unmerged commit is never signed.
+`build`, `beta-user`, `attest`, `verify` and `image`: the candidate is built and tested on every platform, the container image is built and smoke-tested, and `plan` prints the version the
+next release would get. It creates no tag and publishes nothing (`tag`, `publish`, `tap`, `bump`, `image-push` and the apt jobs do not run; `attest` and `verify` do, as a rehearsal of the signing, whose signatures carry the trigger `workflow_dispatch` and are verified as such). From any other branch the run stops after `beta-user`: `attest` runs only on `main`, so an unmerged commit is never signed, and `verify` and `image` are skipped with it.
 
 ## A re-run and a failure
 

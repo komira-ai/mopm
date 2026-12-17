@@ -1033,6 +1033,7 @@ test "defect: release-image.yml has exactly the two linux legs, none skipped or 
     try imageDefect("a fixed runner", "    runs-on: ${{ matrix.os }}\n", "    runs-on: ubuntu-24.04\n", "image must run on ${{ matrix.os }}");
     try imageDefect("a skippable smoke test", "      - name: The smoke tests, with no network", "      - if: ${{ inputs.version == 'skip' }}\n        name: The smoke tests, with no network", "must not set if: no step of a leg may be skipped");
     try imageDefect("a write scope", "permissions:\n  contents: read\n", "permissions:\n  contents: read\n  packages: write\n", "permissions must be exactly contents: read");
+    try imageDefect("a write scope on the job", "    timeout-minutes: 60\n", "    timeout-minutes: 60\n    permissions:\n      contents: read\n      packages: write\n", "permissions must be exactly contents: read");
     try imageDefect("a second job", "jobs:\n", "jobs:\n  other:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: echo\n", "jobs are");
     try imageDefect("not YAML", "jobs:\n", "jobs: [\n", "not readable as YAML");
 }

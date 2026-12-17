@@ -24,10 +24,10 @@
 //!               lesson.json exits 0 and prints its block of lesson.md (lesson_output.zig `sameOutput`), and `mopm build`
 //!               exits 0 (`mojo build` links a program in the image)
 //!
-//! Docker is reached through `Docker`, so image_smoke_test.zig drives every check against a fake.
+//! Docker is reached through `Docker`, so image_smoke_test.zig drives every check, the command line (`parseArgs`) and the
+//! exit status (`verdict`) against a fake; image_smoke_main.zig is the program, which runs docker as a process.
 
 const std = @import("std");
-const h = @import("harness.zig");
 const lesson_output = @import("lesson_output.zig");
 const Allocator = std.mem.Allocator;
 const Sha256 = std.crypto.hash.sha2.Sha256;
@@ -74,7 +74,7 @@ pub const Checks = struct {
         return .{ .a = a, .failures = std.ArrayList([]const u8).init(a) };
     }
 
-    fn check(self: *Checks, name: []const u8, ok: bool, detail: []const u8) !void {
+    pub fn check(self: *Checks, name: []const u8, ok: bool, detail: []const u8) !void {
         if (ok) {
             std.debug.print("ok   {s}\n", .{name});
             self.passed += 1;
@@ -287,43 +287,40 @@ pub fn smoke(a: Allocator, d: Docker, o: Opts) !Checks {
 }
 
 /// The real docker: the program `exe`, in this process's environment.
-const RealDocker = struct {
-    exe: []const u8,
+/// The command line: the options, and the docker command (`--docker`, default `docker`).
+pub const Cli = struct { opts: Opts, docker: []const u8 = "docker" };
 
-    fn run(ctx: *anyopaque, a: Allocator, argv: []const []const u8, capture: Capture) anyerror!Ran {
-        const self: *RealDocker = @ptrCast(@alignCast(ctx));
-        var full = std.ArrayList([]const u8).init(a);
-        try full.append(self.exe);
-        try full.appendSlice(argv);
-        var env = try h.environ(a);
-        const r = try h.run(a, full.items, &env, .{ .capture = if (capture == .both) .both else .stdout });
-        return .{ .code = if (r.signaled) 255 else r.code, .text = r.text };
+pub const usage = "usage: image_smoke --image <ref> --version <v> --revision <commit> --tarball <tgz> --lessons <dir> [--docker <exe>]\n";
+
+/// The command line `args` (without the program's name), or null when a flag is unknown, lacks its value, or a required one is missing.
+pub fn parseArgs(args: []const []const u8) ?Cli {
+    var cli = Cli{ .opts = .{ .image = "", .version = "", .revision = "", .tarball = "", .lessons = "" } };
+    var i: usize = 0;
+    while (i < args.len) : (i += 2) {
+        if (i + 1 >= args.len) return null;
+        const k = args[i];
+        const v = args[i + 1];
+        if (std.mem.eql(u8, k, "--image")) {
+            cli.opts.image = v;
+        } else if (std.mem.eql(u8, k, "--version")) {
+            cli.opts.version = v;
+        } else if (std.mem.eql(u8, k, "--revision")) {
+            cli.opts.revision = v;
+        } else if (std.mem.eql(u8, k, "--tarball")) {
+            cli.opts.tarball = v;
+        } else if (std.mem.eql(u8, k, "--lessons")) {
+            cli.opts.lessons = v;
+        } else if (std.mem.eql(u8, k, "--docker")) {
+            cli.docker = v;
+        } else return null;
     }
-};
-
-fn usage() noreturn {
-    std.debug.print("usage: image_smoke --image <ref> --version <v> --revision <commit> --tarball <tgz> --lessons <dir> [--docker <exe>]\n", .{});
-    std.process.exit(2);
+    const o = cli.opts;
+    if (o.image.len == 0 or o.version.len == 0 or o.revision.len == 0 or o.tarball.len == 0 or o.lessons.len == 0) return null;
+    return cli;
 }
 
-pub fn main() !void {
-    var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
-    const a = arena.allocator();
-    const args = try std.process.argsAlloc(a);
-    var o = Opts{ .image = "", .version = "", .revision = "", .tarball = "", .lessons = "" };
-    var docker = RealDocker{ .exe = "docker" };
-    var i: usize = 1;
-    while (i < args.len) : (i += 2) {
-        if (i + 1 >= args.len) usage();
-        const v = args[i + 1];
-        const k = args[i];
-        if (std.mem.eql(u8, k, "--image")) o.image = v else if (std.mem.eql(u8, k, "--version")) o.version = v else if (std.mem.eql(u8, k, "--revision")) o.revision = v else if (std.mem.eql(u8, k, "--tarball")) o.tarball = v else if (std.mem.eql(u8, k, "--lessons")) o.lessons = v else if (std.mem.eql(u8, k, "--docker")) docker.exe = v else usage();
-    }
-    if (o.image.len == 0 or o.version.len == 0 or o.revision.len == 0 or o.tarball.len == 0 or o.lessons.len == 0) usage();
-    const checks = try smoke(a, .{ .ctx = &docker, .runFn = RealDocker.run }, o);
-    if (checks.failures.items.len != 0) {
-        std.debug.print("{d} check(s) failed, {d} passed\n", .{ checks.failures.items.len, checks.passed });
-        std.process.exit(1);
-    }
-    std.debug.print("every check passed ({d})\n", .{checks.passed});
+/// The last line the program prints, and its exit status: 1 when any check failed, else 0.
+pub fn verdict(a: Allocator, checks: Checks) !struct { line: []const u8, code: u8 } {
+    if (checks.failures.items.len != 0) return .{ .line = try std.fmt.allocPrint(a, "{d} check(s) failed, {d} passed\n", .{ checks.failures.items.len, checks.passed }), .code = 1 };
+    return .{ .line = try std.fmt.allocPrint(a, "every check passed ({d})\n", .{checks.passed}), .code = 0 };
 }

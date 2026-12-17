@@ -67,8 +67,8 @@ name: release
 #              (environment apt-publish, OIDC): one reads the index, one merges and signs it, one writes it. Until the repository owner
 #              has made the settings, every one of these jobs ends green with a notice and writes nothing. Nothing needs them.
 #
-# A manual run (workflow_dispatch) of main is a dry run: everything up to and including verify, then nothing:
-# tag, publish, tap, bump and image-push do not run. From any other branch it builds and tests the candidate and stops before attest.
+# A manual run (workflow_dispatch) of main is a dry run: everything up to and including verify, and image (which writes nothing),
+# then nothing: tag, publish, tap, bump, image-push and the apt jobs do not run. From any other branch it builds and tests the candidate and stops before attest.
 # The only write to this repository by the job token is publish (contents), under a push to main; the tag is
 # written through the release bot App's token (above). Both tag and publish run only under a push to main (bump writes to komira-internal, through the App token, and holds contents: read here), and attest (id-token, attestations), beta-macos (id-token, for farm-connect in farm-macos.yml), image-push (packages, under a push to main) and the apt jobs that hold the cloud role (id-token) by tests/drivers/release_lint.zig, which
 # also holds the order of the stages, the data flow between them and the path filter; hygiene.zig holds the

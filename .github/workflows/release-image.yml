@@ -50,7 +50,7 @@ jobs:
       - name: Install Zig 0.12.0 (sha256-pinned)
         run: echo "$(tools/install_zig.sh "$RUNNER_TEMP/zig")" >> "$GITHUB_PATH"
       - name: Build the smoke tests (tests/drivers/image_smoke.zig)
-        run: zig build-exe tests/drivers/image_smoke.zig -O ReleaseSafe -femit-bin="$RUNNER_TEMP/image_smoke"
+        run: zig build-exe tests/drivers/image_smoke_main.zig -O ReleaseSafe -femit-bin="$RUNNER_TEMP/image_smoke"
       - name: Put the verified binary into the build context (the mopm of the verified linux tarball)
         env:
           VERSION: ${{ inputs.version }}
@@ -79,6 +79,7 @@ jobs:
           name: image-${{ matrix.arch }}
           path: ${{ runner.temp }}/mopm-image-${{ inputs.version }}-${{ matrix.arch }}.tar
           if-no-files-found: error
-          retention-days: 7
+          # image-push reads these after publish, and its re-run (RELEASING.md, "The container image") until they expire.
+          retention-days: 30
           overwrite: true
           compression-level: 0

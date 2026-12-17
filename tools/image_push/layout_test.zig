@@ -5,10 +5,10 @@ const std = @import("std");
 const layout = @import("layout.zig");
 const Allocator = std.mem.Allocator;
 
-const File = struct { name: []const u8, data: []const u8 = "", dir: bool = false };
+pub const File = struct { name: []const u8, data: []const u8 = "", dir: bool = false };
 
 /// A ustar archive of `files`.
-fn tarOf(a: Allocator, files: []const File) ![]const u8 {
+pub fn tarOf(a: Allocator, files: []const File) ![]const u8 {
     var out = std.ArrayList(u8).init(a);
     for (files) |f| {
         var h = [_]u8{0} ** 512;
@@ -41,13 +41,13 @@ fn digest(a: Allocator, data: []const u8) ![]const u8 {
 }
 
 /// The blobs of one image: its config (for `arch`), one layer, and the manifest naming them.
-const Parts = struct {
+pub const Parts = struct {
     config: []const u8,
     layer: []const u8,
     manifest: []const u8,
     index: []const u8,
 
-    fn of(a: Allocator, arch: []const u8, variant: ?[]const u8) !Parts {
+    pub fn of(a: Allocator, arch: []const u8, variant: ?[]const u8) !Parts {
         const config = if (variant) |v|
             try std.fmt.allocPrint(a, "{{\"architecture\":\"{s}\",\"os\":\"linux\",\"variant\":\"{s}\"}}", .{ arch, v })
         else
@@ -57,7 +57,7 @@ const Parts = struct {
         return .{ .config = config, .layer = layer, .manifest = manifest, .index = try indexFor(a, layout.manifest_type, try digest(a, manifest), manifest.len) };
     }
 
-    fn files(p: Parts, a: Allocator) ![]const File {
+    pub fn files(p: Parts, a: Allocator) ![]const File {
         return a.dupe(File, &.{
             .{ .name = "blobs/", .dir = true },
             .{ .name = "blobs/sha256/", .dir = true },

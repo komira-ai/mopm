@@ -1098,14 +1098,14 @@ zig_test(  # buck-only: the user-level beta walk (tests/drivers/user_beta.zig) i
 zig_test(  # buck-only: the smoke tests of the container image (tests/drivers/image_smoke.zig) against a fake docker: a good image passes, and each way an image can be wrong fails with its message
     name = "image_smoke_test",
     src = "tests/drivers/image_smoke_test.zig",
-    imports = ["tests/drivers/harness.zig", "tests/drivers/image_smoke.zig", "tests/drivers/lesson_output.zig", "tests/drivers/conda_pkg.zig"],
+    imports = ["tests/drivers/image_smoke.zig", "tests/drivers/lesson_output.zig", "tests/drivers/conda_pkg.zig"],
     **_TOOLS
 )
 
-zig_exe(  # buck-only: tests/drivers/image_smoke.zig, the program release-image.yml runs against the loaded image (built here so the farm compiles it)
+zig_exe(  # buck-only: tests/drivers/image_smoke_main.zig, the program release-image.yml runs against the loaded image (built here so the farm compiles it)
     name = "image-smoke",
-    src = "tests/drivers/image_smoke.zig",
-    imports = ["tests/drivers/harness.zig", "tests/drivers/lesson_output.zig"],
+    src = "tests/drivers/image_smoke_main.zig",
+    imports = ["tests/drivers/harness.zig", "tests/drivers/image_smoke.zig", "tests/drivers/lesson_output.zig"],
     unit_tests = [":image_smoke_test"],
     **_TOOLS
 )
@@ -1972,9 +1972,9 @@ zig_coverage(
     blocks = False,
     floor = "coverage/image_push.txt",
     test_targets = [":image_push_test"],
-    # The archive reader, the image index and the push; tools/image_push.zig, the command line, opens the files and runs the
-    # processes, and runs in image-push. The test files are not counted.
-    expect = ["tools/image_push/layout.zig", "tools/image_push/push.zig"],
+    # The command, the archive reader, the image index and the push; tools/image_push.zig, the program, only runs the
+    # processes, waits and reads GH_TOKEN, and runs in image-push. The test files are not counted.
+    expect = ["tools/image_push/cmd.zig", "tools/image_push/layout.zig", "tools/image_push/push.zig"],
 )
 
 zig_coverage(
@@ -2030,8 +2030,8 @@ zig_coverage(
     blocks = False,
     floor = "coverage/image_smoke.txt",
     test_targets = [":image_smoke_test"],
-    # The checks alone, driven against a fake docker: main() and the real docker are not compiled into the test binary;
-    # release-image.yml runs them against the real image.
+    # The checks, the command line and the exit status, driven against a fake docker; image_smoke_main.zig, the program, only
+    # runs docker as a process, and release-image.yml runs it against the real image.
     expect = ["tests/drivers/image_smoke.zig"],
 )
 

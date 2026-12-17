@@ -372,3 +372,40 @@ test "lessonIds: the directories, sorted, and no file" {
     try std.testing.expectEqualStrings("structs", ids[1]);
     try std.testing.expectEqualStrings("tests", ids[2]);
 }
+
+test "parseArgs: every flag read, --docker defaulted; an unknown flag, a flag without its value and a missing flag refused" {
+    const full = [_][]const u8{ "--image", "i", "--version", "1.2.3", "--revision", "abc", "--tarball", "t.tgz", "--lessons", "l" };
+    const cli = smoke.parseArgs(&full).?;
+    try std.testing.expectEqualStrings("i", cli.opts.image);
+    try std.testing.expectEqualStrings("1.2.3", cli.opts.version);
+    try std.testing.expectEqualStrings("abc", cli.opts.revision);
+    try std.testing.expectEqualStrings("t.tgz", cli.opts.tarball);
+    try std.testing.expectEqualStrings("l", cli.opts.lessons);
+    try std.testing.expectEqualStrings("docker", cli.docker);
+    try std.testing.expectEqualStrings("podman", smoke.parseArgs(&(full ++ [_][]const u8{ "--docker", "podman" })).?.docker);
+    try std.testing.expect(smoke.parseArgs(&(full ++ [_][]const u8{ "--network", "host" })) == null);
+    try std.testing.expect(smoke.parseArgs(&(full ++ [_][]const u8{"--docker"})) == null);
+    // Each required flag left out in turn.
+    var i: usize = 0;
+    while (i < full.len) : (i += 2) {
+        const without = try std.mem.concat(std.testing.allocator, []const u8, &.{ full[0..i], full[i + 2 ..] });
+        defer std.testing.allocator.free(without);
+        try std.testing.expect(smoke.parseArgs(without) == null);
+    }
+}
+
+test "verdict: exit 1 with the count when any check failed, 0 when none did" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var checks = smoke.Checks.init(a);
+    try checks.check("one", true, "");
+    try checks.check("two", true, "");
+    const good = try smoke.verdict(a, checks);
+    try std.testing.expectEqual(@as(u8, 0), good.code);
+    try std.testing.expectEqualStrings("every check passed (2)\n", good.line);
+    try checks.check("three", false, "why");
+    const bad = try smoke.verdict(a, checks);
+    try std.testing.expectEqual(@as(u8, 1), bad.code);
+    try std.testing.expectEqualStrings("1 check(s) failed, 2 passed\n", bad.line);
+}

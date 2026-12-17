@@ -77,7 +77,7 @@ const cases = [_]Case{
     .{ .name = "release_tag_trigger", .lint = &.{}, .hyg = &.{"triggers must be exactly push to branches [main]"} },
     .{ .name = "release_pull_request", .lint = &.{}, .hyg = &.{ "triggers must be exactly push to branches [main]" } },
     .{ .name = "release_environment", .lint = &.{}, .hyg = &.{ "must not use secrets or an environment" } },
-    .{ .name = "release_other_write", .lint = &.{ "packages: write is not allowed" }, .hyg = &.{} },
+    .{ .name = "release_other_write", .lint = &.{ "pull-requests: write is not allowed" }, .hyg = &.{} },
     .{ .name = "release_unpinned_attest", .lint = &.{ "only GitHub-owned actions pinned by full SHA" }, .hyg = &.{} },
     .{ .name = "release_calls_with_idtoken", .lint = &.{}, .hyg = &.{ "calls a workflow and grants id-token" } },
     .{ .name = "release_cosign_pinned", .lint = &.{}, .hyg = &.{} },

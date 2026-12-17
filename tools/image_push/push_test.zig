@@ -225,14 +225,17 @@ test "other bytes served for a digest or for :latest end the push at once" {
     try expectEndsAt(fresh[0..8] ++ [_]Step{.{ .line = back_latest, .ran = .{ .ok = true, .stdout = "OLD", .stderr = "" } }}, try std.fmt.allocPrint(a, "ghcr.io/komira-ai/mopm:latest is served with other bytes (sha256 {s}) than the release's (sha256 {s})", .{ try sha(a, "OLD"), try sha(a, "INDEX") }));
 }
 
-test "isAuthRefusal and isAbsent read skopeo's error text, without regard to case" {
+test "isAuthRefusal and isAbsent read skopeo's error text, without regard to case, and never a bare 401" {
     try std.testing.expect(push.isAuthRefusal("received unexpected HTTP status: 401 Unauthorized"));
     try std.testing.expect(push.isAuthRefusal("Authentication Required"));
     try std.testing.expect(push.isAuthRefusal("unauthenticated: User cannot be authenticated"));
     try std.testing.expect(!push.isAuthRefusal("denied: permission_denied"));
+    // A digest or a size that holds the digits 401 is not a refusal of the token.
+    try std.testing.expect(!push.isAuthRefusal("writing blob sha256:4019ab00: 4013 bytes: connection reset by peer"));
     try std.testing.expect(push.isAbsent("reading manifest 1.2.3: MANIFEST UNKNOWN"));
     try std.testing.expect(push.isAbsent("name unknown: repository name not known to registry"));
     try std.testing.expect(!push.isAbsent("unauthorized"));
+    try std.testing.expect(push.isAbsent("denied: requested access to the resource is denied"));
 }
 
 test "parseTag takes v<major>.<minor>.<patch> only, and highestRelease compares numbers, not text" {
@@ -243,4 +246,18 @@ test "parseTag takes v<major>.<minor>.<patch> only, and highestRelease compares 
     const a = arena.allocator();
     try std.testing.expectEqualStrings("v2.0.0", (try push.highestRelease(a, "[{\"tagName\":\"v1.9.0\"},{\"tagName\":\"v2.0.0\"},{\"tagName\":\"v1.10.0\"},{\"tagName\":\"v2.0.0\"}]")).ok);
     try std.testing.expectEqualStrings("v0.0.10", (try push.highestRelease(a, "[{\"tagName\":\"v0.0.9\"},\"x\",{\"tagName\":\"v0.0.10\"},{\"tagName\":7}]")).ok);
+}
+
+test "the first push: a look-up the registry denies (no package yet) counts as absent, and the image is pushed" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var steps = std.ArrayList(Step).init(a);
+    try steps.appendSlice(&fresh);
+    steps.items[1] = .{ .line = look, .ran = .{ .ok = false, .stdout = "", .stderr = "Error reading manifest 1.2.3 in ghcr.io/komira-ai/mopm: denied: requested access to the resource is denied\n" } };
+    var f = Fake.init(a, steps.items);
+    const got = try runPush(a, &f);
+    try f.done();
+    try std.testing.expect(!got.ok.already);
+    try std.testing.expectEqual(@as(?[]const u8, null), got.ok.latest_left_on);
 }
