@@ -1,0 +1,53 @@
+name: image-proof
+
+# A check of release-image.yml before it is merged, on a throwaway branch: release.yml reaches `image` only on main (attest and
+# verify run only there), so this runs the same reusable workflow on the files of the latest published release, which are the
+# verified files of that release (the twelve files verify checked and publish released), uploaded as the artifact verified-assets.
+# Nothing is pushed anywhere.
+
+on:
+  push:
+    branches: ['proof/release-image', 'proof/release-image-defect']
+
+permissions:
+  contents: read
+
+jobs:
+  assets:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Download the files of the published release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download v0.0.167 --repo "$GITHUB_REPOSITORY" --dir dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: verified-assets
+          path: dist/
+          if-no-files-found: error
+          retention-days: 3
+
+  image:
+    needs: assets
+    permissions:
+      contents: read
+    uses: ./.github/workflows/release-image.yml
+    with:
+      version: 0.0.167
+
+  skopeo:
+    needs: image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: image-*
+          path: images
+          merge-multiple: true
+      - run: skopeo --version
+      - run: ls -l images
+      - run: skopeo inspect --raw oci-archive:images/mopm-image-0.0.167-amd64.tar
+      - run: skopeo inspect --raw oci-archive:images/mopm-image-0.0.167-arm64.tar
+      - run: skopeo copy --all --preserve-digests oci-archive:images/mopm-image-0.0.167-arm64.tar oci:/tmp/layout:check
