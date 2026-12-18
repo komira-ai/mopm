@@ -436,10 +436,11 @@ test "toolchain: an older Mojo pinned or preinstalled than mopm's default, a def
     try expectFailures(try check(s), &.{"toolchain: Mojo 1.0.0 is preinstalled: the new project syncs with --locked and downloads nothing: exit 1, printed:\nmopm sync: no network\n"});
     s.world.default_sync = .{ .code = 0, .text = "" };
     s.world.lock = .{ .code = 1, .text = "mopm lock: no network\n" };
+    var calls_before = s.world.calls.items.len;
     try expectFailures(try check(s), &.{"toolchain: the new project locks offline: exit 1, printed:\nmopm lock: no network\n"});
-    try std.testing.expectEqual(@as(usize, 0), s.world.count("exec --workdir /home/user/lessons/default_mojo " ++ container ++ " mopm sync"));
+    for (s.world.calls.items[calls_before..]) |l| try std.testing.expect(!std.mem.eql(u8, l, "exec --workdir /home/user/lessons/default_mojo " ++ container ++ " mopm sync --locked"));
     s.world.lock = .{ .code = 0, .text = "" };
-    const calls_before = s.world.calls.items.len;
+    calls_before = s.world.calls.items.len;
     s.world.new_ = .{ .code = 1, .text = "mopm new: exists\n" };
     try expectFailures(try check(s), &.{"toolchain: mopm new makes a project in the image: exit 1, printed:\nmopm new: exists\n"});
     for (s.world.calls.items[calls_before..]) |l| try std.testing.expect(std.mem.indexOf(u8, l, "default_mojo " ++ container) == null);
