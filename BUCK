@@ -689,6 +689,24 @@ zig_exe(  # buck-only: tools/image_push.zig, the command image-push runs, not bu
     **_TOOLS
 )
 
+zig_exe(  # buck-only: a `skopeo` whose registries are a directory, for :image_push
+    name = "fake-skopeo",
+    src = "tests/drivers/fake_skopeo.zig",
+    **_TOOLS
+)
+
+zig_test(  # buck-only: tools/image_push.zig, the program, run with release.yml's command lines against the fake skopeo and gh: the skip notice, the copy's digests, the token's variable
+    name = "image_push",
+    src = "tests/drivers/image_push_process_test.zig",
+    imports = ["tests/drivers/harness.zig"],
+    env_tools = {
+        "MOPM_FAKE_GH": ":fake-gh",
+        "MOPM_FAKE_SKOPEO": ":fake-skopeo",
+        "MOPM_IMAGE_PUSH": ":image-push",
+    },
+    **_TOOLS
+)
+
 # ---- Contract checks, ported from Python (tests/contract, tests/resolve*) ------
 
 # The JSON Schema validator and what it needs, shared by the contract drivers.
@@ -1987,7 +2005,8 @@ zig_coverage(
     floor = "coverage/image_push.txt",
     test_targets = [":image_push_test"],
     # The command, the archive reader, the image index and the push; tools/image_push.zig, the program, only runs the
-    # processes, waits and reads the token (GH_TOKEN or DOCKERHUB_TOKEN), and runs in image-push and image-push-dockerhub. The test files are not counted.
+    # processes, waits and reads the token (GH_TOKEN or DOCKERHUB_TOKEN), and is measured by :image_push (a process test), not here.
+    # The test files are not counted.
     expect = ["tools/image_push/cmd.zig", "tools/image_push/layout.zig", "tools/image_push/push.zig"],
 )
 
