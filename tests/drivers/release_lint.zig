@@ -40,6 +40,10 @@
 //!   `if: steps.gate.outputs.enabled == 'true'`, so a job without the owner's settings does nothing and ends green; the retries start only on a lost
 //!   write; nothing needs an apt job. `aptToolProblems` holds the puts of tools/apt_publish.zig: If-None-Match on every .deb, If-Match on the ETag
 //!   read (If-None-Match when there was none) on every object of the index, the .debs, then the by-hash files (If-None-Match), then the index, and the invalidation last.
+//! - **The image.** `image-push` pushes the image stage's archives to ghcr.io with the job token (`packages: write`, no secret);
+//!   `image-push-dockerhub` (after `image-push`, under the same `if:`, `contents: read` only, environment `dockerhub`) copies the same
+//!   archives to docker.io/komira/mopm with exactly `image_push_dockerhub_run`, Docker Hub's token named once in the workflow, as an
+//!   environment variable of its push step (`dockerHubProblems`). Only those two jobs push to a registry; nothing needs the copy.
 //! - **The order.** `plan` needs `beta`, `lint` and `beta-macos`, `build` needs `plan`, `beta-user` needs `build`, `attest`
 //!   needs `beta-user` (so a red platform leg stops the release before anything is signed), `verify` needs
 //!   `build` and `attest`, `tag` needs `beta-user` and `verify` (no tag without verified files), `publish`
@@ -69,7 +73,7 @@ const Out = c.Out;
 pub const prefix = "release-lint: ";
 
 /// The jobs of the release itself, in the order they run.
-pub const base_jobs = [_][]const u8{ "beta", "lint", "beta-macos", "plan", "build", "beta-user", "attest", "verify", "image", "tag", "publish", "tap", "bump", "image-push" };
+pub const base_jobs = [_][]const u8{ "beta", "lint", "beta-macos", "plan", "build", "beta-user", "attest", "verify", "image", "tag", "publish", "tap", "bump", "image-push", "image-push-dockerhub" };
 
 /// The apt jobs (RELEASING.md, "The apt repository"), after `publish`: three attempts of read (the cloud role, OIDC), index (the signing
 /// key, no cloud) and write (the cloud role, OIDC). A lost write (412) hands over to the next attempt, which reads again.
@@ -84,6 +88,9 @@ pub const jobs = base_jobs ++ apt_jobs;
 /// The environment of the jobs that hold the cloud role (the variables of the shared repository, the trust of the role), and of the jobs that hold the signing key.
 pub const apt_publish_environment = "apt-publish";
 pub const apt_signing_environment = "apt-signing";
+
+/// The environment of the copy of the image on Docker Hub (image-push-dockerhub): it holds the organization access token.
+pub const dockerhub_environment = "dockerhub";
 
 /// The `if:` of every step of an apt job after its gate: the gate found every setting the job needs.
 pub const apt_gate_if = "steps.gate.outputs.enabled == 'true'";
@@ -141,6 +148,7 @@ const needs = [_]struct { job: []const u8, needs: []const []const u8 }{
     .{ .job = "tap", .needs = &.{ "tag", "publish", "verify" } },
     .{ .job = "bump", .needs = &.{ "tag", "publish" } },
     .{ .job = "image-push", .needs = &.{ "tag", "publish", "image" } },
+    .{ .job = "image-push-dockerhub", .needs = &.{ "tag", "image", "image-push" } },
     .{ .job = "apt-deploy-read", .needs = &.{"publish"} },
     .{ .job = "apt-deploy-read-2", .needs = &.{"apt-deploy-write"} },
     .{ .job = "apt-deploy-read-3", .needs = &.{"apt-deploy-write-2"} },
@@ -346,10 +354,15 @@ pub fn problems(a: Allocator, text: []const u8, out: *Out) !void {
             if (perms == null or perms.? != .object or pk.len != 1 or !c.isStr(c.get(perms, "contents"), "read")) {
                 try c.problem(a, out, prefix ++ "release.yml: {s}: permissions must be exactly contents: read (it holds the signing key, so no id-token), got {s}", .{ name, try c.inspect(a, perms) });
             }
+        } else if (std.mem.eql(u8, name, "image-push-dockerhub")) {
+            const pk = c.keys(perms);
+            if (perms == null or perms.? != .object or pk.len != 1 or !c.isStr(c.get(perms, "contents"), "read")) {
+                try c.problem(a, out, prefix ++ "release.yml: image-push-dockerhub: permissions must be exactly contents: read (it pushes with Docker Hub's token, never the job's), got {s}", .{try c.inspect(a, perms)});
+            }
         }
 
         // The `if:` of each job.
-        if (std.mem.eql(u8, name, "tag") or std.mem.eql(u8, name, "publish") or std.mem.eql(u8, name, "tap") or std.mem.eql(u8, name, "bump") or std.mem.eql(u8, name, "image-push")) {
+        if (std.mem.eql(u8, name, "tag") or std.mem.eql(u8, name, "publish") or std.mem.eql(u8, name, "tap") or std.mem.eql(u8, name, "bump") or std.mem.eql(u8, name, "image-push") or std.mem.eql(u8, name, "image-push-dockerhub")) {
             if (!try ifIs(a, job, push_to_main)) {
                 try c.problem(a, out, prefix ++ "release.yml: {s} must run only under if: {s} (a push to main, never a manual run), got {s}", .{ name, push_to_main, try c.inspect(a, c.get(job, "if")) });
             }
@@ -373,7 +386,7 @@ pub fn problems(a: Allocator, text: []const u8, out: *Out) !void {
                 try c.problem(a, out, prefix ++ "release.yml: {s} must run only under if: {s} (only when the write before it lost to another writer), got {s}", .{ name, want_if, try c.inspect(a, c.get(job, "if")) });
             }
         } else if (!try ifIs(a, job, null)) {
-            try c.problem(a, out, prefix ++ "release.yml: {s} must not have an if: (only build, beta-user, attest, tag, publish, tap, bump, image-push and the first read of each apt attempt do)", .{name});
+            try c.problem(a, out, prefix ++ "release.yml: {s} must not have an if: (only build, beta-user, attest, tag, publish, tap, bump, image-push, image-push-dockerhub and the first read of each apt attempt do)", .{name});
         }
         if (job == .object and job.object.contains("continue-on-error")) {
             try c.problem(a, out, prefix ++ "release.yml: {s} must not set continue-on-error: a red stage stops the release", .{name});
@@ -393,6 +406,11 @@ pub fn problems(a: Allocator, text: []const u8, out: *Out) !void {
         } else if (isAptIndex(name)) {
             if (!c.isStr(env, apt_signing_environment)) {
                 try c.problem(a, out, prefix ++ "release.yml: {s} holds the signing key so it must declare `environment: {s}`, got {s}", .{ name, apt_signing_environment, try c.inspect(a, env) });
+            }
+        } else if (std.mem.eql(u8, name, "image-push-dockerhub")) {
+            // The organization access token is a secret of this environment, and of no other.
+            if (!c.isStr(env, dockerhub_environment)) {
+                try c.problem(a, out, prefix ++ "release.yml: image-push-dockerhub holds Docker Hub's token so it must declare `environment: {s}`, got {s}", .{ dockerhub_environment, try c.inspect(a, env) });
             }
         } else if (job == .object and job.object.contains("environment")) {
             try c.problem(a, out, prefix ++ "release.yml: {s} must not use an environment: only the jobs that read RELEASE_BOT_* (tag, tap, bump) declare `{s}`", .{ name, release_environment });
@@ -454,7 +472,7 @@ pub fn problems(a: Allocator, text: []const u8, out: *Out) !void {
     if (c.get(jv, "verify")) |job| {
         if (!envIs(job, "VERSION", planned)) try c.problem(a, out, prefix ++ "release.yml: verify must set VERSION to {s} (it runs before the tag exists)", .{planned});
     }
-    for ([_][]const u8{ "publish", "tap", "bump", "image-push" }) |name| {
+    for ([_][]const u8{ "publish", "tap", "bump", "image-push", "image-push-dockerhub" }) |name| {
         const job = c.get(jv, name) orelse continue;
         if (!envIs(job, "VERSION", tag_version)) try c.problem(a, out, prefix ++ "release.yml: {s} must set VERSION to {s}", .{ name, tag_version });
     }
@@ -519,6 +537,7 @@ pub fn problems(a: Allocator, text: []const u8, out: *Out) !void {
     try aptProblems(a, doc, out);
     try tapProblems(a, doc, out);
     try imagePushProblems(a, jv, out);
+    try dockerHubProblems(a, doc, out);
 }
 
 /// The action that mints an App token: used in `bump` and `tag` alone, one step each, both of the release bot App.
@@ -1073,14 +1092,24 @@ pub fn userBetaProblems(a: Allocator, text: []const u8, out: *Out) !void {
 // ---- the container image ------------------------------------------------------------------------
 //
 // `image` (release-image.yml, before the tag) builds ghcr.io/komira-ai/mopm from the verified files and tests it with no network;
-// `image-push` (after publish) pushes those archives, byte for byte. Nothing else in release.yml or release-image.yml may push
-// to a registry, and nothing needs image-push.
+// `image-push` (after publish) pushes those archives, byte for byte, and `image-push-dockerhub` (after image-push) copies them to
+// Docker Hub. Nothing else in release.yml or release-image.yml may push to a registry, nothing but the copy needs image-push, and
+// nothing needs the copy.
 
 /// What `image-push` runs: the push tool, with the version the tag took, the two archives the image stage uploaded (by the names
 /// release-image.yml gives them), and no token on the line (GH_TOKEN, the job token, is in the environment of the step).
 pub const image_push_run = "\"$RUNNER_TEMP/image_push\" --version \"$VERSION\" --repository ghcr.io/komira-ai/mopm --repo \"$GITHUB_REPOSITORY\" --username \"$GITHUB_ACTOR\" --archive \"images/mopm-image-$VERSION-amd64.tar\" --archive \"images/mopm-image-$VERSION-arm64.tar\" --work \"$RUNNER_TEMP/image\" --summary \"$GITHUB_STEP_SUMMARY\"";
 
-/// The artifacts of the image stage, one per architecture: what image-push downloads.
+/// What `image-push-dockerhub` runs: the same tool and archives, Docker Hub's sign-in (`--auth docker-hub`, the token
+/// DOCKERHUB_TOKEN in the environment of the step, the organization's name as the username), and ghcr.io's version tag as what it
+/// copies (`--same-as`), which must serve this image index before anything is pushed.
+pub const image_push_dockerhub_run = "\"$RUNNER_TEMP/image_push\" --auth docker-hub --version \"$VERSION\" --repository docker.io/komira/mopm --same-as ghcr.io/komira-ai/mopm --repo \"$GITHUB_REPOSITORY\" --username komira --archive \"images/mopm-image-$VERSION-amd64.tar\" --archive \"images/mopm-image-$VERSION-arm64.tar\" --work \"$RUNNER_TEMP/image\" --summary \"$GITHUB_STEP_SUMMARY\"";
+
+/// How the push step of `image-push-dockerhub` is given Docker Hub's token: this environment variable, from this secret.
+pub const dockerhub_token_env = "DOCKERHUB_TOKEN";
+pub const dockerhub_token_ref = "${{ secrets.DOCKERHUB_TOKEN }}";
+
+/// The artifacts of the image stage, one per architecture: what image-push and image-push-dockerhub download.
 pub const image_artifacts = [_][]const u8{ "image-amd64", "image-arm64" };
 
 /// The image legs of release-image.yml: (arch, the release target whose tarball it holds, runner). Every one is required.
@@ -1090,8 +1119,11 @@ pub const image_legs = [_][3][]const u8{
 };
 
 /// Words of a `run:` that put an image in a registry: the docker and buildx pushes, a skopeo copy (to docker://), a crane or
-/// oras push, and the push tool. Only image-push may run one.
+/// oras push, and the push tool. Only image-push and image-push-dockerhub may run one.
 const registry_pushes = [_][]const u8{ "docker push", "docker image push", "docker manifest push", "buildx imagetools", "--push", "push=true", "type=registry", "skopeo copy", "crane ", "oras push", "image_push" };
+
+/// The jobs that may run a registry push: the push to ghcr.io and its copy on Docker Hub.
+const image_pushers = [_][]const u8{ "image-push", "image-push-dockerhub" };
 
 /// The registry push `run` holds, if any.
 fn registryPush(run: []const u8) ?[]const u8 {
@@ -1101,20 +1133,25 @@ fn registryPush(run: []const u8) ?[]const u8 {
     return null;
 }
 
-/// release.yml's side of the image: nothing but image-push pushes to a registry, nothing needs image-push, and image-push
+/// release.yml's side of the image: nothing but image-push and image-push-dockerhub pushes to a registry, nothing but
+/// image-push-dockerhub needs image-push, nothing needs image-push-dockerhub (dockerHubProblems holds that job), and image-push
 /// pushes exactly the image stage's archives with the job token (never a secret) and the version the tag took.
 fn imagePushProblems(a: Allocator, jv: ?Value, out: *Out) !void {
     for (c.keys(jv)) |name| {
         const job = c.get(jv, name).?;
-        if (c.containsStr(try c.arrayOf(a, c.get(job, "needs")), "image-push")) {
-            try c.problem(a, out, prefix ++ "release.yml: {s} needs image-push; nothing may (a failed push un-releases nothing and is re-run alone)", .{name});
+        const job_needs = try c.arrayOf(a, c.get(job, "needs"));
+        if (c.containsStr(job_needs, "image-push") and !std.mem.eql(u8, name, "image-push-dockerhub")) {
+            try c.problem(a, out, prefix ++ "release.yml: {s} needs image-push; nothing but image-push-dockerhub may (a failed push un-releases nothing and is re-run alone)", .{name});
         }
-        if (std.mem.eql(u8, name, "image-push")) continue;
+        if (c.containsStr(job_needs, "image-push-dockerhub")) {
+            try c.problem(a, out, prefix ++ "release.yml: {s} needs image-push-dockerhub; nothing may (a failed copy on Docker Hub un-releases nothing and is re-run alone)", .{name});
+        }
+        if (inList(&image_pushers, name)) continue;
         const steps = c.get(job, "steps") orelse continue;
         if (steps != .array) continue;
         for (steps.array.items, 0..) |st, i| {
             if (registryPush(c.str(c.get(st, "run")) orelse "")) |p| {
-                try c.problem(a, out, prefix ++ "release.yml: {s} step {d} pushes to a registry ({s}); only image-push may, after publish", .{ name, i, p });
+                try c.problem(a, out, prefix ++ "release.yml: {s} step {d} pushes to a registry ({s}); only image-push and image-push-dockerhub may, after publish", .{ name, i, p });
             }
         }
     }
@@ -1135,6 +1172,38 @@ fn imagePushProblems(a: Allocator, jv: ?Value, out: *Out) !void {
         }
     }
     if (stepRunContaining(job, "zig build-exe tools/image_push.zig") == null) try c.problem(a, out, prefix ++ "release.yml: image-push must build tools/image_push.zig", .{});
+}
+
+/// `image-push-dockerhub`, the copy of the image on Docker Hub: the same archives (no rebuild) with the same tool, exactly
+/// `image_push_dockerhub_run` in its last step; Docker Hub's token named exactly once in the workflow, as `DOCKERHUB_TOKEN:
+/// ${{ secrets.DOCKERHUB_TOKEN }}` in the environment of that step (never on the command line, never in another step or job, never
+/// at the workflow's or the job's level); the job token there as GH_TOKEN for the release list, and in no earlier step.
+fn dockerHubProblems(a: Allocator, doc: Value, out: *Out) !void {
+    const refs = countIn(doc, "DOCKERHUB");
+    const jv = c.get(doc, "jobs");
+    const job = c.get(jv, "image-push-dockerhub") orelse {
+        if (refs != 0) try c.problem(a, out, prefix ++ "release.yml: names DOCKERHUB {d} times with no image-push-dockerhub job", .{refs});
+        return;
+    };
+    // The secret's name appears twice: the variable of the push step and the secret it is set from.
+    if (refs != 2 or countIn(job, "DOCKERHUB") != 2) try c.problem(a, out, prefix ++ "release.yml: DOCKERHUB is named {d} times in the workflow, {d} in image-push-dockerhub; expected exactly `{s}: {s}` in its push step and nowhere else", .{ refs, countIn(job, "DOCKERHUB"), dockerhub_token_env, dockerhub_token_ref });
+    if (countIn(job, "secrets.") != 1) try c.problem(a, out, prefix ++ "release.yml: image-push-dockerhub names {d} secrets; it reads Docker Hub's token alone, once", .{countIn(job, "secrets.")});
+    const got = try downloaded(a, job);
+    if (!c.eqlList(got, &image_artifacts)) try c.problem(a, out, prefix ++ "release.yml: image-push-dockerhub must download exactly the artifacts image-amd64 and image-arm64 (the images the image stage tested, the bytes image-push pushed), got {s}", .{try c.inspectList(a, got)});
+    if (stepRunContaining(job, "zig build-exe tools/image_push.zig") == null) try c.problem(a, out, prefix ++ "release.yml: image-push-dockerhub must build tools/image_push.zig", .{});
+    const run_at = stepIndexRunContaining(job, "image_push\" ") orelse {
+        try c.problem(a, out, prefix ++ "release.yml: image-push-dockerhub must run exactly `" ++ image_push_dockerhub_run ++ "`", .{});
+        return;
+    };
+    if (!std.mem.eql(u8, stepRunContaining(job, "image_push\" ").?, image_push_dockerhub_run)) try c.problem(a, out, prefix ++ "release.yml: image-push-dockerhub must run exactly `" ++ image_push_dockerhub_run ++ "`", .{});
+    const steps = c.get(job, "steps").?.array.items;
+    const st = steps[run_at];
+    if (!c.isStr(c.get(c.get(st, "env"), dockerhub_token_env), dockerhub_token_ref)) try c.problem(a, out, prefix ++ "release.yml: image-push-dockerhub must give the push step {s}: {s} (as an environment variable, never an argument)", .{ dockerhub_token_env, dockerhub_token_ref });
+    if (!c.isStr(c.get(c.get(st, "env"), "GH_TOKEN"), "${{ github.token }}")) try c.problem(a, out, prefix ++ "release.yml: image-push-dockerhub must give the push step GH_TOKEN: ${{{{ github.token }}}} (the release list that decides latest)", .{});
+    if (run_at + 1 != steps.len) try c.problem(a, out, prefix ++ "release.yml: image-push-dockerhub must push in its last step (the token is given to nothing after it)", .{});
+    for (steps[0..run_at], 0..) |other, i| {
+        if (mentions(other, "GH_TOKEN") or mentions(other, "github.token")) try c.problem(a, out, prefix ++ "release.yml: image-push-dockerhub step {d} is given the token; only the push step is", .{i});
+    }
 }
 
 /// What differs between release-image.yml and its rules, one line each: called only by release.yml, one job of exactly the
@@ -1184,7 +1253,7 @@ pub fn imageProblems(a: Allocator, text: []const u8, out: *Out) !void {
         for ([_][]const u8{ "if", "continue-on-error" }) |k| {
             if (st == .object and st.object.contains(k)) try c.problem(a, out, prefix ++ f ++ "step {d} must not set {s}: no step of a leg may be skipped or allowed to fail", .{ i, k });
         }
-        if (registryPush(c.str(c.get(st, "run")) orelse "")) |p| try c.problem(a, out, prefix ++ f ++ "step {d} pushes to a registry ({s}); only release.yml's image-push may, after publish", .{ i, p });
+        if (registryPush(c.str(c.get(st, "run")) orelse "")) |p| try c.problem(a, out, prefix ++ f ++ "step {d} pushes to a registry ({s}); only release.yml's image-push and image-push-dockerhub may, after publish", .{ i, p });
     }
     const got = try downloaded(a, job);
     if (!c.eqlList(got, &.{"verified-assets"})) try c.problem(a, out, prefix ++ f ++ "image must download exactly the artifact verified-assets (the files verify checked), got {s}", .{try c.inspectList(a, got)});

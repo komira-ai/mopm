@@ -1987,7 +1987,7 @@ zig_coverage(
     floor = "coverage/image_push.txt",
     test_targets = [":image_push_test"],
     # The command, the archive reader, the image index and the push; tools/image_push.zig, the program, only runs the
-    # processes, waits and reads GH_TOKEN, and runs in image-push. The test files are not counted.
+    # processes, waits and reads the token (GH_TOKEN or DOCKERHUB_TOKEN), and runs in image-push and image-push-dockerhub. The test files are not counted.
     expect = ["tools/image_push/cmd.zig", "tools/image_push/layout.zig", "tools/image_push/push.zig"],
 )
 

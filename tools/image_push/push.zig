@@ -1,5 +1,8 @@
-//! The push of the release's container image, after the release is published (release.yml, `image-push`). One attempt:
+//! The push of the release's container image, after the release is published (release.yml, `image-push`, and its copy on
+//! Docker Hub, `image-push-dockerhub`). One attempt:
 //!
+//!   0. for a copy (`same_as`, the repository it copies): `skopeo inspect --raw --no-creds docker://<same_as>:<version>` must
+//!      serve this image index, byte for byte, so the copy has the same digests; anything else ends the push before the sign-in;
 //!   1. sign in: `skopeo login --authfile <file> --username <user> --password-stdin <host>`, the token on standard input;
 //!   2. the version tag: `skopeo inspect --raw docker://<repository>:<version>`. Absent (manifest or name unknown, or denied:
 //!      a package that does not exist yet), the image
@@ -7,8 +10,8 @@
 //!      bytes, the push is refused at once: a version tag is never pushed again with other bytes;
 //!   3. the push: `skopeo copy --all --preserve-digests oci:<layout>:<version> docker://<repository>:<version>`, which puts
 //!      each architecture's manifest by its digest, then the image index under the tag, and refuses any change of a digest;
-//!   4. the read back, with no credential (`--no-creds`, as anyone pulls): the image index and each manifest by digest, byte
-//!      for byte;
+//!   4. the read back, with no credential (`--no-creds`, as anyone pulls; on Docker Hub skopeo asks its token service for an
+//!      anonymous token): the image index and each manifest by digest, byte for byte;
 //!   5. `:latest`: when this version is the highest released version (`gh release list`, published releases that are not
 //!      drafts or prereleases, `v<major>.<minor>.<patch>` tags), the same copy to `:latest` and its read back; otherwise
 //!      `:latest` is left on the higher release.
@@ -61,6 +64,8 @@ pub const Request = struct {
     index_digest: []const u8,
     manifests: []const Manifest,
     authfile: []const u8,
+    /// The repository this push copies, `<host>/<path>` (ghcr.io/komira-ai/mopm for the copy on Docker Hub), or null.
+    same_as: ?[]const u8 = null,
     skopeo: []const u8 = "skopeo",
     gh: []const u8 = "gh",
 };
@@ -160,6 +165,13 @@ fn attempt(c: Ctx) !Attempt {
     const tag_ref = try std.fmt.allocPrint(a, "{s}:{s}", .{ r.repository, r.version });
     const source = try std.fmt.allocPrint(a, "oci:{s}:{s}", .{ r.layout, r.version });
 
+    if (r.same_as) |orig| {
+        const orig_ref = try std.fmt.allocPrint(a, "{s}:{s}", .{ orig, r.version });
+        const served = try skopeo(c, &.{ "inspect", "--raw", "--no-creds", try std.fmt.allocPrint(a, "docker://{s}", .{orig_ref}) }, null);
+        if (!served.ok) return failed(c, try std.fmt.allocPrint(a, "read {s} with no credential", .{orig_ref}), served);
+        if (!std.mem.eql(u8, served.stdout, r.index)) return .{ .fail = try std.fmt.allocPrint(a, "{s} serves other bytes (sha256 {s}) than this run's image index ({s}): the copy would not be the same image; nothing was pushed", .{ orig_ref, try layout.sha256Hex(a, served.stdout), r.index_digest }) };
+    }
+
     const login = try skopeo(c, &.{ "login", "--authfile", r.authfile, "--username", r.username, "--password-stdin", host }, r.token);
     if (!login.ok) return failed(c, try std.fmt.allocPrint(a, "sign in to {s}", .{host}), login);
 
@@ -221,5 +233,6 @@ pub fn summary(a: Allocator, r: Request, p: Pushed) ![]const u8 {
     } else {
         try w.print("\n`{s}:latest` names this version.\n", .{r.repository});
     }
+    if (r.same_as) |orig| try w.print("\n`{s}:{s}` serves the same image index: these digests are the same on both registries.\n", .{ orig, r.version });
     return out.items;
 }
