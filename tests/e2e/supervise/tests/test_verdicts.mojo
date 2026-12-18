@@ -60,12 +60,15 @@ def start_background_sleep():
         _ = external_call["system", Int32](cmd.as_c_string_span())
         return
     var prog = String("sleep")
+    # argv[0]: its own string, since each `as_c_string_span()` borrows its
+    # string mutably and one string cannot be borrowed for two arguments.
+    var argv0 = String("sleep")
     var arg = String("7919")
     var pid = external_call["fork", Int32]()
     if pid == 0:
         _ = external_call["execlp", Int32](
             prog.as_c_string_span(),
-            prog.as_c_string_span(),
+            argv0.as_c_string_span(),
             arg.as_c_string_span(),
             Int(0),
         )
