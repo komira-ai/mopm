@@ -26,6 +26,10 @@ const h = @import("harness.zig");
 const cp = @import("conda_pkg.zig");
 const Allocator = std.mem.Allocator;
 
+/// The Mojo `mopm new` writes into a new package (src/core/scaffold.zig `default_mojo`): the walk publishes for it, stands
+/// its toolchain in for it, and names it in the file names it expects, so the package a user makes can use what is published.
+pub const new_mojo = "1.3.0";
+
 /// Whether this step runs on linux aarch64. Off: the native tests of that platform are disabled until Linux arm64 farm
 /// hardware is racked (they are never faked and never moved to a hosted runner). Re-enabling is this one line.
 pub const linux_arm64_native_enabled = false;
@@ -246,7 +250,7 @@ fn walk(w: *Walk) !void {
     // 2. Staged, then published through one group.
     const staged = try h.join(a, &.{ root, "staged" });
     _ = try w.mopm("native: mopm stage packs the member with its archive", root, &.{
-        "stage", "--workspace-root", try h.join(a, &.{ root, "ws" }), "--artifacts", art, "--compiler", "1.0.0", "--out", staged, "--registry", o.registry, full,
+        "stage", "--workspace-root", try h.join(a, &.{ root, "ws" }), "--artifacts", art, "--compiler", new_mojo, "--out", staged, "--registry", o.registry, full,
     }, o.env);
     const plan = try h.parseJson(a, try h.readFile(a, try h.join(a, &.{ staged, "plan.json" })));
     const members = if (plan == .object) (plan.object.get("members") orelse std.json.Value{ .null = {} }) else std.json.Value{ .null = {} };

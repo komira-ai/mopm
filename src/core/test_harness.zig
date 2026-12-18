@@ -25,7 +25,7 @@
 //! The TestSuite of Mojo 1.0.0 (std/testing/suite.mojo) reads the process
 //! arguments: no argument runs every registered test; `--only <name>...`
 //! runs only those (an unknown name is an error); `--skip-all` runs none and
-//! prints every registered test as SKIP. `run()` prints its report and
+//! prints every registered test as SKIP (`skip` from Mojo 1.3.0). `run()` prints its report and
 //! raises when a test failed, so the process exits non-zero.
 //!
 //! The listing that `--skip-all` prints (ANSI colour codes around words):
@@ -36,8 +36,11 @@
 //!     --------
 //!     Summary [ 0.001 ] 2 tests run: 0 passed , 0 failed , 2 skipped
 //!
-//! `parseListing` reads that; any other shape is a protocol mismatch, never
-//! a guess.
+//! Mojo 1.3.0 renamed the cases of TestSuite's `TestResult` to `pass`, `fail`
+//! and `skip` and prints those words (`    skip [ 0.001 ] test_a`); the rest of
+//! the report is the same. `resultWord` reads either spelling, as a whole, and
+//! nothing between them. `parseListing` reads the listing; any other shape is a
+//! protocol mismatch, never a guess.
 
 const std = @import("std");
 const testroot = @import("testroot.zig");
@@ -126,8 +129,28 @@ pub fn stripAnsi(arena: Allocator, s: []const u8) Allocator.Error![]const u8 {
 
 pub const ListingError = error{ProtocolMismatch} || Allocator.Error;
 
+/// What a TestSuite report line says of one test.
+pub const Result = enum { pass, fail, skip };
+
+/// The result a TestSuite report line starts with (the line trimmed, colour codes removed), or null: `PASS`, `FAIL` or
+/// `SKIP` (Mojo 1.0.0 to 1.2.0) or `pass`, `fail` or `skip` (Mojo 1.3.0), followed by ` [`. Another case (`Pass`) is not one.
+pub fn resultWord(line: []const u8) ?Result {
+    const words = [_]struct { []const u8, []const u8, Result }{
+        .{ "PASS", "pass", .pass },
+        .{ "FAIL", "fail", .fail },
+        .{ "SKIP", "skip", .skip },
+    };
+    for (words) |w| {
+        for ([_][]const u8{ w[0], w[1] }) |word| {
+            if (std.mem.startsWith(u8, line, word) and std.mem.startsWith(u8, line[word.len..], " [")) return w[2];
+        }
+    }
+    return null;
+}
+
 /// The test names a `--skip-all` run printed, in its order. The output must
-/// have the `Running N tests for` header, N SKIP lines and nothing that ran.
+/// have the `Running N tests for` header, N skip lines (`SKIP` or `skip`,
+/// `resultWord`) and nothing that ran.
 pub fn parseListing(arena: Allocator, output: []const u8) ListingError![]const []const u8 {
     const text = try stripAnsi(arena, output);
     var names = std.ArrayList([]const u8).init(arena);
@@ -145,10 +168,8 @@ pub fn parseListing(arena: Allocator, output: []const u8) ListingError![]const [
             want = std.fmt.parseInt(usize, n, 10) catch return error.ProtocolMismatch;
             continue;
         }
-        for ([_][]const u8{ "PASS", "FAIL" }) |r| {
-            if (std.mem.startsWith(u8, l, r) and std.mem.indexOf(u8, l, " [ ") != null) return error.ProtocolMismatch;
-        }
-        if (!std.mem.startsWith(u8, l, "SKIP")) continue;
+        const word = resultWord(l) orelse continue;
+        if (word != .skip) return error.ProtocolMismatch;
         if (want == null) return error.ProtocolMismatch;
         const close = std.mem.indexOf(u8, l, " ] ") orelse return error.ProtocolMismatch;
         const name = std.mem.trim(u8, l[close + 3 ..], " \t");
@@ -295,6 +316,44 @@ test "a --skip-all listing: the names in order" {
     try std.testing.expectEqualStrings("test_one", names[0]);
     try std.testing.expectEqualStrings("test_two", names[1]);
     try std.testing.expectEqualStrings("check_three", names[2]);
+}
+
+// What TestSuite.run(skip_all) of Mojo 1.3.0 printed for a file of one test on the farm (no terminal, so no colour
+// codes): the result word is lowercase.
+const sample_listing_1_3 =
+    "\nRunning 2 tests for /w/target/mopm/gen/e0f584662001a620/test_native.mojo \n" ++
+    "    skip [ 0.001 ] test_native\n" ++
+    "    skip [ 0.001 ] test_other\n" ++
+    "--------\n" ++
+    "Summary [ 0.001 ] 2 tests run: 0 passed , 0 failed , 2 skipped \n";
+
+test "a --skip-all listing of Mojo 1.3.0, whose result words are lowercase: the names in order" {
+    var t = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer t.deinit();
+    const a = t.allocator();
+    const names = try parseListing(a, sample_listing_1_3);
+    try std.testing.expectEqual(@as(usize, 2), names.len);
+    try std.testing.expectEqualStrings("test_native", names[0]);
+    try std.testing.expectEqualStrings("test_other", names[1]);
+    // The same listing with colour codes around the word, as a terminal gets it.
+    try std.testing.expectEqualStrings("test_one", (try parseListing(a, "Running 1 tests for x\n    \x1b[33mskip\x1b[0m [ 0.001 ] test_one\n"))[0]);
+    // A test that ran under 1.3.0 is a mismatch as under 1.0.0.
+    try std.testing.expectError(error.ProtocolMismatch, parseListing(a, "Running 1 tests for x\n    pass [ 0.002 ] a\n"));
+    try std.testing.expectError(error.ProtocolMismatch, parseListing(a, "Running 1 tests for x\n    fail [ 0.002 ] a\n"));
+    // A word in neither spelling is no result: the header's count is then not met.
+    try std.testing.expectError(error.ProtocolMismatch, parseListing(a, "Running 1 tests for x\n    Skip [ 0.001 ] a\n"));
+}
+
+test "resultWord: the three words in either spelling, followed by a bracket; nothing else" {
+    try std.testing.expectEqual(Result.pass, resultWord("PASS [ 0.1 ] a").?);
+    try std.testing.expectEqual(Result.pass, resultWord("pass [ 0.1 ] a").?);
+    try std.testing.expectEqual(Result.fail, resultWord("FAIL [ 0.1 ] a").?);
+    try std.testing.expectEqual(Result.fail, resultWord("fail [ 0.1 ] a").?);
+    try std.testing.expectEqual(Result.skip, resultWord("SKIP [ 0.1 ] a").?);
+    try std.testing.expectEqual(Result.skip, resultWord("skip [ 0.1 ] a").?);
+    for ([_][]const u8{ "Pass [ 0.1 ] a", "pAsS [ 0.1 ] a", "passed [ 0.1 ] a", "pass", "pass a", "skipping [ 1 ]", "", "Summary [ 0.001 ] 1 tests run: 1 passed" }) |l| {
+        try std.testing.expect(resultWord(l) == null);
+    }
 }
 
 test "a listing of another shape is a protocol mismatch" {

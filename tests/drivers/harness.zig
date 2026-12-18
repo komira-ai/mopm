@@ -372,14 +372,16 @@ pub fn findFiles(a: Allocator, dir_path: []const u8, name: []const u8) ![][]cons
 }
 
 /// The lines of `text` that start (after spaces) with `kind [ ` (a result
-/// line of the Mojo test harness: `PASS [ 0.001 ] name`), as the names.
+/// line of the Mojo test harness: `PASS [ 0.001 ] name`), or with `kind` in
+/// lowercase (Mojo 1.3.0 prints `pass [ 0.001 ] name`), as the names.
 pub fn resultNames(a: Allocator, text: []const u8, kind: []const u8) ![][]const u8 {
     var out = std.ArrayList([]const u8).init(a);
     var lines = std.mem.splitScalar(u8, text, '\n');
     const head = try std.fmt.allocPrint(a, "{s} [ ", .{kind});
+    const lower = try std.ascii.allocLowerString(a, head);
     while (lines.next()) |raw| {
         const l = std.mem.trimLeft(u8, raw, " ");
-        if (!std.mem.startsWith(u8, l, head)) continue;
+        if (!std.mem.startsWith(u8, l, head) and !std.mem.startsWith(u8, l, lower)) continue;
         const close = std.mem.indexOf(u8, l, " ] ") orelse continue;
         try out.append(std.mem.trimRight(u8, l[close + 3 ..], "\r"));
     }
@@ -510,6 +512,20 @@ test "globMatch: digits and spaces" {
     try std.testing.expect(globMatch("FAIL~a (# ms): exit status #", "FAIL     a (31 ms): exit status 1"));
     try std.testing.expect(!globMatch("FAIL~a (# ms)", "FAILa (31 ms)"));
     try std.testing.expect(!globMatch("a #", "a x"));
+}
+
+test "resultNames: the result lines of Mojo 1.0.0 (PASS) and 1.3.0 (pass), not another word or case" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const text = "Running 4 tests for x\n    PASS [ 0.001 ] t_old\n    pass [ 0.001 ] t_new\n    skip [ 0.001 ] t_skip\n    Pass [ 0.001 ] t_mixed\n";
+    const got = try resultNames(a, text, "PASS");
+    try std.testing.expectEqual(@as(usize, 2), got.len);
+    try std.testing.expectEqualStrings("t_old", got[0]);
+    try std.testing.expectEqualStrings("t_new", got[1]);
+    const skipped = try resultNames(a, text, "SKIP");
+    try std.testing.expectEqual(@as(usize, 1), skipped.len);
+    try std.testing.expectEqualStrings("t_skip", skipped[0]);
 }
 
 /// The base names of the regular files under `dir_path`.

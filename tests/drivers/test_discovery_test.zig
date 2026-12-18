@@ -1,5 +1,5 @@
 //! The port of the former tests/e2e/test_discovery.sh in Zig, for the build farm: `mopm test --list`
-//! against the real Mojo toolchain (komira's pinned 1.0.0), no shell, no pixi.
+//! against the real Mojo toolchain (the 1.3.0 mopm pins), no shell, no pixi.
 //! It replaces tests/e2e/test_discovery.sh (deleted); the check is //:discovery.
 //!
 //! tests/e2e/testpkg is a package with three test files, one of each kind:

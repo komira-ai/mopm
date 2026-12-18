@@ -12,7 +12,7 @@ const closure = @import("closure.zig");
 const conda_unpack = @import("conda_unpack.zig");
 
 /// The prefix of a source path of the standard library, as `std.mojoc` records it: 1.0.0 writes
-/// `oss/modular/mojo/stdlib/std/`, 1.1.0 and 1.2.0 write `Mojo/stdlib/std/`, so the `mojo` component is matched in
+/// `oss/modular/mojo/stdlib/std/`, 1.1.0, 1.2.0 and 1.3.0 write `Mojo/stdlib/std/`, so the `mojo` component is matched in
 /// any case (`stdlib_std` after `mojo_dir`).
 const source_prefix = "mojo/stdlib/std/";
 const mojo_dir = "mojo/";

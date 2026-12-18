@@ -86,7 +86,7 @@ fn stepWith(a: Allocator, rep: *h.Report, tag: []const u8, program_output: []con
     const session = h.jsonString(try fake.control(a, "/session", "{\"handle\":\"native-user\"}"), "token") orelse "";
 
     // The toolchain `mopm sync` installs: two stand-in packages the fake registry serves, and the closure that names them.
-    const closure = try cp.fakeToolchain(a, try h.join(a, &.{ work, "fake" }), fake.base, "channel/toolchain", cp.hostSubdir(), "1.0.0", try h.join(a, &.{ work, "toolchain.json" }), "T");
+    const closure = try cp.fakeToolchain(a, try h.join(a, &.{ work, "fake" }), fake.base, "channel/toolchain", cp.hostSubdir(), un.new_mojo, try h.join(a, &.{ work, "toolchain.json" }), "T");
 
     const stand_in = try h.toolPathAbs(a, "FAKE_TOOLCHAIN");
     const prefix = try h.join(a, &.{ work, "prefix" });

@@ -401,8 +401,8 @@ does not see or store your code." The "What mopm.dev stores" page of tu-S3 says 
 
 **The template**: lessons are `tutorial/lessons/<id>/project/` in this repository. The stage's template is built from
 them and the pinned mopm release, so mopm, the Mojo toolchain and every lesson's synced project are already inside, and
-a run downloads nothing. Nothing can be downloaded anyway with the internet off. The Mojo 1.0.0 closure for `linux-64`
-is about 229 MiB compressed (`src/core/toolchain/mojo-1.0.0-linux-64.json`). The template definition follows E2B's
+a run downloads nothing. Nothing can be downloaded anyway with the internet off. The Mojo 1.3.0 closure for `linux-64`
+is about 144 MiB compressed (`src/core/toolchain/mojo-1.3.0-linux-64.json`). The template definition follows E2B's
 template format (E2B, "Template quickstart"). Building it needs the team key, so it is an operator step (tu-O2) that
 writes the resulting template id into the stage settings.
 

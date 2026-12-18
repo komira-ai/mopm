@@ -301,7 +301,7 @@ test "the checker refuses a missing lock, a lock that is not JSON, and a lock th
     try t.put(a, "hello/project/mopm.lock", try std.mem.replaceOwned(u8, a, lock, "\"lock_version\": 3", "\"lock_version\": 2"));
     try t.expectProblems(a, &.{"{r}/hello: project/mopm.lock: /lock_version: 3 was expected"});
     // The rules of spec/lock.md beyond the schema: the locked Mojo versions are sorted.
-    try t.put(a, "hello/project/mopm.lock", try std.mem.replaceOwned(u8, a, lock, "\"1.0.0\"\n  ]", "\"1.0.0\", \"0.9.0\"\n  ]"));
+    try t.put(a, "hello/project/mopm.lock", try std.mem.replaceOwned(u8, a, lock, "\"1.3.0\"\n  ]", "\"1.3.0\", \"0.9.0\"\n  ]"));
     try t.expectProblems(a, &.{"{r}/hello: project/mopm.lock: mojo is not sorted with no repeats"});
 }
 

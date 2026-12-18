@@ -1015,7 +1015,7 @@ zig_test(  # buck-only: tests/validator_corpus is what tests/drivers/validator_c
     **_TOOLS
 )
 
-# ---- Mojo end-to-end drivers (komira's pinned Mojo 1.0.0, no pixi) ----------
+# ---- Mojo end-to-end drivers (Mojo 1.3.0 as mopm pins it, no pixi) ----------
 
 zig_exe(  # buck-only: `cc` of the Mojo drivers, zig cc
     name = "zigcc",
@@ -1023,15 +1023,16 @@ zig_exe(  # buck-only: `cc` of the Mojo drivers, zig cc
     **_TOOLS
 )
 
-# What the Mojo drivers get: komira's unpacked Mojo toolchain, its zig (the C
-# compiler, through :zigcc), and the built CLI.
+# What the Mojo drivers get: the compiler of the Mojo 1.3.0 closure mopm pins for linux-64 (the one `mopm new` writes and
+# `mopm sync` installs), unpacked with its C++ runtime libraries (toolchains/BUCK, outside the `//...` of the pull request
+# build), buildrules' zig (the C compiler, through :zigcc), and the built CLI.
 _MOJO_TOOLS = {
     "CC_SHIM": ":zigcc",
-    "MOJO_TOOLCHAIN": "komira//tools/build/toolchains:mojo_compiler",
+    "MOJO_TOOLCHAIN": "toolchains//:mojo_compiler_1.3.0",
     "ZIG_DIR": "buildrules//rules/pins:zig",
 }
 
-zig_test(  # buck-only: komira's Mojo toolchain works from this cell
+zig_test(  # buck-only: the pinned Mojo 1.3.0 toolchain works from this cell
     name = "mojo_probe",
     src = "tests/drivers/mojo_probe_test.zig",
     imports = ["tests/drivers/harness.zig", "tests/drivers/mojo_env.zig"],
@@ -1061,7 +1062,7 @@ zig_test(  # buck-only: the group-publish check (tests/drivers/group_e2e.zig) ag
     **_TOOLS
 )
 
-zig_test(  # buck-only: the same walk with the farm's real Mojo 1.0.0, which builds the packages and the README program
+zig_test(  # buck-only: the same walk with the farm's real Mojo 1.3.0, which builds the packages and the README program
     name = "group_e2e_mojo",
     src = "tests/drivers/group_e2e_test.zig",
     imports = ["tests/drivers/harness.zig", "tests/drivers/mojo_env.zig", "tests/drivers/group_e2e.zig", "tests/drivers/conda_pkg.zig"],

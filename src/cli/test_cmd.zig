@@ -677,7 +677,7 @@ fn check(arena: std.mem.Allocator, o: Opts, f: File, sc: test_scan.Scan, bin: []
     }
     const names = test_harness.parseListing(arena, listed.stdout) catch |e| switch (e) {
         error.ProtocolMismatch => {
-            try err.print("mopm test: {s}: `{s} --skip-all` printed a listing mopm cannot read; the installed Mojo's std.testing.TestSuite is not the one mopm knows (Mojo 1.0.0). Its output:\n{s}{s}", .{ f.display, bin, listed.stdout, listed.stderr });
+            try err.print("mopm test: {s}: `{s} --skip-all` printed a listing mopm cannot read; the installed Mojo's std.testing.TestSuite is not one mopm knows (Mojo 1.0.0 to 1.3.0). Its output:\n{s}{s}", .{ f.display, bin, listed.stdout, listed.stderr });
             return .protocol;
         },
         else => |x| return x,

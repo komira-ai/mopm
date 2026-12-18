@@ -1,5 +1,5 @@
 //! //:user_beta: tests/drivers/user_beta.zig, the user-level beta of a release, run on the build farm with the
-//! built CLI (a "candidate" of version 0.0.1+dev) and the real Mojo 1.0.0 toolchain. The farm has no network, no
+//! built CLI (a "candidate" of version 0.0.1+dev) and the real Mojo 1.3.0 toolchain. The farm has no network, no
 //! shell and no curl, so this is the reduced form: `mopm sync` installs a stand-in toolchain (two small packages the
 //! walk's fake registry serves, named by `--toolchain`) in place of the pinned one, the real compiler is laid into the
 //! environment that sync made, and the installer is reported SKIP. Everything else runs for real: new, init, metadata,

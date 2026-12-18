@@ -8,7 +8,7 @@
 //!      has no run path of its own, so libinner loads only if mopm names it)
 //!      with the C compiler (komira's zig, as `zig cc`);
 //!   2. precompiles the Mojo packages greet, inner and outer with the pinned
-//!      Mojo 1.0.0 (komira//tools/build/toolchains:mojo_compiler);
+//!      Mojo 1.3.0 (toolchains//:mojo_compiler_1.3.0);
 //!   3. installs them into two prefixes laid out as spec/channel.md says:
 //!      "pixi" (the compiler's own library directory is the prefix's `lib`)
 //!      and "split" (a prefix whose import path is its own lib/mojo, and

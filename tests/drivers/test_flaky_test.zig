@@ -1,6 +1,6 @@
 //! The port of the former tests/e2e/test_flaky.sh and check_flaky.py in Zig, for the build farm (no
 //! shell, no Python): `mopm test --retries`, `--deny-flaky` and the name
-//! filters against the real Mojo toolchain (komira's pinned 1.0.0). They replace
+//! filters against the real Mojo toolchain (the 1.3.0 mopm pins). They replace
 //! tests/e2e/test_flaky.sh and check_flaky.py (deleted); the check is //:flaky.
 //!
 //! tests/e2e/flaky is a package. Its tests/test_flaky.mojo tests count their
