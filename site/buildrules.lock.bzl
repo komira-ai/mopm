@@ -3,8 +3,8 @@
 
 SCHEMA = 1
 NODE = "24.21.0"
-PACKAGE_JSON_SHA256 = "4ecfb6685ba2d9da943f6e21935e28e1210503f22e88829281bf6b651b8fb298"
-PACKAGE_LOCK_SHA256 = "0cedba6428a65dd4e19fdc7d41ebaa15419bd8dd257a2478cacd629cd2e3d930"
+PACKAGE_JSON_SHA256 = "431ab25341794b962aa9d284060f359bd2f8713e80411d5e114cd4ae3706be49"
+PACKAGE_LOCK_SHA256 = "931b692c9d064a8b8e0cc8644ca1fb310ea9486eaa21fc433b0c18626c6291da"
 
 PACKAGE = {
     "name": "mopm-site",
@@ -1276,13 +1276,13 @@ NPM = {
         "sha256": "a79ff34058270bc15aec3cc1d4e11f2e2a5bd70e8ea65a99acb91e0d1fefdfa7",
         "size": 11408,
     },
-    "e2b@2.64.0": {
+    "e2b@2.67.1": {
         "name": "e2b",
-        "version": "2.64.0",
-        "url": "https://registry.npmjs.org/e2b/-/e2b-2.64.0.tgz",
-        "sri512": "sha512-ywiGIEEXE9GsyQazWNORpMif1RMx1zIjjFJec4I5a8+G0HbFBn6ZpSypafwSxzjYl9ZZJ/p+sQMYQUUYnLi0ZA==",
-        "sha256": "4e93db1592362ea6613b4563fe161fc1cee14b8efa28c23e278614cb288d1baf",
-        "size": 688333,
+        "version": "2.67.1",
+        "url": "https://registry.npmjs.org/e2b/-/e2b-2.67.1.tgz",
+        "sri512": "sha512-Ak3/rDA3hVpys+FB+YIzM+szK8ksx6u0ZaHn+IrlNHrVpbhddJ+5A42yKYVS3EIzKx39Uf4BwSgGDtg6lXUsnw==",
+        "sha256": "dd42198143a97b3d0b411ae6e6563750122db56b6476b5258e324987eb1479f2",
+        "size": 724420,
     },
     "electron-to-chromium@1.5.456": {
         "name": "electron-to-chromium",
