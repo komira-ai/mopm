@@ -65,9 +65,9 @@ name: release
 #              this job, then image-push-dockerhub.
 #   image-push-dockerhub after image-push, the same archives as docker.io/komira/mopm:<version> (and :latest for the highest release),
 #              only after ghcr.io/komira-ai/mopm:<version> was read with no credential and found to be this image index, so the copy
-#              has the same digests; read back from Docker Hub with no credential. In the environment dockerhub, whose secret
-#              DOCKERHUB_TOKEN (an organization access token) only the push step is given; without it the job ends green with a
-#              notice and writes nothing. Nothing needs it.
+#              has the same digests; read back from Docker Hub with no credential. Docker Hub's token is the organization secret
+#              DOCKERHUB_TOKEN, given only to the push step; without it the job ends green with a notice and writes nothing.
+#              Nothing needs it.
 #   apt        after publish, the .debs go into the shared apt repository (the apt-deploy-read, apt-index and apt-deploy-write jobs, in up to
 #              three attempts; tools/apt_publish.zig). No job holds both the signing key (environment apt-signing) and the cloud role
 #              (environment apt-publish, OIDC): one reads the index, one merges and signs it, one writes it. Until the repository owner
@@ -475,15 +475,15 @@ jobs:
   # the image stage's archives, those bytes (no rebuild), as <version> and, for the highest release, latest, with the same tool,
   # after it has read ghcr.io/komira-ai/mopm:<version> with no credential and found this very image index there, so both registries
   # serve the same digests; then it reads them back from Docker Hub with no credential. The organization access token
-  # DOCKERHUB_TOKEN (username komira, the organization) is a secret of the environment dockerhub, given only to the push step as
-  # an environment variable; until the owner sets it, the step ends green with a notice and writes nothing. The job token reads
+  # DOCKERHUB_TOKEN (username komira, the organization) is a secret of the komira-ai organization, given only to the push step as
+  # an environment variable; while it is empty (unset, or this repository not given access) the step ends green with a notice
+  # and writes nothing. The job token reads
   # only (gh release list, for latest). Nothing needs it: a red copy un-releases nothing and leaves ghcr.io as it is; re-run this job.
   image-push-dockerhub:
     needs: [tag, image, image-push]
     if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
-    environment: dockerhub
     permissions:
       contents: read
     steps:

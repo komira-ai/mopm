@@ -173,7 +173,7 @@ test "docker-hub without DOCKERHUB_TOKEN: a notice and nothing else, no command,
     cli.same_as = "ghcr.io/komira-ai/mopm";
     var r = try s.registry();
     try std.testing.expectEqualStrings(
-        "::notice title=Docker Hub copy skipped::DOCKERHUB_TOKEN is not set (a secret of the environment dockerhub), so docker.io/komira/mopm:1.2.3 was not pushed; ghcr.io/komira-ai/mopm:1.2.3 is the release's image (RELEASING.md, \"The container image\")\n",
+        "::notice title=Docker Hub copy skipped::DOCKERHUB_TOKEN is empty (the organization secret is not set or not shared with this repository), so docker.io/komira/mopm:1.2.3 was not pushed; ghcr.io/komira-ai/mopm:1.2.3 is the release's image (RELEASING.md, \"The container image\")\n",
         (try runWith(&s, &r, cli, "")).ok,
     );
     try std.testing.expectEqual(@as(usize, 0), r.calls.items.len);

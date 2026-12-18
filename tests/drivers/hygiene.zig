@@ -246,16 +246,13 @@ const function_zips_file = "function-zips.yml";
 /// id-token grant (the attestation is signed with the job's OIDC token; no cloud access). Allowed only
 /// when the triggers are a push to main and a manual run, with no secret but the release bot's key, the
 /// archive signing key (the apt-index jobs) and Docker Hub's token (image-push-dockerhub), no environment but `release` (on exactly the jobs that read RELEASE_BOT_*),
-/// `apt-signing` (APT_GPG_*), `apt-publish` (APT_PUBLISH_*) and `dockerhub` (DOCKERHUB_TOKEN, the copy of the image on Docker Hub), and
-/// no id-token on a job that calls another workflow but farm-macos.yml.
+/// `apt-signing` (APT_GPG_*) and `apt-publish` (APT_PUBLISH_*), and no id-token on a job that calls another workflow but farm-macos.yml.
 const release_file = "release.yml";
 /// The environment that holds the release bot's key, restricted to main.
 const release_environment = "release";
 /// The environments of the apt jobs: the variables of the shared repository and the role's trust (publish), the archive signing key (signing).
 const apt_publish_environment = "apt-publish";
 const apt_signing_environment = "apt-signing";
-/// The environment of the copy of the image on Docker Hub (image-push-dockerhub), which holds its organization access token.
-const dockerhub_environment = "dockerhub";
 
 /// The pull-request tier: a pull request runs build and unit tests only. These four workflows are the only ones that may
 /// run on pull_request (ci.yml: its unit jobs; lint.yml: the lints, the release lint included; farm.yml: the unit build on the test farm;
@@ -502,7 +499,6 @@ pub fn structureProblems(a: Allocator, f: []const u8, text: []const u8, out: *Ou
             const reads_bot = std.mem.indexOf(u8, body, "RELEASE_BOT") != null;
             const reads_signing = std.mem.indexOf(u8, body, "APT_GPG") != null;
             const reads_publish = std.mem.indexOf(u8, body, "APT_PUBLISH") != null;
-            const reads_hub = std.mem.indexOf(u8, body, "DOCKERHUB_TOKEN") != null;
             const env = c.get(j.node, "environment");
             if (reads_bot and !c.isStr(env, release_environment)) {
                 try c.problem(a, out, prefix ++ "{s}: job {s} reads RELEASE_BOT_* so it must declare environment {s}, got {s}", .{ f, j.name, release_environment, try c.inspect(a, env) });
@@ -510,10 +506,8 @@ pub fn structureProblems(a: Allocator, f: []const u8, text: []const u8, out: *Ou
                 try c.problem(a, out, prefix ++ "{s}: job {s} reads APT_GPG_* so it must declare environment {s}, got {s}", .{ f, j.name, apt_signing_environment, try c.inspect(a, env) });
             } else if (reads_publish and !reads_bot and !reads_signing and !c.isStr(env, apt_publish_environment)) {
                 try c.problem(a, out, prefix ++ "{s}: job {s} reads APT_PUBLISH_* so it must declare environment {s}, got {s}", .{ f, j.name, apt_publish_environment, try c.inspect(a, env) });
-            } else if (reads_hub and !reads_bot and !reads_signing and !reads_publish and !c.isStr(env, dockerhub_environment)) {
-                try c.problem(a, out, prefix ++ "{s}: job {s} reads DOCKERHUB_TOKEN so it must declare environment {s}, got {s}", .{ f, j.name, dockerhub_environment, try c.inspect(a, env) });
-            } else if (!reads_bot and !reads_signing and !reads_publish and !reads_hub and env != null) {
-                try c.problem(a, out, prefix ++ "{s}: job {s}: must not use secrets or an environment (only jobs that read RELEASE_BOT_*, APT_GPG_*, APT_PUBLISH_* or DOCKERHUB_TOKEN declare one)", .{ f, j.name });
+            } else if (!reads_bot and !reads_signing and !reads_publish and env != null) {
+                try c.problem(a, out, prefix ++ "{s}: job {s}: must not use secrets or an environment (only jobs that read RELEASE_BOT_*, APT_GPG_* or APT_PUBLISH_* declare one)", .{ f, j.name });
             }
         }
         for (jobs) |j| {
@@ -647,7 +641,7 @@ const AllowedSecret = struct { ref: []const u8, times: usize };
 /// bot's GitHub App to actions/create-github-app-token. The apt-index jobs (three attempts, release_lint.zig holds where) read the archive signing
 /// key in their signing step (the key and its passphrase), in their gate only whether the key exists (a comparison with the empty string,
 /// which puts no secret into the environment), and the fingerprint of the signing subkey, which may be a secret or a variable, in the gate and in the signing step.
-/// The copy of the image on Docker Hub (image-push-dockerhub) reads the organization access token once, in its push step.
+/// The copy of the image on Docker Hub (image-push-dockerhub) reads Docker Hub's token, an organization secret, once, in its push step.
 const allowed_secrets = [_]AllowedSecret{
     .{ .ref = "${{ secrets.RELEASE_BOT_PRIVATE_KEY }}", .times = 3 },
     .{ .ref = "${{ secrets.APT_GPG_PRIVATE_KEY }}", .times = 3 },

@@ -54,7 +54,7 @@ No job of this repository measures coverage today, so none is reported. `tests/d
 | `tap` | `tag`, `publish`, `verify` | renders `Formula/mopm.rb` from the verified `SHA256SUMS` and opens the pull request in komira-ai/homebrew-tap that adds it, with auto-merge when the tap allows it (below). Writes outside this repository; nothing needs it. |
 | `bump` | `tag`, `publish` | opens the pull request in komira-internal that moves its `mopm` submodule to this release, with auto-merge (below). The last stage with `tap`, the two that write outside this repository; nothing needs either. |
 | `image-push` | `tag`, `publish`, `image` | pushes the archives `image` tested, those bytes, as `ghcr.io/komira-ai/mopm:<version>` (below). The only job that holds `packages: write`, through the job's own token; it names no secret. Runs only for a push to `main`. Only `image-push-dockerhub` needs it: a red push un-releases nothing. |
-| `image-push-dockerhub` | `tag`, `image`, `image-push` | copies the same archives to Docker Hub as `docker.io/komira/mopm:<version>`, with the same digests, after it has read `ghcr.io/komira-ai/mopm:<version>` with no credential and found this image there (below). Holds `contents: read` only; Docker Hub's token is the secret `DOCKERHUB_TOKEN` of the environment `dockerhub`, given only to its push step. Until the owner sets that secret it ends green with a notice and writes nothing. Runs only for a push to `main`. Nothing needs it: a red copy un-releases nothing and changes nothing on ghcr.io. |
+| `image-push-dockerhub` | `tag`, `image`, `image-push` | copies the same archives to Docker Hub as `docker.io/komira/mopm:<version>`, with the same digests, after it has read `ghcr.io/komira-ai/mopm:<version>` with no credential and found this image there (below). Holds `contents: read` only and declares no environment; Docker Hub's token is the organization secret `DOCKERHUB_TOKEN`, given only to its push step. While that secret is empty (not set, or not shared with this repository) it ends green with a notice and writes nothing. Runs only for a push to `main`. Nothing needs it: a red copy un-releases nothing and changes nothing on ghcr.io. |
 | `apt-deploy-read`, `apt-index`, `apt-deploy-write` (up to three attempts) | `publish` | puts the two `.deb`s into the shared apt repository (below). Three jobs per attempt so that no job holds both the signing key and the cloud role. Until the repository owner has made the settings, every one of them ends green with a notice and writes nothing. Nothing needs them: a red apt job goes red alone and un-releases nothing. |
 
 **The minimum macOS.** The `macos-arm64` binary is built on a `macos-15` runner for the Zig target `aarch64-macos.11.7.1` (`release-build.yml`), so it runs on every macOS the release has run on: 11.7.1 is what the Zig 0.12.0 default for `aarch64-macos` is, and a target written without a version would be that default and not the runner's own version. The `build` stage then reads the binary of the tarball with `tools/macho_minos.zig` (the `minos` of its `LC_BUILD_VERSION`, what `otool -l` prints) and fails when it is above 11.7.1; `ci.yml` does the same on the macOS leg of `registry-build` for a build made for that target. A build made natively on the runner, with no target, takes the runner's version (15.x), which is why the pinned target is spelled out. `release_lint.zig` holds the target, the limit and the step together (`macos_min`).
@@ -311,11 +311,12 @@ red after its push; re-run it once the package is public (within the 30 days abo
   read back with no credential (skopeo takes an anonymous token from Docker Hub, as `docker pull` does), `:latest` only for the
   highest release, a refused token tried again whole, the digests in the job summary.
 
-The job holds `contents: read` (the job token only lists the releases, for `:latest`) and runs in the environment `dockerhub`,
-whose secret `DOCKERHUB_TOKEN` is given only to the push step, as an environment variable; the tool reads it from there and never
-puts it on a command line or in its output. The release lint holds that (`dockerHubProblems` in `tests/drivers/release_lint.zig`),
-and `hygiene.zig` allows that secret once, in that environment. **Until the secret is set** the step prints a notice ("Docker Hub
-copy skipped") and the job ends green, having pushed nothing. A red copy (Docker Hub down, the token expired, the rate limit on
+The job holds `contents: read` (the job token only lists the releases, for `:latest`) and declares no environment. The
+organization secret `DOCKERHUB_TOKEN` is given only to the push step, as an environment variable; the tool reads it from there
+and never puts it on a command line or in its output. The release lint holds that (`dockerHubProblems` in
+`tests/drivers/release_lint.zig`: the name appears in that step and nowhere else in `release.yml`), and `hygiene.zig` allows that
+secret once. **While the secret is empty** (not set, or this repository no longer given access to it) the step prints a notice
+("Docker Hub copy skipped") and the job ends green, having pushed nothing. A red copy (Docker Hub down, the token expired, the rate limit on
 anonymous pulls during the read back) un-releases nothing and changes nothing on ghcr.io, which was pushed before it.
 
 **Re-running the copy for a version.** Re-run the `image-push-dockerhub` job of that version's release run (Actions, the `release`
@@ -324,9 +325,11 @@ Docker Hub lacks and nothing it already holds. After the 30 days a version that 
 next release copies its own version and moves `:latest`. Nobody pushes to Docker Hub by hand.
 
 **The token.** An organization access token of the Docker Hub organization `komira`, with read and write access to the
-repository `komira/mopm` only, stored as the secret `DOCKERHUB_TOKEN` of the environment `dockerhub` (Settings, Environments),
-which is restricted to the `main` branch (deployment branches: `main` only), like `release`: a workflow run from any other
-branch cannot read the token, so no branch can push to `komira/mopm`.
+repository `komira/mopm` only, stored as the organization secret `DOCKERHUB_TOKEN` of `komira-ai` (the organization's settings,
+"Secrets and variables", Actions), shared with this repository. An organization secret is not held to a branch the way the
+environment `release` is: a workflow on any branch of a repository the secret is shared with can read it, and the release lint
+only holds `release.yml`. So share it with the repositories that push the image and nothing else, and keep the token's scope to
+`komira/mopm`, so that what it can do is push to that one repository.
 Who made it, its scope and when it expires are kept in Docker Hub (the organization's settings, "Access tokens"), not in this
 repository. When it expires the copy goes red with Docker Hub's refusal; make a new token there, replace the secret, and re-run
 the job.
@@ -540,8 +543,7 @@ These are settings only an owner can change; the automation neither makes nor as
 6. **The copy on Docker Hub**, once: in the Docker Hub organization `komira`, create the public repository `komira/mopm`
    (a push to a missing repository creates it with the organization's default visibility, which may be private, and then the
    read back with no credential fails), make
-   an organization access token with read and write access to that repository, create the environment `dockerhub` of this
-   repository restricted to the `main` branch (deployment branches: `main` only) before anything else is stored in it, and store
-   the token as its secret `DOCKERHUB_TOKEN`. Until then `image-push-dockerhub` ends green with a notice and copies
+   an organization access token with read and write access to that repository, and store it as the `komira-ai` organization
+   secret `DOCKERHUB_TOKEN`, shared with this repository. Until then `image-push-dockerhub` ends green with a notice and copies
    nothing; after it, the next release copies its version, and an earlier one is copied by re-running its run's
    `image-push-dockerhub` job within 30 days ("The container image" above).

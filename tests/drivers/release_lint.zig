@@ -41,7 +41,7 @@
 //!   write; nothing needs an apt job. `aptToolProblems` holds the puts of tools/apt_publish.zig: If-None-Match on every .deb, If-Match on the ETag
 //!   read (If-None-Match when there was none) on every object of the index, the .debs, then the by-hash files (If-None-Match), then the index, and the invalidation last.
 //! - **The image.** `image-push` pushes the image stage's archives to ghcr.io with the job token (`packages: write`, no secret);
-//!   `image-push-dockerhub` (after `image-push`, under the same `if:`, `contents: read` only, environment `dockerhub`) copies the same
+//!   `image-push-dockerhub` (after `image-push`, under the same `if:`, `contents: read` only, no environment) copies the same
 //!   archives to docker.io/komira/mopm with exactly `image_push_dockerhub_run`, Docker Hub's token named once in the workflow, as an
 //!   environment variable of its push step (`dockerHubProblems`). Only those two jobs push to a registry; nothing needs the copy.
 //! - **The order.** `plan` needs `beta`, `lint` and `beta-macos`, `build` needs `plan`, `beta-user` needs `build`, `attest`
@@ -88,9 +88,6 @@ pub const jobs = base_jobs ++ apt_jobs;
 /// The environment of the jobs that hold the cloud role (the variables of the shared repository, the trust of the role), and of the jobs that hold the signing key.
 pub const apt_publish_environment = "apt-publish";
 pub const apt_signing_environment = "apt-signing";
-
-/// The environment of the copy of the image on Docker Hub (image-push-dockerhub): it holds the organization access token.
-pub const dockerhub_environment = "dockerhub";
 
 /// The `if:` of every step of an apt job after its gate: the gate found every setting the job needs.
 pub const apt_gate_if = "steps.gate.outputs.enabled == 'true'";
@@ -406,11 +403,6 @@ pub fn problems(a: Allocator, text: []const u8, out: *Out) !void {
         } else if (isAptIndex(name)) {
             if (!c.isStr(env, apt_signing_environment)) {
                 try c.problem(a, out, prefix ++ "release.yml: {s} holds the signing key so it must declare `environment: {s}`, got {s}", .{ name, apt_signing_environment, try c.inspect(a, env) });
-            }
-        } else if (std.mem.eql(u8, name, "image-push-dockerhub")) {
-            // The organization access token is a secret of this environment, and of no other.
-            if (!c.isStr(env, dockerhub_environment)) {
-                try c.problem(a, out, prefix ++ "release.yml: image-push-dockerhub holds Docker Hub's token so it must declare `environment: {s}`, got {s}", .{ dockerhub_environment, try c.inspect(a, env) });
             }
         } else if (job == .object and job.object.contains("environment")) {
             try c.problem(a, out, prefix ++ "release.yml: {s} must not use an environment: only the jobs that read RELEASE_BOT_* (tag, tap, bump) declare `{s}`", .{ name, release_environment });

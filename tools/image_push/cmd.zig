@@ -12,7 +12,7 @@ pub const usage = "usage: image_push --version <v> --repository <host>/<path> --
 pub const Auth = enum {
     /// ghcr.io with the job's own token (GH_TOKEN, packages: write). Without it the push is refused.
     ghcr,
-    /// Docker Hub with an organization access token (DOCKERHUB_TOKEN, a secret of the environment dockerhub). Without it
+    /// Docker Hub with an organization access token (DOCKERHUB_TOKEN, an organization secret). Without it
     /// nothing is done: the copy is skipped with a notice and the command exits 0.
     docker_hub,
 
@@ -98,7 +98,7 @@ pub fn parseArgs(a: Allocator, args: []const []const u8) !?Cli {
 pub fn run(a: Allocator, cli: Cli, token: []const u8, exec: push.Exec, wait: push.Wait) !layout.Result([]const u8) {
     if (token.len == 0) return switch (cli.auth) {
         .ghcr => .{ .bad = "GH_TOKEN is not set: the registry credential (the job's own token)" },
-        .docker_hub => .{ .ok = try std.fmt.allocPrint(a, "::notice title=Docker Hub copy skipped::DOCKERHUB_TOKEN is not set (a secret of the environment dockerhub), so {s}:{s} was not pushed; {s}:{s} is the release's image (RELEASING.md, \"The container image\")\n", .{ cli.repository, cli.version, cli.same_as, cli.version }) },
+        .docker_hub => .{ .ok = try std.fmt.allocPrint(a, "::notice title=Docker Hub copy skipped::DOCKERHUB_TOKEN is empty (the organization secret is not set or not shared with this repository), so {s}:{s} was not pushed; {s}:{s} is the release's image (RELEASING.md, \"The container image\")\n", .{ cli.repository, cli.version, cli.same_as, cli.version }) },
     };
     const cwd = std.fs.cwd();
     const layout_path = try std.fs.path.join(a, &.{ cli.work, "layout" });

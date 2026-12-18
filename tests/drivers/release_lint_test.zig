@@ -1026,7 +1026,7 @@ test "defect: image-push pushes the tested archives with the job token and the t
 }
 
 const hub_head = "  image-push-dockerhub:\n    needs: [tag, image, image-push]\n    ";
-const hub_perms = "    environment: dockerhub\n    permissions:\n      contents: read\n";
+const hub_perms = "    timeout-minutes: 45\n    permissions:\n      contents: read\n";
 const hub_token = "          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}\n";
 
 /// A variant inside release.yml's `image-push-dockerhub` job (the first occurrence after its header).
@@ -1034,17 +1034,16 @@ fn hubDefect(name: []const u8, from: []const u8, to: []const u8, needle: []const
     return defectAfter(release_path, "\n  image-push-dockerhub:\n", name, from, to, needle);
 }
 
-test "defect: image-push-dockerhub runs after image-push under a push to main, in the environment dockerhub, holds contents: read alone, and nothing needs it" {
+test "defect: image-push-dockerhub runs after image-push under a push to main, with no environment, holds contents: read alone, and nothing needs it" {
     try variant("the copy before the push to ghcr.io", hub_head, "  image-push-dockerhub:\n    needs: [tag, image]\n    ", "image-push-dockerhub must need image-push");
     try variant("the copy without the image stage", hub_head, "  image-push-dockerhub:\n    needs: [tag, image-push]\n    ", "image-push-dockerhub must need image");
     try variant("the copy on a manual run", hub_head ++ push_main, "  image-push-dockerhub:\n    needs: [tag, image, image-push]\n    if: ${{ github.ref == 'refs/heads/main' }}", "image-push-dockerhub must run only under if");
     try variant("the copy with no if", hub_head ++ push_main ++ "\n", "  image-push-dockerhub:\n    needs: [tag, image, image-push]\n", "image-push-dockerhub must run only under if");
     try variant("the copy with packages: write (the job token could write ghcr.io)", hub_perms, hub_perms ++ "      packages: write\n", "image-push-dockerhub: packages: write is not allowed here");
     try variant("the copy with a read scope beside contents", hub_perms, hub_perms ++ "      actions: read\n", "image-push-dockerhub: permissions must be exactly contents: read");
-    try variant("the copy with no permissions (the default token)", hub_perms, "    environment: dockerhub\n", "image-push-dockerhub: permissions must be exactly contents: read");
-    try variant("the copy with no environment (the token would be a repository secret)", hub_perms, "    permissions:\n      contents: read\n", "image-push-dockerhub holds Docker Hub's token so it must declare `environment: dockerhub`, got nil");
-    try variant("the copy in the release environment", hub_perms, "    environment: release\n    permissions:\n      contents: read\n", "image-push-dockerhub holds Docker Hub's token so it must declare `environment: dockerhub`");
-    try variant("image-push in the dockerhub environment", image_push_perms, "    environment: dockerhub\n" ++ image_push_perms, "image-push must not use an environment");
+    try variant("the copy with no permissions (the default token)", hub_perms, "    timeout-minutes: 45\n", "image-push-dockerhub: permissions must be exactly contents: read");
+    try variant("the copy in an environment of its own", hub_perms, "    timeout-minutes: 45\n    environment: dockerhub\n    permissions:\n      contents: read\n", "image-push-dockerhub must not use an environment");
+    try variant("the copy in the release environment (the release bot's key beside Docker Hub's token)", hub_perms, "    timeout-minutes: 45\n    environment: release\n    permissions:\n      contents: read\n", "image-push-dockerhub must not use an environment");
     try variant("bump needs the copy (a red copy would stop it)", "  bump:\n    needs: [tag, publish]", "  bump:\n    needs: [tag, publish, image-push-dockerhub]", "bump needs image-push-dockerhub; nothing may");
     try variant("no image-push-dockerhub job", hub_head, "  image-copy:\n    needs: [tag, image, image-push]\n    ", "jobs are");
 }
@@ -1059,7 +1058,7 @@ test "defect: image-push-dockerhub copies the tested archives, reads Docker Hub'
     try hubDefect("the token not given to the push step", hub_token, "", "image-push-dockerhub must give the push step DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}");
     try hubDefect("the token from another secret", hub_token, "          DOCKERHUB_TOKEN: ${{ secrets.HUB_PAT }}\n", "image-push-dockerhub must give the push step DOCKERHUB_TOKEN");
     try hubDefect("a second secret in the copy", hub_token, hub_token ++ "          EXTRA: ${{ secrets.OTHER }}\n", "image-push-dockerhub names 2 secrets");
-    try hubDefect("the token at the job's level", "    environment: dockerhub\n", "    environment: dockerhub\n    env:\n      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}\n", "DOCKERHUB is named 4 times in the workflow");
+    try hubDefect("the token at the job's level", "    timeout-minutes: 45\n", "    timeout-minutes: 45\n    env:\n      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}\n", "DOCKERHUB is named 4 times in the workflow");
     try hubDefect("the token given to an earlier step", "      - name: Build the push tool\n", "      - name: Build the push tool\n        env:\n" ++ hub_token, "DOCKERHUB is named 4 times in the workflow");
     try hubDefect("the job token given to an earlier step", "      - name: Build the push tool\n", "      - name: Build the push tool\n        env:\n          GH_TOKEN: ${{ github.token }}\n", "image-push-dockerhub step 4 is given the token; only the push step is");
     try hubDefect("no job token for the release list", "          GH_TOKEN: ${{ github.token }}\n", "", "image-push-dockerhub must give the push step GH_TOKEN");
