@@ -9,12 +9,15 @@ load("@buildrules//rules/coverage:jest_cover.bzl", "jest_coverage_floor")
 
 _NODE = "//tools/node:node"
 
-# The tests read the repository's VERSION, every lesson under tutorial/lessons and the tutorial author's guide,
-# whose code blocks test/guide-doc.test.ts holds to guide/ (test/fixture.ts's REPO_ROOT), at their paths in the
-# repository.
+# The tests read the repository's VERSION, every lesson under tutorial/lessons, the image's Dockerfile and login
+# profile, which test/definition.test.ts holds to the definition's user, home and cache, and the tutorial author's
+# guide, whose code blocks test/guide-doc.test.ts holds to guide/ (test/fixture.ts's REPO_ROOT), at their paths in
+# the repository.
 _TEST_DATA = {
     "VERSION": "//:tutorial_template.VERSION",
     "docs/tutorial-author-guide.md": "//:tutorial_template.tutorial-author-guide.md",
+    "packaging/image/Dockerfile": "//:tutorial_template.Dockerfile",
+    "packaging/image/mopm.sh": "//:tutorial_template.mopm.sh",
     "tutorial/lessons": "//:tutorial_template_lessons",
 }
 

@@ -1,41 +1,52 @@
+import { createHash } from 'crypto';
 import { existsSync } from 'fs';
 import { join } from 'path';
 import { Template, TemplateBase } from 'e2b';
 import type { BuildOptions, LogEntry } from 'e2b';
-import { Deps, LATEST_RELEASE_URL, latestRelease, main, realDeps, releaseSha256, USAGE } from '../src/cli';
-import { installCommand } from '../src/definition';
+import { Deps, imageDigest, INDEX_MEDIA_TYPE, LATEST_RELEASE_URL, latestRelease, main, manifestUrl, realDeps, REGISTRY_TOKEN_URL, USAGE } from '../src/cli';
+import { syncCommand } from '../src/definition';
 import { fixtureRepo, REPO_ROOT } from './fixture';
 
 const KEY = 'e2b_0123456789abcdef0123456789abcdef';
-const SHA = 'ab'.repeat(32);
-const OTHER_SHA = 'cd'.repeat(32);
+const PULL_TOKEN = 'anonymous-pull-token';
 
 type Answer = Awaited<ReturnType<Deps['fetch']>>;
 
-/** An answer of the fake fetch. */
+/** An answer of the fake fetch: `body` as its bytes. */
 function answer(status: number, body: string): Answer {
-  return { ok: status >= 200 && status < 300, status, json: async () => JSON.parse(body), text: async () => body };
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    json: async () => JSON.parse(body),
+    arrayBuffer: async () => {
+      const b = Buffer.from(body, 'utf8');
+      return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer;
+    },
+  };
 }
 
-/** The release's SHA256SUMS: the linux-x86_64 file and two others, in release order. */
-function sums(version: string, sha = SHA): string {
-  return [
-    `${OTHER_SHA}  mopm-${version}-linux-aarch64.tar.gz`,
-    `${sha}  mopm-${version}-linux-x86_64.tar.gz`,
-    `${OTHER_SHA}  mopm-${version}-macos-arm64.tar.gz`,
-    '',
-  ].join('\n');
+/** A manifest of the index, for one platform. */
+function entry(os: string, architecture: string) {
+  return { mediaType: 'application/vnd.oci.image.manifest.v1+json', digest: `sha256:${'1'.repeat(64)}`, size: 1625, platform: { architecture, os } };
 }
 
-const SUMS_URL = (v: string) => `https://github.com/komira-ai/mopm/releases/download/v${v}/SHA256SUMS`;
+/** The image index a release pushes under its version tag: linux/amd64 and linux/arm64, exactly as the registry sends it. */
+const INDEX = JSON.stringify({ schemaVersion: 2, mediaType: INDEX_MEDIA_TYPE, manifests: [entry('linux', 'amd64'), entry('linux', 'arm64')] });
 
-/** GitHub as the build sees it: the latest release is v0.3.9, and every release has its SHA256SUMS. */
+/** The sha256 digest of `text`'s bytes, as the registry names content. */
+function digestOf(text: string): string {
+  return `sha256:${createHash('sha256').update(Buffer.from(text, 'utf8')).digest('hex')}`;
+}
+
+const DIGEST = digestOf(INDEX);
+
+/** GitHub and the registry as the build sees them: the latest release is v0.3.9, and every release has its image. */
 function github(urls: Record<string, Answer> = {}): (url: string) => Answer {
   return (url) => {
     if (url in urls) return urls[url];
     if (url === LATEST_RELEASE_URL) return answer(200, JSON.stringify({ tag_name: 'v0.3.9' }));
-    const m = /\/v(\d+\.\d+\.\d+)\/SHA256SUMS$/.exec(url);
-    return m ? answer(200, sums(m[1])) : answer(404, '');
+    if (url === REGISTRY_TOKEN_URL) return answer(200, JSON.stringify({ token: PULL_TOKEN }));
+    return /\/manifests\/\d+\.\d+\.\d+$/.test(url) ? answer(200, INDEX) : answer(404, '');
   };
 }
 
@@ -75,21 +86,19 @@ function expectNoKey(r: Run) {
   for (const line of [...r.out, ...r.err]) expect(line).not.toContain(KEY);
 }
 
-/** The printed steps for the two fixture lessons with mopm `version` and `sha256`. */
-function stepLines(version: string, sha256: string): string[] {
+/** The printed steps for the two fixture lessons from the image of mopm `version` with index `digest`. */
+function stepLines(version: string, digest: string): string[] {
   return [
     'steps:',
-    '  FROM e2bdev/base',
-    `  RUN ${installCommand({ version, sha256 })} (as root)`,
-    "  RUN echo 'export MODULAR_TELEMETRY_ENABLED=false' > /etc/profile.d/mopm-tutorial.sh (as root)",
+    `  FROM ghcr.io/komira-ai/mopm:${version}@${digest}`,
     '  COPY tutorial/lessons/hello/project /home/user/lessons/hello/ (owner user)',
     '  RUN chown user:user /home/user/lessons && chown -R user:user /home/user/lessons/hello (as root)',
     '  WORKDIR /home/user/lessons/hello',
-    '  RUN mopm sync --locked --cache /home/user/.cache/mopm/pkgs (as user)',
+    `  RUN ${syncCommand()} (as user)`,
     '  COPY tutorial/lessons/loops/project /home/user/lessons/loops/ (owner user)',
     '  RUN chown user:user /home/user/lessons && chown -R user:user /home/user/lessons/loops (as root)',
     '  WORKDIR /home/user/lessons/loops',
-    '  RUN mopm sync --locked --cache /home/user/.cache/mopm/pkgs (as user)',
+    `  RUN ${syncCommand()} (as user)`,
     '  WORKDIR /home/user',
     '  USER user',
   ];
@@ -107,9 +116,9 @@ describe('the dry run (the default)', () => {
       'stage: beta',
       'name: mopm-tutorial-beta',
       'mopm: 0.3.<latest> (the latest release, looked up when --build runs; it must be a release of 0.3 (VERSION))',
-      'sha256 of mopm-0.3.<latest>-linux-x86_64.tar.gz: <sha256 from SHA256SUMS> (read from the release when --build runs)',
+      'image: ghcr.io/komira-ai/mopm:0.3.<latest>@<index digest> (read from the registry when --build runs)',
       'lessons: hello, loops',
-      ...stepLines('0.3.<latest>', '<sha256 from SHA256SUMS>'),
+      ...stepLines('0.3.<latest>', '<index digest>'),
     ]);
     expectNoKey(r);
   });
@@ -123,9 +132,9 @@ describe('the dry run (the default)', () => {
       'stage: prod',
       'name: mopm_tutorial',
       'mopm: 0.3.9 (--mopm-version, a release of 0.3 (VERSION))',
-      'sha256 of mopm-0.3.9-linux-x86_64.tar.gz: <sha256 from SHA256SUMS> (read from the release when --build runs)',
+      'image: ghcr.io/komira-ai/mopm:0.3.9@<index digest> (read from the registry when --build runs)',
       'lessons: hello, loops',
-      ...stepLines('0.3.9', '<sha256 from SHA256SUMS>'),
+      ...stepLines('0.3.9', '<index digest>'),
     ]);
   });
 
@@ -169,7 +178,7 @@ describe('the flags', () => {
 });
 
 describe('--build', () => {
-  test('looks up the latest release and its sha256, builds with the key and prints the template id; logs are redacted', async () => {
+  test("looks up the latest release and its image's digest, builds with the key and prints the template id; logs are redacted", async () => {
     const names: string[] = [];
     const r = await run(['--stage', 'gamma', '--name', 'mopm-tutorial-gamma', '--build'], {
       build: async (_t, name, options) => {
@@ -180,16 +189,16 @@ describe('--build', () => {
     });
     expect(names).toEqual(['mopm-tutorial-gamma']);
     expect(r.code).toBe(0);
-    expect(r.fetched).toEqual([LATEST_RELEASE_URL, SUMS_URL('0.3.9')]);
+    expect(r.fetched).toEqual([LATEST_RELEASE_URL, REGISTRY_TOKEN_URL, manifestUrl('0.3.9')]);
     expect(r.err).toEqual([]);
     expect(r.out).toEqual([
       'building the template on E2B',
       'stage: gamma',
       'name: mopm-tutorial-gamma',
       'mopm: 0.3.9 (the latest release, which is of 0.3 (VERSION))',
-      `sha256 of mopm-0.3.9-linux-x86_64.tar.gz: ${SHA} (from ${SUMS_URL('0.3.9')})`,
+      `image: ghcr.io/komira-ai/mopm:0.3.9@${DIGEST} (the index https://ghcr.io/v2/komira-ai/mopm/manifests/0.3.9 answered)`,
       'lessons: hello, loops',
-      ...stepLines('0.3.9', SHA),
+      ...stepLines('0.3.9', DIGEST),
       'e2b: info using key <redacted>',
       'template id: tpl123',
       'build id: b456',
@@ -201,11 +210,11 @@ describe('--build', () => {
   test('passes the key to E2B as apiKey and the template under its name; --mopm-version skips the latest lookup', async () => {
     const r = await run(['--stage', 'beta', '--name', 'mopm-tutorial-beta', '--build', '--mopm-version', '0.3.2']);
     expect(r.code).toBe(0);
-    expect(r.fetched).toEqual([SUMS_URL('0.3.2')]);
+    expect(r.fetched).toEqual([REGISTRY_TOKEN_URL, manifestUrl('0.3.2')]);
     expect(r.built).toHaveLength(1);
     expect(r.built[0].name).toBe('mopm-tutorial-beta');
     expect(r.built[0].options.apiKey).toBe(KEY);
-    expect(r.out).toContain(`  RUN ${installCommand({ version: '0.3.2', sha256: SHA })} (as root)`);
+    expect(r.out).toContain(`  FROM ghcr.io/komira-ai/mopm:0.3.2@${DIGEST}`);
   });
 
   test.each([{}, { E2B_API_KEY: '' }])('without the key (env %j) it refuses before any network call', async (env) => {
@@ -226,11 +235,20 @@ describe('--build', () => {
     expect(r.built).toEqual([]);
   });
 
-  test('a release whose SHA256SUMS cannot be read is not built', async () => {
-    const r = await run(['--stage', 'beta', '--name', 'n', '--build'], { site: github({ [SUMS_URL('0.3.9')]: answer(404, 'Not Found') }) });
+  test('a release with no image in the registry (one from before releases pushed it) is not built', async () => {
+    const r = await run(['--stage', 'beta', '--name', 'n', '--build'], { site: github({ [manifestUrl('0.3.9')]: answer(404, '{"errors":[]}') }) });
     expect(r.code).toBe(1);
     expect(r.out).toEqual([]);
-    expect(r.err).toEqual([`build.ts: could not read ${SUMS_URL('0.3.9')}: it answered 404`]);
+    expect(r.err).toEqual([`build.ts: could not read ghcr.io/komira-ai/mopm:0.3.9: ${manifestUrl('0.3.9')} answered 404`]);
+    expect(r.built).toEqual([]);
+  });
+
+  test('an image that is not an index of both architectures is not built', async () => {
+    const amd64Only = JSON.stringify({ schemaVersion: 2, mediaType: INDEX_MEDIA_TYPE, manifests: [entry('linux', 'amd64')] });
+    const r = await run(['--stage', 'beta', '--name', 'n', '--build'], { site: github({ [manifestUrl('0.3.9')]: answer(200, amd64Only) }) });
+    expect(r.code).toBe(1);
+    expect(r.out).toEqual([]);
+    expect(r.err).toEqual(['build.ts: ghcr.io/komira-ai/mopm:0.3.9 is not an OCI image index of linux/amd64 and linux/arm64']);
     expect(r.built).toEqual([]);
   });
 
@@ -281,38 +299,79 @@ describe('latestRelease', () => {
   });
 });
 
-describe('releaseSha256', () => {
-  const read = (body: string) => releaseSha256(async () => answer(200, body), '0.3.9');
-  const refused = `${SUMS_URL('0.3.9')} does not list mopm-0.3.9-linux-x86_64.tar.gz exactly once with a sha256`;
-
-  test("the linux-x86_64 file's entry, from the release's own SHA256SUMS", async () => {
-    const seen: string[] = [];
-    const sha = await releaseSha256(async (url) => {
-      seen.push(url);
-      return answer(200, sums('0.3.9'));
+describe('imageDigest', () => {
+  /** Runs imageDigest against a registry whose tag 0.3.9 answers `body`; records each request. */
+  async function read(body: string, status = 200) {
+    const seen: [string, { headers: Record<string, string> }][] = [];
+    const digest = await imageDigest(async (url, init) => {
+      seen.push([url, init]);
+      return url === REGISTRY_TOKEN_URL ? answer(200, JSON.stringify({ token: PULL_TOKEN })) : answer(status, body);
     }, '0.3.9');
-    expect(sha).toBe(SHA);
-    expect(seen).toEqual([SUMS_URL('0.3.9')]);
+    return { digest, seen };
+  }
+
+  test('an anonymous pull token, then the index of the tag, asked for as an OCI index with the token; the digest is the sha256 of its bytes', async () => {
+    const { digest, seen } = await read(INDEX);
+    expect(digest).toBe(DIGEST);
+    expect(digest).toMatch(/^sha256:[0-9a-f]{64}$/);
+    expect(seen).toEqual([
+      ['https://ghcr.io/token?scope=repository:komira-ai/mopm:pull', { headers: {} }],
+      ['https://ghcr.io/v2/komira-ai/mopm/manifests/0.3.9', { headers: { accept: INDEX_MEDIA_TYPE, authorization: `Bearer ${PULL_TOKEN}` } }],
+    ]);
   });
 
-  test('an entry with CRLF line ends and surrounding space is read', async () => {
-    expect(await read(` ${SHA}  mopm-0.3.9-linux-x86_64.tar.gz \r\n`)).toBe(SHA);
+  test('the digest is of the bytes as answered, not of the JSON parsed and written again', async () => {
+    // The registry names content by its exact bytes: the same index with other spacing is another digest.
+    const spaced = JSON.stringify(JSON.parse(INDEX), undefined, 2);
+    const { digest } = await read(spaced);
+    expect(digest).toBe(digestOf(spaced));
+    expect(digest).not.toBe(DIGEST);
   });
 
+  test('an index with more platforms than the two is accepted', async () => {
+    const more = JSON.stringify({ schemaVersion: 2, mediaType: INDEX_MEDIA_TYPE, manifests: [entry('linux', 's390x'), entry('linux', 'arm64'), entry('linux', 'amd64')] });
+    expect((await read(more)).digest).toBe(digestOf(more));
+  });
+
+  const notIndex = 'ghcr.io/komira-ai/mopm:0.3.9 is not an OCI image index of linux/amd64 and linux/arm64';
   test.each([
-    ['no entry for the file', `${OTHER_SHA}  mopm-0.3.9-linux-aarch64.tar.gz\n`],
-    ['the file listed twice', `${SHA}  mopm-0.3.9-linux-x86_64.tar.gz\n${OTHER_SHA}  mopm-0.3.9-linux-x86_64.tar.gz\n`],
-    ['an upper-case digest', `${SHA.toUpperCase()}  mopm-0.3.9-linux-x86_64.tar.gz\n`],
-    ['a short digest', `${SHA.slice(2)}  mopm-0.3.9-linux-x86_64.tar.gz\n`],
-    ['a digest with a non-hex character', `${SHA.slice(1)}g  mopm-0.3.9-linux-x86_64.tar.gz\n`],
-    ['an entry for another version', sums('0.3.8')],
-    ['an empty file', ''],
+    ['a single-architecture manifest', JSON.stringify({ schemaVersion: 2, mediaType: 'application/vnd.oci.image.manifest.v1+json', config: {}, layers: [] })],
+    ['a Docker manifest list', JSON.stringify({ schemaVersion: 2, mediaType: 'application/vnd.docker.distribution.manifest.list.v2+json', manifests: [entry('linux', 'amd64'), entry('linux', 'arm64')] })],
+    ['an index with linux/amd64 only', JSON.stringify({ mediaType: INDEX_MEDIA_TYPE, manifests: [entry('linux', 'amd64')] })],
+    ['an index with linux/arm64 only', JSON.stringify({ mediaType: INDEX_MEDIA_TYPE, manifests: [entry('linux', 'arm64')] })],
+    ['an index whose amd64 is not linux', JSON.stringify({ mediaType: INDEX_MEDIA_TYPE, manifests: [entry('windows', 'amd64'), entry('linux', 'arm64')] })],
+    ['an index whose entries have no platform', JSON.stringify({ mediaType: INDEX_MEDIA_TYPE, manifests: [{}, null] })],
+    ['an index whose manifests is not a list', JSON.stringify({ mediaType: INDEX_MEDIA_TYPE, manifests: { amd64: entry('linux', 'amd64') } })],
+    ['an index with no mediaType', JSON.stringify({ manifests: [entry('linux', 'amd64'), entry('linux', 'arm64')] })],
+    ['null', 'null'],
   ])('%s is refused', async (_why, body) => {
-    await expect(read(body)).rejects.toThrow(refused);
+    await expect(read(body)).rejects.toThrow(notIndex);
   });
 
-  test('an error status is refused', async () => {
-    await expect(releaseSha256(async () => answer(500, ''), '0.3.9')).rejects.toThrow(`could not read ${SUMS_URL('0.3.9')}: it answered 500`);
+  test('an answer that is not JSON is refused', async () => {
+    await expect(read('<html>')).rejects.toThrow('ghcr.io/komira-ai/mopm:0.3.9: https://ghcr.io/v2/komira-ai/mopm/manifests/0.3.9 did not answer JSON');
+  });
+
+  test.each([401, 404, 500])('an index answered with status %d is refused', async (status) => {
+    await expect(read(INDEX, status)).rejects.toThrow(
+      `could not read ghcr.io/komira-ai/mopm:0.3.9: https://ghcr.io/v2/komira-ai/mopm/manifests/0.3.9 answered ${status}`,
+    );
+  });
+
+  test('a token service that answers an error status is refused, and the index is not asked for', async () => {
+    const seen: string[] = [];
+    const lookup = imageDigest(async (url) => {
+      seen.push(url);
+      return answer(503, '');
+    }, '0.3.9');
+    await expect(lookup).rejects.toThrow(`could not get a pull token: ${REGISTRY_TOKEN_URL} answered 503`);
+    expect(seen).toEqual([REGISTRY_TOKEN_URL]);
+  });
+
+  test.each(['null', '{}', '{"token":7}', '{"token":""}'])('a token answer without a token (%s) is refused', async (body) => {
+    await expect(imageDigest(async () => answer(200, body), '0.3.9')).rejects.toThrow(
+      `could not get a pull token: ${REGISTRY_TOKEN_URL} named no token`,
+    );
   });
 });
 

@@ -1637,11 +1637,24 @@ filegroup(
     visibility = ["//site:"],
 )
 
-# The tutorial template's tests (tutorial/template/BUCK) read VERSION, the base of the mopm release the template
-# installs, and every lesson the template copies, staged as `tutorial/lessons`.
+# The tutorial template's tests (tutorial/template/BUCK) read the image the template starts from (its Dockerfile and
+# its login profile), VERSION, the base of the mopm release whose image the template starts from, and every lesson
+# the template copies, staged as `tutorial/lessons`.
+export_file(
+    name = "tutorial_template.Dockerfile",
+    src = "packaging/image/Dockerfile",
+    visibility = ["//tutorial/template:"],
+)
+
 export_file(
     name = "tutorial_template.VERSION",
     src = "VERSION",
+    visibility = ["//tutorial/template:"],
+)
+
+export_file(
+    name = "tutorial_template.mopm.sh",
+    src = "packaging/image/mopm.sh",
     visibility = ["//tutorial/template:"],
 )
 
