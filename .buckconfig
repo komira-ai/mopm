@@ -47,7 +47,7 @@
 [external_cell_komira]
   git_origin = https://github.com/komira-ai/komira.git
   # komira, at the commit of the farm-connect action farm.yml and farm-macos.yml pin. The Mojo compiler of the end-to-end
-  # tests is mopm's own pin (//:mojo_compiler_1.3.0); the Zig, node, C/C++ and Rust rules, and AWS-LC, are buildrules'.
+  # tests is mopm's own pin (toolchains//:mojo_compiler_1.3.0); the Zig, node, C/C++ and Rust rules, and AWS-LC, are buildrules'.
   # Bump it with farm.yml.
   # aefee5326: komira main at the merge of komira-ai/komira#2094, whose farm-connect gives a farm PING 60 s
   # to come back and sends at most 4 blobs of an action at once (a slow farm connection is no longer dropped

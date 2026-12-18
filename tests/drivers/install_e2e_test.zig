@@ -5,7 +5,7 @@
 //! What it does:
 //!   1. builds libgreet (tests/e2e/native/greet.c, with `cc` = komira's zig)
 //!      and precompiles the Mojo package greet (tests/e2e/pkgs/greet) with the
-//!      pinned Mojo 1.0.0;
+//!      pinned Mojo 1.3.0;
 //!   2. packs them into a real conda package, mojo-example.greet-1.0.0-mojo1.0.0_0.conda,
 //!      laid out as spec/channel.md says (lib/mojo/greet.mojoc,
 //!      lib/mojo/greet.mopm.json, lib/libgreet.so; a zip of two zstd'd tars),

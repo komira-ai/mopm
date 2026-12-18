@@ -25,9 +25,8 @@ def attempt(name: String) raises -> Int:
     if exists(path):
         seen = Path(path).read_text()
     var count = seen + String("x")
-    var f = open(path, "w")
-    f.write_bytes(count.as_bytes())
-    f.close()
+    with open(path, "w") as f:
+        f.write_bytes(count.as_bytes())
     return count.byte_length()
 
 

@@ -1,5 +1,5 @@
 //! A static archive in a Mojo package, from `mopm pack` to a linked test binary, against the real Mojo of the farm
-//! (komira's pinned Mojo 1.0.0, no pixi): the spikes of the natives design (PR 1a), run for real.
+//! (the Mojo 1.3.0 mopm pins, no pixi): the spikes of the natives design (PR 1a), run for real.
 //!
 //! What it does:
 //!   1. C sources become two archives with zig (`cc -c`, `zig ar`): libbase_sys.a defines `base_sys_value`,

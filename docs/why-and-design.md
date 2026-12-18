@@ -207,8 +207,8 @@ through a generated harness, and runs **every test in its own process** under a 
   (default the smaller of 4096 MiB and physical memory) gives OOM; it is a sampled cap, not a kernel
   limit, and measures only the test process. After every test, for any reason, the group is killed again
   and checked empty; a leftover process makes the run exit 5.
-- **Verdicts that cannot lie.** A test that exits 0 without printing the TestSuite `PASS` line has not
-  passed (FAIL). A crash reports the signal. A file that does not build marks all its tests
+- **Verdicts that cannot lie.** A test that exits 0 without printing the TestSuite `PASS` line (`pass`
+  from Mojo 1.3.0) has not passed (FAIL). A crash reports the signal. A file that does not build marks all its tests
   COMPILE-ERROR. The discovery scan is compared with the binary's own `--skip-all` listing so a test
   that is silently not registered is an error.
 - **Flaky handling that names the problem.** `--retries <n>` reruns a test that did not pass, with the

@@ -9,8 +9,9 @@
 //!            window; slow: still computing; unknown: CPU not readable);
 //!   CRASH    it died by a signal (the signal is reported);
 //!   FAIL     it exited non-zero, or exited 0 without printing the
-//!            TestSuite's `PASS [ <time> ] <name>` line for its test (a
-//!            test that ends the process early has not passed);
+//!            TestSuite's `PASS [ <time> ] <name>` line for its test
+//!            (`pass [ ... ]` from Mojo 1.3.0; a test that ends the
+//!            process early has not passed);
 //!   PASS     it exited 0 and printed that line.
 //! A test of a file that did not build is COMPILE-ERROR; a test marked
 //! `# mopm: ignore` that was not asked for is SKIP.
@@ -139,13 +140,14 @@ pub const Outcome = struct {
 };
 
 /// Whether TestSuite output says test `name` passed: a line `PASS [ t ]
-/// <name>` once ANSI colour codes are removed.
+/// <name>` (Mojo 1.0.0 to 1.2.0) or `pass [ t ] <name>` (Mojo 1.3.0) once ANSI
+/// colour codes are removed (test_harness.resultWord).
 pub fn sawPass(arena: Allocator, output: []const u8, name: []const u8) Allocator.Error!bool {
     const text = try test_harness.stripAnsi(arena, output);
     var lines = std.mem.splitScalar(u8, text, '\n');
     while (lines.next()) |raw| {
         const l = std.mem.trim(u8, raw, " \t\r");
-        if (!std.mem.startsWith(u8, l, "PASS [")) continue;
+        if ((test_harness.resultWord(l) orelse continue) != .pass) continue;
         const close = std.mem.indexOfScalar(u8, l, ']') orelse continue;
         if (std.mem.eql(u8, std.mem.trim(u8, l[close + 1 ..], " \t"), name)) return true;
     }
@@ -496,6 +498,21 @@ test "sawPass: the PASS line of that test only, colour codes removed" {
     try std.testing.expect(!try sawPass(a, out, "test_on"));
     try std.testing.expect(!try sawPass(a, "    FAIL [ 0.002 ] test_one\n", "test_one"));
     try std.testing.expect(!try sawPass(a, "", "test_one"));
+}
+
+test "sawPass: Mojo 1.3.0's lowercase pass line counts; its fail and skip lines, and another case, do not" {
+    var t = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer t.deinit();
+    const a = t.allocator();
+    // What Mojo 1.3.0 printed for a passing test on the farm (no terminal, no colour codes).
+    const out = "\nRunning 1 tests for /w/target/mopm/gen/0f/test_x.mojo \n    pass [ 0.002 ] test_one\n--------\n" ++
+        "Summary [ 0.002 ] 1 tests run: 1 passed , 0 failed , 0 skipped \n";
+    try std.testing.expect(try sawPass(a, out, "test_one"));
+    try std.testing.expect(!try sawPass(a, out, "test_two"));
+    try std.testing.expect(try sawPass(a, "    \x1b[32mpass\x1b[0m [ 0.002 ] test_one\n", "test_one"));
+    try std.testing.expect(!try sawPass(a, "    fail [ 0.002 ] test_one\n", "test_one"));
+    try std.testing.expect(!try sawPass(a, "    skip [ 0.001 ] test_one\n", "test_one"));
+    try std.testing.expect(!try sawPass(a, "    Pass [ 0.002 ] test_one\n", "test_one"));
 }
 
 fn noDetails(_: Allocator, a: Attempt) []const u8 {

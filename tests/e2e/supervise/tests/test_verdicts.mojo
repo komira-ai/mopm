@@ -57,16 +57,16 @@ def start_background_sleep():
     stack, which `external_call` does not do)."""
     if exists("/bin/sh"):
         var cmd = String("sleep 7919 &")
-        _ = external_call["system", Int32](cmd.as_c_string_slice().unsafe_ptr())
+        _ = external_call["system", Int32](cmd.as_c_string_span())
         return
     var prog = String("sleep")
     var arg = String("7919")
     var pid = external_call["fork", Int32]()
     if pid == 0:
         _ = external_call["execlp", Int32](
-            prog.as_c_string_slice().unsafe_ptr(),
-            prog.as_c_string_slice().unsafe_ptr(),
-            arg.as_c_string_slice().unsafe_ptr(),
+            prog.as_c_string_span(),
+            prog.as_c_string_span(),
+            arg.as_c_string_span(),
             Int(0),
         )
         external_call["_exit", NoneType](Int32(127))

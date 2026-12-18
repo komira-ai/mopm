@@ -922,7 +922,7 @@ test "the real farm.yml and BUCK: a faulty beta target or a dropped exclusion go
     try std.testing.expect(beta_lines != 0);
     try std.testing.expectEqual(beta_lines, (try hyg.mojoToolTargets(a, buck)).len);
     // Defect caught: a new Mojo test target in BUCK that farm.yml does not exclude.
-    const faulty_buck = try replaced(a, buck, "zig_test(  # buck-only: komira's Mojo toolchain works from this cell\n    name = \"mojo_probe\",", "zig_test(\n    name = \"faulty\",\n    exec_tools = _MOJO_TOOLS,\n)\nzig_test(  # buck-only: komira's Mojo toolchain works from this cell\n    name = \"mojo_probe\",");
+    const faulty_buck = try replaced(a, buck, "zig_test(  # buck-only: the pinned Mojo 1.3.0 toolchain works from this cell\n    name = \"mojo_probe\",", "zig_test(\n    name = \"faulty\",\n    exec_tools = _MOJO_TOOLS,\n)\nzig_test(  # buck-only: the pinned Mojo 1.3.0 toolchain works from this cell\n    name = \"mojo_probe\",");
     try c.expectLines("faulty target", try farmProblems(a, faulty_buck, farm), &.{"//:faulty is built with _MOJO_TOOLS in BUCK"});
     // Defect caught: farm.yml stops excluding one.
     try c.expectLines("dropped", try farmProblems(a, buck, try replaced(a, farm, " //:flaky", "")), &.{"//:flaky is built with _MOJO_TOOLS in BUCK"});

@@ -1,4 +1,4 @@
-//! Probe: komira's pinned Mojo 1.0.0, unpacked by the farm, runs from
+//! Probe: the Mojo 1.3.0 mopm pins (toolchains//:mojo_compiler_1.3.0), unpacked by the farm, runs from
 //! mopm's cell: `mojo --version`, `mojo build` of a hello program (linked by
 //! `cc`, which is komira's zig), and the built program runs. Nothing else is
 //! on the farm's PATH: no shell, no system C compiler.
@@ -17,7 +17,7 @@ test "probe: mojo --version, mojo build, run" {
 
     const v = try m.run(pre, &.{"--version"}, null);
     std.debug.print("mojo --version: exit {d}: {s}", .{ v.code, v.text });
-    rep.check("mojo --version", !v.signaled and v.code == 0 and h.contains(v.text, "1.0.0"), "no version 1.0.0");
+    rep.check("mojo --version", !v.signaled and v.code == 0 and h.contains(v.text, "Mojo 1.3.0 "), "no version 1.3.0");
 
     const src = try h.join(a, &.{ m.work, "hello.mojo" });
     try h.writeFile(src, "def main():\n    print(\"hello from the probe\")\n");

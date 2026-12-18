@@ -1,4 +1,4 @@
-//! The Mojo toolchain of the farm (`//:mojo_compiler_1.3.0`, the compiler of
+//! The Mojo toolchain of the farm (`toolchains//:mojo_compiler_1.3.0`, the compiler of
 //! the Mojo 1.3.0 closure mopm pins, unpacked) made into an environment prefix as
 //! mopm expects one (`bin/mojo`, `lib/`, `lib/mojo/*.mojoc`,
 //! `share/max/modular.cfg`), plus the `cc` that `mojo build` links through.

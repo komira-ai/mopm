@@ -1,9 +1,19 @@
-# The `toolchains` cell, both from buildrules: the Rust toolchain of the cargo_unit rules (rust_toolchains: rustc, cargo, clippy, rustfmt,
+# The `toolchains` cell. From buildrules: the Rust toolchain of the cargo_unit rules (rust_toolchains: rustc, cargo, clippy, rustfmt,
 # zig as the linker, busybox, all sha256-pinned) and the hermetic C/C++ toolchain on the pinned zig (cxx), which AWS-LC is built
-# with. No komira toolchain remains.
+# with. No komira toolchain remains. mopm's own: the Mojo compiler of the end-to-end drivers (BUCK, _MOJO_TOOLS), here so that the
+# `//...` of the pull request build (farm.yml) does not download it.
 load("@buildrules//rules/cxx:toolchain.bzl", "cxx_toolchains")
 load("@buildrules//rules/rust:toolchain.bzl", "rust_toolchains")
+load("@mopm//src/core/toolchain:mojo-1.3.0-linux-64.json", mojo_1_3_0_linux_64 = "value")
+load(":mojo_compiler.bzl", "mojo_compiler")
 
 rust_toolchains()
 
 cxx_toolchains()
+
+# The compiler of the Mojo 1.3.0 closure mopm pins for linux-64 (src/core/toolchain/mojo-1.3.0-linux-64.json), unpacked with its
+# C++ runtime libraries (mojo_compiler.bzl).
+mojo_compiler(
+    name = "mojo_compiler_1.3.0",
+    closure = mojo_1_3_0_linux_64,
+)

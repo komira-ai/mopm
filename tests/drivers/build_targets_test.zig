@@ -23,7 +23,7 @@
 //!
 //! Two tiers run this file (BUCK): `build_targets` (pull requests) stands in for the Mojo compiler
 //! (tests/drivers/fake_toolchain.zig), which logs every command line, so it checks what mopm asked the compiler for and
-//! not what the compiler made of it; `build_targets_mojo` (after the merge) runs the real Mojo 1.0.0 and checks the
+//! not what the compiler made of it; `build_targets_mojo` (after the merge) runs the real Mojo 1.3.0 and checks the
 //! values. `zig build test-build-targets -Dmojo-env=<pixi prefix>` runs it natively on a GitHub runner (ci.yml, job
 //! `mojo e2e`: Linux x86_64, Linux arm64, macOS arm64).
 //!

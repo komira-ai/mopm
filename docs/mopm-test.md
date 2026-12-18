@@ -164,7 +164,7 @@ The first rule that applies:
 | OOM | mopm killed the test: its resident size passed the memory cap |
 | TIMEOUT | mopm killed the test at the deadline (`hung`, `slow` or `unknown`) |
 | CRASH | the test process died by a signal; the signal is reported (SIGABRT for `abort()`, SIGSEGV for a bad memory access) |
-| FAIL | the test process exited non-zero (an assertion or an error raised by the test), or exited 0 without printing the TestSuite line `PASS [ <time> ] <test>`: a test that ends the process early has not passed |
+| FAIL | the test process exited non-zero (an assertion or an error raised by the test), or exited 0 without printing the TestSuite line `PASS [ <time> ] <test>` (`pass [ <time> ] <test>` from Mojo 1.3.0): a test that ends the process early has not passed |
 | PASS | exit status 0 and that `PASS` line |
 | COMPILE-ERROR | every test of a file that did not build |
 | FLAKY | with `--retries`: an attempt did not pass, and a later one passed |

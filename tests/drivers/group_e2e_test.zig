@@ -7,7 +7,7 @@
 //! takes the headers the registry named and no bearer token, and the group yank moves every member.
 //!
 //! One test walks the whole check against a registry that does all of it right, with nothing stubbed on the client side
-//! but the toolchain closure: the farm's Mojo 1.0.0 precompiles the three packages, the built CLI (MOPM) stages them, locks and installs the
+//! but the toolchain closure: the farm's Mojo 1.3.0 precompiles the three packages, the built CLI (MOPM) stages them, locks and installs the
 //! staged set with --overlay (the farm has no network, so `mopm sync` is given a stand-in closure of two small packages served by
 //! the fake registry, MOPM_FAKE_REGISTRY, with --toolchain and --cache), the program of the app's README is built
 //! with the farm's compiler and run, and `mopm publish --staged` sends the set to this registry. Each of the other tests breaks
@@ -773,7 +773,7 @@ var work_counter: usize = 0;
 /// What every run shares: the Mojo environment, the built CLI, and the three packages precompiled once (the walk
 /// that precompiles them itself is the first test). Lives for the whole process.
 ///
-/// Two tiers run this file. The beta tier (//:group_e2e_mojo) has the farm's Mojo 1.0.0 (MOJO_TOOLCHAIN): the compiler builds the
+/// Two tiers run this file. The beta tier (//:group_e2e_mojo) has the farm's Mojo 1.3.0 (MOJO_TOOLCHAIN): the compiler builds the
 /// packages and the README program for real. The unit tier (//:group_e2e) has none: a stand-in `mojo` (tests/drivers/fake_toolchain.zig)
 /// writes stand-in packages and a program that prints the README's line, and everything else is the same walk with the same
 /// registry, CLI and checks.
