@@ -66,17 +66,19 @@ export const FILE_IGNORE_PATTERNS = ['**/.mopm'];
 export const SYNC_DOWNLOADED = 'mopm sync downloaded a file: this lesson needs something the image does not hold';
 
 /**
- * The lesson's `mopm sync --locked`, from the image's cache. mopm prints `downloading <file> (<n> bytes)` for every
- * file it has to fetch (src/cli/sync_cmd.zig), so the step prints what the sync printed and fails, with
- * `SYNC_DOWNLOADED`, when a line says it downloaded one: every file a lesson needs must already be in the image. A
- * failed sync fails the step too. POSIX shell.
+ * The lesson's `mopm sync --locked`, from the image's cache. mopm prints `downloading <file> (<n> bytes)` on standard
+ * output for every file it has to fetch (src/cli/sync_cmd.zig). The step prints what the sync printed, whether or not
+ * it succeeded, then fails with mopm's own status if the sync failed, and with `SYNC_DOWNLOADED` if a line says it
+ * downloaded a file: every file a lesson needs must already be in the image. POSIX shell.
  */
 export function syncCommand(): string {
   return [
     `out="$(mopm sync --locked --cache ${MOPM_CACHE})"`,
+    'status=$?',
     `printf '%s\\n' "$out"`,
+    'if [ "$status" -ne 0 ]; then exit "$status"; fi',
     `if printf '%s\\n' "$out" | grep -q '^downloading '; then echo '${SYNC_DOWNLOADED}' >&2; exit 1; fi`,
-  ].join(' && ');
+  ].join('; ');
 }
 
 /**

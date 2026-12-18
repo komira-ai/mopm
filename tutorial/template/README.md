@@ -43,8 +43,10 @@ was the first).
 index the tag `<version>` names, asked for as an OCI image index. The digest is the sha256 of the bytes the registry
 answered, computed by the command, and the answer must be an OCI index listing `linux/amd64` and `linux/arm64`, or
 nothing is built. It is the digest the release run's `image-push` job writes to its summary
-(`` `ghcr.io/komira-ai/mopm:<version>` is `sha256:...` ``): compare the two before you build a stage. For 0.0.169
-both are `sha256:49e8ca4fdd188ef8233fe8db547601e6a1e2c2d9ec4de0bf4c609cfb5de5a5d7`.
+(`` `ghcr.io/komira-ai/mopm:<version>` is `sha256:...` ``): compare the two before you build a stage. The lookup
+needs no credential because the package is public, an owner's step done once after the first push (RELEASING.md,
+"The container image", "The owner's step, once"); while it is private, the registry refuses the anonymous read and
+nothing is built.
 
 ## The image on E2B
 
@@ -55,7 +57,8 @@ the source of E2B's template builder at
 and `packages/envd`), read without building anything:
 
 - **The SDK** stores the reference as given (`fromImage(baseImage, credentials?)` does not parse it) and sends it as
-  `fromImage`; with no credentials it sends no `fromImageRegistry`. The image is public, so none are needed.
+  `fromImage`; with no credentials it sends no `fromImageRegistry`. The package is public ("Which digest" above), so
+  none are needed.
 - **The distribution.** E2B identifies it from `/etc/os-release` and supports Debian and Ubuntu among others; images
   with none (scratch, distroless) are refused. The image is Debian 12 slim. Its provisioning step installs what the
   sandbox needs and the image lacks (systemd, sudo, `chrony`, `socat` and the rest) with `apt-get`,

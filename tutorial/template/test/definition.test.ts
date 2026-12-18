@@ -20,7 +20,8 @@ const DIGEST = `sha256:${'0123456789abcdef'.repeat(4)}`;
 
 /** The sync step's command, written out: what the definition must run in each lesson. */
 const SYNC =
-  `out="$(mopm sync --locked --cache /home/user/.cache/mopm/pkgs)" && printf '%s\\n' "$out" && ` +
+  `out="$(mopm sync --locked --cache /home/user/.cache/mopm/pkgs)"; status=$?; printf '%s\\n' "$out"; ` +
+  `if [ "$status" -ne 0 ]; then exit "$status"; fi; ` +
   `if printf '%s\\n' "$out" | grep -q '^downloading '; then ` +
   `echo 'mopm sync downloaded a file: this lesson needs something the image does not hold' >&2; exit 1; fi`;
 
@@ -93,16 +94,21 @@ test("each lesson's directory is the sandbox user's before mopm sync runs there 
   }
 });
 
-test("the sync step: mopm sync --locked from the image's cache, its output printed, and any download fails the step", () => {
+test("the sync step: mopm sync --locked from the image's cache, its output printed, a failed sync or any download fails the step", () => {
   expect(syncCommand()).toBe(SYNC);
   expect(MOPM_CACHE).toBe('/home/user/.cache/mopm/pkgs');
+  // In order: the sync, its status kept at once, its output printed whatever the status (so a failed sync's
+  // `downloading` lines reach the build log), mopm's own status if it failed, then the download check.
+  expect(
+    syncCommand().startsWith(
+      `out="$(mopm sync --locked --cache ${MOPM_CACHE})"; status=$?; printf '%s\\n' "$out"; if [ "$status" -ne 0 ]; then exit "$status"; fi; `,
+    ),
+  ).toBe(true);
   // The line mopm prints per downloaded file (src/cli/sync_cmd.zig), matched at the start of a line only.
-  expect(syncCommand()).toContain(`grep -q '^downloading '`);
-  expect(syncCommand()).toContain(`echo '${SYNC_DOWNLOADED}' >&2; exit 1`);
+  expect(syncCommand()).toContain(`grep -q '^downloading '; then echo '${SYNC_DOWNLOADED}' >&2; exit 1; fi`);
+  expect(syncCommand().endsWith('fi')).toBe(true);
   // The message is one single-quoted shell word: no quote in it can end the word early.
   expect(SYNC_DOWNLOADED).not.toContain("'");
-  // A failed sync fails the step before anything else runs: the parts are joined with &&.
-  expect(syncCommand().startsWith(`out="$(mopm sync --locked --cache ${MOPM_CACHE})" && `)).toBe(true);
 });
 
 test('the image the template starts from creates the sandbox user and home, syncs its toolchain as that user, and turns telemetry off', () => {
