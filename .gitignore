@@ -8,3 +8,5 @@ service/api/dist-validate/
 buck-out/
 .buckconfig.local
 tests/mojo_env/.mopm/
+# The verified binary release-image.yml places in the image build context (packaging/image/Dockerfile).
+packaging/image/mopm

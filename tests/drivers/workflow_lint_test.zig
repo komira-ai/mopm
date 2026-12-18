@@ -359,6 +359,28 @@ test "write permissions: only id-token, and only in the deploy workflows" {
     try expectLint("farm-macos.yml", job_write, &.{"farm-macos.yml: jobs.j.permissions.contents: write is not allowed"});
 }
 
+test "packages: write is for release.yml's jobs alone (the push of the container image), never another workflow or the top level" {
+    const packages = head ++
+        \\jobs:
+        \\  j:
+        \\    runs-on: x
+        \\    permissions:
+        \\      packages: write
+        \\
+    ;
+    try expectLint("release.yml", packages, &.{});
+    try expectLint("ci.yml", packages, &.{"ci.yml: jobs.j.permissions.packages: write is not allowed"});
+    try expectLint("release-image.yml", packages, &.{"release-image.yml: jobs.j.permissions.packages: write is not allowed"});
+    try expectLint("deploy.yml", packages, &.{"deploy.yml: jobs.j.permissions.packages: write is not allowed"});
+    try expectLint("release.yml",
+        \\name: t
+        \\on: [push]
+        \\permissions:
+        \\  packages: write
+        \\
+    ++ job_head, &.{ "top-level permissions must be read-only", "release.yml: permissions.packages: write is not allowed" });
+}
+
 test "account, region and role ARNs are not repository variables" {
     try expectLint("ci.yml", head ++
         \\jobs:

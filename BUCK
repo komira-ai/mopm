@@ -672,6 +672,23 @@ zig_test(  # buck-only: apt_publish against the fake aws, gpg and curl: the orde
     **_TOOLS
 )
 
+# ---- tools/image_push: the push of the release's container image (the layout of the two image archives, the push and its retries) ----
+# (tools/image_push.zig says what it does. The tests drive skopeo and gh through fakes; nothing here reaches a registry.)
+zig_test(  # buck-only: the unit tests of tools/image_push (the archive reader and the image index, the push's command lines, retries and refusals)
+    name = "image_push_test",
+    src = "tools/image_push/lib.zig",
+    imports = glob(["tools/image_push/*.zig"]),
+    **_TOOLS
+)
+
+zig_exe(  # buck-only: tools/image_push.zig, the command image-push runs, not built unless the unit tests pass
+    name = "image-push",
+    src = "tools/image_push.zig",
+    imports = glob(["tools/image_push/*.zig"]),
+    unit_tests = [":image_push_test"],
+    **_TOOLS
+)
+
 # ---- Contract checks, ported from Python (tests/contract, tests/resolve*) ------
 
 # The JSON Schema validator and what it needs, shared by the contract drivers.
@@ -1076,6 +1093,21 @@ zig_test(  # buck-only: the user-level beta walk (tests/drivers/user_beta.zig) i
     src = "tests/drivers/user_beta_test.zig",
     imports = ["tests/drivers/harness.zig", "tests/drivers/mojo_env.zig", "tests/drivers/user_beta.zig", "tests/drivers/user_native.zig", "tests/drivers/conda_pkg.zig"],
     exec_tools = dict(_MOJO_TOOLS, MOPM = ":mopm", MOPM_FAKE_REGISTRY = ":mopm-fake-registry"),
+    **_TOOLS
+)
+
+zig_test(  # buck-only: the smoke tests of the container image (tests/drivers/image_smoke.zig) against a fake docker: a good image passes, and each way an image can be wrong fails with its message
+    name = "image_smoke_test",
+    src = "tests/drivers/image_smoke_test.zig",
+    imports = ["tests/drivers/image_smoke.zig", "tests/drivers/lesson_output.zig", "tests/drivers/conda_pkg.zig"],
+    **_TOOLS
+)
+
+zig_exe(  # buck-only: tests/drivers/image_smoke_main.zig, the program release-image.yml runs against the loaded image (built here so the farm compiles it)
+    name = "image-smoke",
+    src = "tests/drivers/image_smoke_main.zig",
+    imports = ["tests/drivers/harness.zig", "tests/drivers/image_smoke.zig", "tests/drivers/lesson_output.zig"],
+    unit_tests = [":image_smoke_test"],
     **_TOOLS
 )
 
@@ -1937,6 +1969,16 @@ zig_coverage(
 )
 
 zig_coverage(
+    name = "image_push_coverage",
+    blocks = False,
+    floor = "coverage/image_push.txt",
+    test_targets = [":image_push_test"],
+    # The command, the archive reader, the image index and the push; tools/image_push.zig, the program, only runs the
+    # processes, waits and reads GH_TOKEN, and runs in image-push. The test files are not counted.
+    expect = ["tools/image_push/cmd.zig", "tools/image_push/layout.zig", "tools/image_push/push.zig"],
+)
+
+zig_coverage(
     name = "build_parity_coverage",
     blocks = False,
     floor = "coverage/build_parity.txt",
@@ -1982,6 +2024,16 @@ zig_coverage(
     test_targets = [":agents"],
     # The check alone: the test file reads the real files and is not counted.
     expect = ["tests/drivers/agents_check.zig"],
+)
+
+zig_coverage(
+    name = "image_smoke_coverage",
+    blocks = False,
+    floor = "coverage/image_smoke.txt",
+    test_targets = [":image_smoke_test"],
+    # The checks, the command line and the exit status, driven against a fake docker; image_smoke_main.zig, the program, only
+    # runs docker as a process, and release-image.yml runs it against the real image.
+    expect = ["tests/drivers/image_smoke.zig"],
 )
 
 zig_coverage(

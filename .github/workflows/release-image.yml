@@ -1,0 +1,86 @@
+name: release-image
+
+# The container image of the release, ghcr.io/komira-ai/mopm (packaging/image/Dockerfile), built and tested before the tag. Called by
+# release.yml (stage `image`, after verify; `tag` needs it, so a broken image leaves no tag); never on a pull request.
+#
+# Each leg builds the image natively for one architecture (linux/amd64 on ubuntu-24.04, linux/arm64 on ubuntu-24.04-arm) from the
+# files verify checked (artifact verified-assets, checked again against its SHA256SUMS here): the mopm binary is the one inside the
+# verified linux tarball of the same release, never rebuilt. The build writes the image as an archive (an OCI image layout, OCI media
+# types, which `docker load` also reads) with a BuildKit builder pinned by digest; the runner's Docker loads that archive, and
+# tests/drivers/image_smoke.zig tests the loaded image with no network (`docker run --network none`): `mopm --version` is the
+# version, the binary is the tarball's byte for byte, the labels, the user, telemetry off in `docker run` and in `bash -l`, the
+# preinstalled Mojo is mopm's default (`default_mojo` of src/core/scaffold.zig: a new project pins it and syncs with no download), and
+# every tutorial lesson synced with --locked with no download, each action printing the output its lesson.md shows, and built.
+# The archive that passed is uploaded as the artifact image-<arch>; image-push (release.yml, after publish) pushes exactly
+# those bytes. Nothing here pushes, signs or writes anywhere. tests/drivers/release_lint.zig (imageProblems) holds the legs,
+# the steps and the data flow.
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: "The release's version (1.2.3, no leading v)"
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  image:
+    name: image (${{ matrix.arch }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, target: linux-x86_64, os: ubuntu-24.04 }
+          - { arch: arm64, target: linux-aarch64, os: ubuntu-24.04-arm }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: verified-assets
+          path: dist
+      - name: Check the verified files against their SHA256SUMS
+        working-directory: dist
+        run: sha256sum --check --strict SHA256SUMS
+      - name: Install Zig 0.12.0 (sha256-pinned)
+        run: echo "$(tools/install_zig.sh "$RUNNER_TEMP/zig")" >> "$GITHUB_PATH"
+      - name: Build the smoke tests (tests/drivers/image_smoke.zig)
+        run: zig build-exe tests/drivers/image_smoke_main.zig -O ReleaseSafe -femit-bin="$RUNNER_TEMP/image_smoke"
+      - name: Put the verified binary into the build context (the mopm of the verified linux tarball)
+        env:
+          VERSION: ${{ inputs.version }}
+          TARGET: ${{ matrix.target }}
+        run: tar -xzf "dist/mopm-$VERSION-$TARGET.tar.gz" -C packaging/image --strip-components=1 "mopm-$VERSION-$TARGET/mopm"
+      - name: A BuildKit builder, pinned by digest, that writes the image as an archive
+        run: docker buildx create --name mopm-image --driver docker-container --driver-opt image=moby/buildkit:v0.28.1@sha256:a82d1ab899cda51aade6fe818d71e4b58c4079e047a0cf29dbb93b2b0465ea69
+      - name: Build the image for this architecture into an archive (nothing is pushed)
+        env:
+          VERSION: ${{ inputs.version }}
+          ARCH: ${{ matrix.arch }}
+        run: docker buildx build --builder mopm-image --platform "linux/$ARCH" --provenance=false --sbom=false --build-arg "VERSION=$VERSION" --build-arg "REVISION=$GITHUB_SHA" --tag "mopm-image:$VERSION-$ARCH" --output "type=docker,oci-mediatypes=true,dest=$RUNNER_TEMP/mopm-image-$VERSION-$ARCH.tar" packaging/image
+      - name: Load the archive into the runner's Docker (the image tested is the archive's)
+        env:
+          VERSION: ${{ inputs.version }}
+          ARCH: ${{ matrix.arch }}
+        run: docker load --input "$RUNNER_TEMP/mopm-image-$VERSION-$ARCH.tar"
+      - name: The smoke tests, with no network
+        env:
+          VERSION: ${{ inputs.version }}
+          TARGET: ${{ matrix.target }}
+          ARCH: ${{ matrix.arch }}
+        run: '"$RUNNER_TEMP/image_smoke" --image "mopm-image:$VERSION-$ARCH" --version "$VERSION" --revision "$GITHUB_SHA" --tarball "dist/mopm-$VERSION-$TARGET.tar.gz" --lessons tutorial/lessons --scaffold src/core/scaffold.zig'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image-${{ matrix.arch }}
+          path: ${{ runner.temp }}/mopm-image-${{ inputs.version }}-${{ matrix.arch }}.tar
+          if-no-files-found: error
+          # image-push reads these after publish, and its re-run (RELEASING.md, "The container image") until they expire.
+          retention-days: 30
+          overwrite: true
+          compression-level: 0

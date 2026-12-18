@@ -26,6 +26,7 @@ const user_path = ".github/workflows/release-beta-user.yml";
 const build_path = ".github/workflows/release-build.yml";
 const ci_path = ".github/workflows/ci.yml";
 const farm_macos_path = ".github/workflows/farm-macos.yml";
+const image_path = ".github/workflows/release-image.yml";
 
 fn real(a: Allocator, path: []const u8) ![]u8 {
     const tree = try c.loadTree(a);
@@ -36,6 +37,8 @@ fn problemsOf(a: Allocator, path: []const u8, text: []const u8) ![]const []const
     var out = c.Out.init(a);
     if (std.mem.eql(u8, path, user_path)) {
         try rl.userBetaProblems(a, text, &out);
+    } else if (std.mem.eql(u8, path, image_path)) {
+        try rl.imageProblems(a, text, &out);
     } else if (std.mem.eql(u8, path, build_path)) {
         try rl.buildDebProblems(a, text, &out);
     } else if (std.mem.eql(u8, path, ci_path)) {
@@ -47,11 +50,11 @@ fn problemsOf(a: Allocator, path: []const u8, text: []const u8) ![]const []const
     return out.items;
 }
 
-test "the real release.yml, release-beta-user.yml, release-build.yml, ci.yml and farm-macos.yml pass every rule" {
+test "the real release.yml, release-beta-user.yml, release-image.yml, release-build.yml, ci.yml and farm-macos.yml pass every rule" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    for ([_][]const u8{ release_path, user_path, build_path, ci_path, farm_macos_path }) |p| {
+    for ([_][]const u8{ release_path, user_path, image_path, build_path, ci_path, farm_macos_path }) |p| {
         const got = try problemsOf(a, p, try real(a, p));
         for (got) |l| std.debug.print("{s}\n", .{l});
         try std.testing.expectEqual(@as(usize, 0), got.len);
@@ -106,7 +109,7 @@ fn userDefect(name: []const u8, from: []const u8, to: []const u8, needle: []cons
 }
 
 const push_main = "if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}";
-const tag_head = "  tag:\n    needs: [plan, build, beta-user, verify]\n    ";
+const tag_head = "  tag:\n    needs: [plan, build, beta-user, verify, image]\n    ";
 /// The headers of build and beta-user as release.yml spells them, with the `if:` that skips them for a release that is complete.
 const not_complete_if = "    if: ${{ needs.plan.outputs.complete != 'true' }}\n";
 const build_if_head = "  build:\n    needs: plan\n" ++ not_complete_if;
@@ -125,6 +128,7 @@ test "defect: tag does not need the user-level beta, or the plan" {
     try variant("tag without verify (an orphan tag when attest, sign or verify fails)", tag_head, "  tag:\n    needs: [plan, build, beta-user]\n    ", "tag must need verify");
     try variant("tag without plan", tag_head, "  tag:\n    needs: [build, beta-user]\n    ", "tag must need plan");
     try variant("tag without any need", tag_head, "  tag:\n    needs: []\n    ", "tag must need beta-user");
+    try variant("tag without image (a tag for a release whose image failed its smoke test)", tag_head, "  tag:\n    needs: [plan, build, beta-user, verify]\n    ", "tag must need image");
 }
 
 test "defect: the user-level beta does not gate on the build, or the plan on the lint" {
@@ -157,8 +161,8 @@ test "defect: contents: write in verify" {
 }
 
 test "defect: tag runs on a manual run" {
-    try variant("tag on dispatch", tag_head ++ push_main, "  tag:\n    needs: [plan, build, beta-user, verify]\n    if: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}", "tag must run only under if");
-    try variant("tag with no if", tag_head ++ push_main ++ "\n", "  tag:\n    needs: [plan, build, beta-user, verify]\n", "tag must run only under if");
+    try variant("tag on dispatch", tag_head ++ push_main, "  tag:\n    needs: [plan, build, beta-user, verify, image]\n    if: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}", "tag must run only under if");
+    try variant("tag with no if", tag_head ++ push_main ++ "\n", "  tag:\n    needs: [plan, build, beta-user, verify, image]\n", "tag must run only under if");
 }
 
 test "defect: publish runs on a manual run, or has no if" {
@@ -960,4 +964,112 @@ test "defect: the apt tool's puts" {
     try aptToolDefect("the by-hash files after the index", "// The by-hash copies of every Packages", "// try std.fs.path.join(a, &.{ root, rel }), cond)\n    // The by-hash copies of every Packages", "the by-hash files must be put before the plain files of the index");
     try aptToolDefect("the by-hash files before the .debs", "// The pool first:", "// state.byHashKey(a, rel, &hash)\n    // The pool first:", "the .debs must be put before the by-hash files");
     try aptToolDefect("the index before the .debs", "// The pool first:", "// try std.fs.path.join(a, &.{ root, rel }), cond)\n    // The pool first:", "the .debs must be put before the index");
+}
+
+// ---- the container image: release.yml's image and image-push, and release-image.yml ----
+
+const image_head = "  image:\n    needs: [plan, build, beta-user, verify]\n";
+const image_push_head = "  image-push:\n    needs: [tag, publish, image]\n    ";
+const image_push_perms = "    permissions:\n      contents: read\n      packages: write\n";
+
+/// A variant inside release.yml's `image-push` job (the first occurrence after its header).
+fn imagePushDefect(name: []const u8, from: []const u8, to: []const u8, needle: []const u8) !void {
+    return defectAfter(release_path, "\n  image-push:\n", name, from, to, needle);
+}
+
+fn imageDefect(name: []const u8, from: []const u8, to: []const u8, needle: []const u8) !void {
+    return defectIn(image_path, name, from, to, needle);
+}
+
+test "defect: the image stage comes before the tag, reads only, has no if, and calls release-image.yml with the planned version" {
+    try variant("image without verify (an image of files nobody verified)", image_head, "  image:\n    needs: [plan, build, beta-user]\n", "image must need verify");
+    try variant("image without the user beta", image_head, "  image:\n    needs: [plan, build, verify]\n", "image must need beta-user");
+    try variant("image with an if (a release whose image is skipped)", image_head, image_head ++ "    if: ${{ github.event_name == 'push' }}\n", "image must not have an if:");
+    try variant("image with continue-on-error", image_head, image_head ++ "    continue-on-error: true\n", "image must not set continue-on-error");
+    try variant("image with packages: write (a push before the release)", image_head ++ "    permissions:\n      contents: read\n", image_head ++ "    permissions:\n      contents: read\n      packages: write\n", "image: packages: write is not allowed here");
+    try variant("image calls another workflow", "    uses: ./.github/workflows/release-image.yml\n", "    uses: ./.github/workflows/release-beta-user.yml\n", "image must call ./.github/workflows/release-image.yml");
+    try defectAfter(release_path, image_head, "image builds another version", "      version: ${{ needs.plan.outputs.version }}\n", "      version: ${{ github.sha }}\n", "image must be given version: ${{ needs.plan.outputs.version }}");
+    try variant("no image job", image_head, "  image-gone:\n    needs: [plan, build, beta-user, verify]\n", "jobs are");
+}
+
+test "defect: image-push runs after publish under a push to main, holds exactly packages: write and contents: read, and nothing needs it" {
+    try variant("image-push before publish", image_push_head, "  image-push:\n    needs: [tag, image]\n    ", "image-push must need publish");
+    try variant("image-push without the image stage", image_push_head, "  image-push:\n    needs: [tag, publish]\n    ", "image-push must need image");
+    try variant("image-push on a manual run", image_push_head ++ push_main, "  image-push:\n    needs: [tag, publish, image]\n    if: ${{ github.ref == 'refs/heads/main' }}", "image-push must run only under if");
+    try variant("image-push with no if", image_push_head ++ push_main ++ "\n", "  image-push:\n    needs: [tag, publish, image]\n", "image-push must run only under if");
+    try variant("image-push without packages: write", image_push_perms, "    permissions:\n      contents: read\n", "image-push: needs packages: write");
+    try variant("image-push with contents: write", image_push_perms, "    permissions:\n      contents: write\n      packages: write\n", "image-push: contents: write is not allowed here");
+    try variant("image-push with a third scope", image_push_perms, image_push_perms ++ "      actions: read\n", "image-push: permissions must be exactly contents: read and packages: write");
+    try variant("image-push with no contents: read", image_push_perms, "    permissions:\n      packages: write\n", "image-push: permissions must be exactly contents: read and packages: write");
+    try variant("packages: write in publish", "    timeout-minutes: 15\n    permissions:\n      contents: write\n", "    timeout-minutes: 15\n    permissions:\n      contents: write\n      packages: write\n", "publish: packages: write is not allowed here");
+    try variant("bump needs image-push (a red push would stop it)", "  bump:\n    needs: [tag, publish]", "  bump:\n    needs: [tag, publish, image-push]", "bump needs image-push; nothing may");
+    try variant("no image-push job", image_push_head, "  image-gone:\n    needs: [tag, publish, image]\n    ", "jobs are");
+}
+
+test "defect: image-push pushes the tested archives with the job token and the tag's version, and nothing else pushes to a registry" {
+    try imagePushDefect("image-push reads a secret", "          GH_TOKEN: ${{ github.token }}\n", "          GH_TOKEN: ${{ secrets.GHCR_TOKEN }}\n", "image-push names a secret");
+    try imagePushDefect("image-push gives the token to an earlier step", "      - name: Build the push tool\n", "      - name: Build the push tool\n        env:\n          GH_TOKEN: ${{ github.token }}\n", "is given the token; only the push step is");
+    try imagePushDefect("image-push pushes a rebuilt image (downloads other artifacts)", "          name: image-arm64\n", "          name: verified-assets\n", "image-push must download exactly the artifacts image-amd64 and image-arm64");
+    try imagePushDefect("image-push tags with the planned version", "          VERSION: ${{ needs.tag.outputs.version }}\n        run: '\"$RUNNER_TEMP/image_push\"", "          VERSION: ${{ needs.plan.outputs.version }}\n        run: '\"$RUNNER_TEMP/image_push\"", "image-push must set VERSION to ${{ needs.tag.outputs.version }}");
+    try imagePushDefect("image-push to another repository", "--repository ghcr.io/komira-ai/mopm ", "--repository ghcr.io/komira-ai/other ", "image-push must run exactly");
+    try imagePushDefect("image-push with no token", "          GH_TOKEN: ${{ github.token }}\n", "", "image-push must give the push step GH_TOKEN: ${{ github.token }}");
+    try imagePushDefect("image-push runs a step after the push", "--summary \"$GITHUB_STEP_SUMMARY\"'\n", "--summary \"$GITHUB_STEP_SUMMARY\"'\n      - run: echo done\n", "image-push must push in its last step");
+    try imagePushDefect("image-push does not build the tool", "        run: zig build-exe tools/image_push.zig -O ReleaseSafe", "        run: zig build-exe tools/other.zig -O ReleaseSafe", "image-push must build tools/image_push.zig");
+    try variant("publish pushes an image", "      - name: Create the release from exactly the verified files", "      - run: docker push ghcr.io/komira-ai/mopm:latest\n      - name: Create the release from exactly the verified files", "publish step 5 pushes to a registry (docker push); only image-push may");
+    try variant("bump copies an image to a registry", "      - name: Mint the installation token of the release bot, for komira-internal only", "      - run: skopeo copy oci:x docker://ghcr.io/komira-ai/mopm:1\n      - name: Mint the installation token of the release bot, for komira-internal only", "pushes to a registry (skopeo copy)");
+}
+
+test "defect: release-image.yml has exactly the two linux legs, none skipped or optional" {
+    try imageDefect("release-image.yml on a pull request", "on:\n  workflow_call:\n", "on:\n  pull_request:\n  workflow_call:\n", "not exactly workflow_call");
+    try imageDefect("the arm64 leg dropped", "          - { arch: arm64, target: linux-aarch64, os: ubuntu-24.04-arm }\n", "", "the matrix lacks the leg arm64 (linux-aarch64) on ubuntu-24.04-arm");
+    try imageDefect("the arm64 leg on the x86 runner (an emulated build)", "os: ubuntu-24.04-arm }", "os: ubuntu-24.04 }", "the matrix lacks the leg arm64");
+    try imageDefect("the amd64 leg built from the arm64 tarball", "{ arch: amd64, target: linux-x86_64,", "{ arch: amd64, target: linux-aarch64,", "the matrix lacks the leg amd64");
+    try imageDefect("a third leg", "os: ubuntu-24.04-arm }\n", "os: ubuntu-24.04-arm }\n          - { arch: riscv64, target: linux-riscv64, os: ubuntu-24.04 }\n", "the matrix has 3 legs, expected exactly 2");
+    try imageDefect("an exclude", "      matrix:\n", "      matrix:\n        exclude:\n          - arch: arm64\n", "the matrix has the key exclude");
+    try imageDefect("fail-fast left on", "      fail-fast: false\n", "      fail-fast: true\n", "image must set fail-fast: false");
+    try imageDefect("fail-fast unset (true by default)", "      fail-fast: false\n", "", "image must set fail-fast: false");
+    try imageDefect("an optional leg", "    runs-on: ${{ matrix.os }}\n", "    runs-on: ${{ matrix.os }}\n    continue-on-error: true\n", "image must not set continue-on-error");
+    try imageDefect("a skippable leg", "    runs-on: ${{ matrix.os }}\n", "    runs-on: ${{ matrix.os }}\n    if: ${{ inputs.version != '' }}\n", "image must not set if");
+    try imageDefect("a fixed runner", "    runs-on: ${{ matrix.os }}\n", "    runs-on: ubuntu-24.04\n", "image must run on ${{ matrix.os }}");
+    try imageDefect("a skippable smoke test", "      - name: The smoke tests, with no network", "      - if: ${{ inputs.version == 'skip' }}\n        name: The smoke tests, with no network", "must not set if: no step of a leg may be skipped");
+    try imageDefect("a write scope", "permissions:\n  contents: read\n", "permissions:\n  contents: read\n  packages: write\n", "permissions must be exactly contents: read");
+    try imageDefect("a write scope on the job", "    timeout-minutes: 60\n", "    timeout-minutes: 60\n    permissions:\n      contents: read\n      packages: write\n", "permissions must be exactly contents: read");
+    try imageDefect("a second job", "jobs:\n", "jobs:\n  other:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: echo\n", "jobs are");
+    try imageDefect("not YAML", "jobs:\n", "jobs: [\n", "not readable as YAML");
+}
+
+test "defect: release-image.yml builds from the verified files, tests before it uploads, and pushes nothing" {
+    try imageDefect("the build's artifact instead of the verified files", "          name: verified-assets\n", "          name: release-linux-x86_64\n", "image must download exactly the artifact verified-assets");
+    try imageDefect("SHA256SUMS not checked", "        run: sha256sum --check --strict SHA256SUMS\n", "        run: sha256sum --check --ignore-missing SHA256SUMS\n", "image must run exactly `sha256sum --check --strict SHA256SUMS`");
+    try imageDefect("the binary rebuilt, not unpacked from the tarball", "        run: tar -xzf \"dist/mopm-$VERSION-$TARGET.tar.gz\"", "        run: zig build -Doptimize=ReleaseSafe && cp zig-out/bin/mopm packaging/image/mopm && tar -tzf \"dist/mopm-$VERSION-$TARGET.tar.gz\"", "image must take the binary from the leg's verified tarball");
+    try imageDefect("the smoke test without the tarball's bytes", " --tarball \"dist/mopm-$VERSION-$TARGET.tar.gz\" --lessons tutorial/lessons", " --lessons tutorial/lessons", "image must run exactly `\"$RUNNER_TEMP/image_smoke\"");
+    try imageDefect("the smoke test without the lessons", " --lessons tutorial/lessons --scaffold", " --scaffold", "image must run exactly `\"$RUNNER_TEMP/image_smoke\"");
+    try imageDefect("the smoke test without mopm's default Mojo (an image of an older default passes)", " --scaffold src/core/scaffold.zig'", "'", "image must run exactly `\"$RUNNER_TEMP/image_smoke\"");
+    try imageDefect("the archive uploaded under a release-* name", "          name: image-${{ matrix.arch }}\n", "          name: release-image-${{ matrix.arch }}\n", "image must upload exactly the artifact image-${{ matrix.arch }}");
+    try imageDefect("a push to a registry", "      - name: Load the archive into the runner's Docker", "      - run: docker push \"mopm-image:$VERSION-$ARCH\"\n      - name: Load the archive into the runner's Docker", "pushes to a registry (docker push)");
+    try imageDefect("a buildx push", "--provenance=false", "--push --provenance=false", "pushes to a registry (--push)");
+}
+
+test "defect: release-image.yml keeps its steps in order: check, unpack, build, smoke test, upload" {
+    // The upload moved before the smoke test: an untested image would reach image-push.
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const text = try real(a, image_path);
+    const smoke_at = std.mem.indexOf(u8, text, "      - name: The smoke tests, with no network").?;
+    const up_at = std.mem.indexOf(u8, text, "      - uses: actions/upload-artifact@").?;
+    const smoke_step = text[smoke_at..up_at];
+    const swapped = try std.mem.concat(a, u8, &.{ text[0..smoke_at], text[up_at..], smoke_step });
+    try c.expectLines("upload before smoke", try problemsOf(a, image_path, swapped), &.{"image must upload the image after the smoke test passed"});
+    // The sums checked after the unpack, and the build before the unpack.
+    const sums_at = std.mem.indexOf(u8, text, "      - name: Check the verified files against their SHA256SUMS").?;
+    const zig_at = std.mem.indexOf(u8, text, "      - name: Install Zig").?;
+    const unpack_at = std.mem.indexOf(u8, text, "      - name: Put the verified binary").?;
+    const builder_at = std.mem.indexOf(u8, text, "      - name: A BuildKit builder").?;
+    const late_sums = try std.mem.concat(a, u8, &.{ text[0..sums_at], text[zig_at..builder_at], text[sums_at..zig_at], text[builder_at..] });
+    try c.expectLines("sums after unpack", try problemsOf(a, image_path, late_sums), &.{"image must check SHA256SUMS before it unpacks the tarball"});
+    const build_at = std.mem.indexOf(u8, text, "      - name: Build the image").?;
+    const load_at = std.mem.indexOf(u8, text, "      - name: Load the archive").?;
+    const early_build = try std.mem.concat(a, u8, &.{ text[0..unpack_at], text[build_at..load_at], text[unpack_at..build_at], text[load_at..] });
+    try c.expectLines("build before unpack", try problemsOf(a, image_path, early_build), &.{"image must unpack the verified binary before the build"});
 }
