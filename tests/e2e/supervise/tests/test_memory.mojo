@@ -13,8 +13,7 @@ def test_oom() raises:
     if p == 0:
         raise Error("malloc failed")
     _ = external_call["memset", Int](p, Int32(1), n)
-    var ready = open("test_oom.ready", "w")
-    ready.write_bytes(String("ready").as_bytes())
-    ready.close()
+    with open("test_oom.ready", "w") as ready:
+        ready.write_bytes(String("ready").as_bytes())
     _ = external_call["sleep", UInt32](UInt32(300))
     external_call["free", NoneType](p)

@@ -213,7 +213,7 @@ fn pinOf(comptime mojo: []const u8) Pin {
 
 /// The Mojo versions mopm pins a toolchain for, oldest first: those of toolchain/versions.txt (a unit test holds the
 /// two to the same list).
-pub const pins = [_]Pin{ pinOf("1.0.0"), pinOf("1.1.0"), pinOf("1.2.0") };
+pub const pins = [_]Pin{ pinOf("1.0.0"), pinOf("1.1.0"), pinOf("1.2.0"), pinOf("1.3.0") };
 
 const ZigFile = struct {
     format: u32,
@@ -1680,8 +1680,8 @@ test "mopm pins the toolchain of the Mojo it names, and refuses another" {
     try std.testing.expectEqualStrings("0.12.0", tc.zig.version);
     // The same pins, the same hash.
     try std.testing.expectEqualStrings(tc.closure_sha256, (try toolchainFor(a, "1.0.0", "linux-64", &why)).closure_sha256);
-    try std.testing.expectError(error.Refused, toolchainFor(a, "1.3.0", "linux-64", &why));
-    try std.testing.expectEqualStrings("mopm has no pinned toolchain for mojo 1.3.0 on linux-64 (it pins mojo 1.0.0, 1.1.0, 1.2.0 on linux-64, linux-aarch64 and osx-arm64)", why);
+    try std.testing.expectError(error.Refused, toolchainFor(a, "1.4.0", "linux-64", &why));
+    try std.testing.expectEqualStrings("mopm has no pinned toolchain for mojo 1.4.0 on linux-64 (it pins mojo 1.0.0, 1.1.0, 1.2.0, 1.3.0 on linux-64, linux-aarch64 and osx-arm64)", why);
     // The closure sync installs is the one the toolchain's hash is made of.
     for (lock_subdirs) |subdir| {
         const c = try pinnedClosure(a, "1.0.0", subdir, &why);
@@ -1692,8 +1692,8 @@ test "mopm pins the toolchain of the Mojo it names, and refuses another" {
         for (c.packages) |p| has_mojo = has_mojo or std.mem.eql(u8, p.name, "mojo-compiler");
         try std.testing.expect(has_mojo);
     }
-    try std.testing.expectError(error.Refused, pinnedClosure(a, "1.3.0", "linux-64", &why));
-    try std.testing.expectEqualStrings("mopm has no pinned toolchain for mojo 1.3.0 on linux-64 (it pins " ++ supported ++ ")", why);
+    try std.testing.expectError(error.Refused, pinnedClosure(a, "1.4.0", "linux-64", &why));
+    try std.testing.expectEqualStrings("mopm has no pinned toolchain for mojo 1.4.0 on linux-64 (it pins " ++ supported ++ ")", why);
     try std.testing.expectError(error.Refused, pinnedClosure(a, "1.0.0", "win-64", &why));
 }
 
@@ -1740,7 +1740,7 @@ test "the pins are the versions of toolchain/versions.txt, and a closure or Zig 
     }
     try std.testing.expectEqual(listed.items.len, pins.len);
     for (pins, listed.items) |p, v| try std.testing.expectEqualStrings(v, p.mojo);
-    try std.testing.expectEqualStrings("mojo 1.0.0, 1.1.0, 1.2.0 on linux-64, linux-aarch64 and osx-arm64", supported);
+    try std.testing.expectEqualStrings("mojo 1.0.0, 1.1.0, 1.2.0, 1.3.0 on linux-64, linux-aarch64 and osx-arm64", supported);
 
     // Every pin's closures are for its Mojo on their platform, and its Zig pin file names its Mojo and every platform.
     for (pins) |p| {
@@ -1762,7 +1762,7 @@ test "the pins are the versions of toolchain/versions.txt, and a closure or Zig 
     try std.testing.expectError(error.BadPins, zigIn(a, pins[0].zig_pins, win));
     // A closure of a Mojo mopm pins nothing for has no Zig pin, so no hash.
     var unpinned = c10;
-    unpinned.mojo = "1.3.0";
+    unpinned.mojo = "1.4.0";
     try std.testing.expectError(error.BadPins, closureSha256(a, unpinned));
 
     // A table entry holding another version's closures, or another platform's, or no closure at all.

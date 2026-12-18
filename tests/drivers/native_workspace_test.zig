@@ -31,7 +31,7 @@
 //! Two tiers run this file (BUCK): `native_workspace` (pull requests) stands in for the Mojo compiler
 //! (tests/drivers/fake_toolchain.zig) and for the toolchain closure (conda_pkg.zig `fakeToolchain`), so it checks the wiring (the graph, the C build, the link line, the
 //! packed archive, the lock and the install) and not the values the program prints; `native_workspace_mojo` (after the
-//! merge) runs the real Mojo 1.0.0 and checks the values. `zig build test-native-workspace -Dmojo-env=<Mojo environment>`
+//! merge) runs the real Mojo 1.3.0 and checks the values. `zig build test-native-workspace -Dmojo-env=<Mojo environment>`
 //! runs it natively on a GitHub runner (ci.yml, job `mojo e2e`) against the system C compiler and a stand-in toolchain closure.
 //!
 //! Run by Buck2 as //:native_workspace and //:native_workspace_mojo; MOPM and MOPM_FAKE_REGISTRY are the

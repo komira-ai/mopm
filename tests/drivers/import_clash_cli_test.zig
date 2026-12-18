@@ -142,7 +142,9 @@ test "a lock of version 1 or 2 predates namespaces: tree and sync --locked refus
     const v2 = "{\"lock_version\": 2, \"mojo\": [\"1.0.0\"], \"toolchain\": {}, \"channels\": [\"https://conda.mopm.dev/\"], \"packages\": []}\n";
     for ([_][]const u8{ v1, v2 }, [_][]const u8{ "1", "2" }, [_][]const u8{ "old_v1", "old_v2" }) |text, version, dir| {
         const lock_rel = try h.join(a, &.{ dir, "mopm.lock" });
-        try w.put(try h.join(a, &.{ dir, "mopm.toml" }), try pkg(a, "example/app", "1.0.0", ""));
+        // The Mojo of tests/mojo_env, whose lock the rewritten one is compared with below.
+        const manifest = try std.mem.replaceOwned(u8, a, try pkg(a, "example/app", "1.0.0", ""), "mojo = \"1.0.0\"", "mojo = \"1.3.0\"");
+        try w.put(try h.join(a, &.{ dir, "mopm.toml" }), manifest);
         try w.put(lock_rel, text);
         const stale = try std.fmt.allocPrint(a, "mopm {{s}}: mopm.lock predates namespaces (lock_version {s}); run 'mopm lock'\n", .{version});
         try expectRefused(try w.mopmIn(dir, &.{"tree"}), try std.mem.replaceOwned(u8, a, stale, "{s}", "tree"));

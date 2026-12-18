@@ -14,7 +14,7 @@ const names = @import("names.zig");
 pub const Kind = enum { lib, bin };
 
 /// The Mojo version a new package's `[toolchain]` names.
-pub const default_mojo = "1.0.0";
+pub const default_mojo = "1.3.0";
 
 /// One file of a new package; `path` is relative to the package root.
 pub const File = struct { path: []const u8, contents: []const u8 };
@@ -242,4 +242,24 @@ test "an existing file is found before anything is written" {
     try std.testing.expectError(error.PathAlreadyExists, write(tmp.dir, fs));
     const kept = try tmp.dir.readFileAlloc(arena_state.allocator(), "README.md", 100);
     try std.testing.expectEqualStrings("mine\n", kept);
+}
+
+test "a new package names Mojo 1.3.0, the newest version mopm pins a toolchain for on every platform" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    const unit_graph = @import("unit_graph.zig");
+    try std.testing.expectEqualStrings("1.3.0", default_mojo);
+    try std.testing.expectEqualStrings(default_mojo, unit_graph.pins[unit_graph.pins.len - 1].mojo);
+    for (unit_graph.lock_subdirs) |subdir| {
+        var why: []const u8 = "";
+        const tc = try unit_graph.toolchainFor(a, default_mojo, subdir, &why);
+        try std.testing.expectEqualStrings(default_mojo, tc.mojo);
+    }
+    for ([_]Kind{ .lib, .bin }) |kind| {
+        var diag: manifest.Diagnostic = .{};
+        const m = try manifest.parse(a, (try files(a, "example/demo", kind))[0].contents, &diag);
+        try std.testing.expectEqual(@as(usize, 1), m.mojo.len);
+        try std.testing.expectEqualStrings("1.3.0", m.mojo[0]);
+    }
 }

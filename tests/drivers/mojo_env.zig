@@ -1,5 +1,5 @@
-//! The Mojo toolchain of komira (`komira//tools/build/toolchains:mojo_compiler`,
-//! an unpacked, sha256-pinned Mojo 1.0.0) made into an environment prefix as
+//! The Mojo toolchain of the farm (`toolchains//:mojo_compiler_1.3.0`, the compiler of
+//! the Mojo 1.3.0 closure mopm pins, unpacked) made into an environment prefix as
 //! mopm expects one (`bin/mojo`, `lib/`, `lib/mojo/*.mojoc`,
 //! `share/max/modular.cfg`), plus the `cc` that `mojo build` links through.
 //! Shared by the end-to-end drivers; on the farm it stands for the environment
@@ -14,7 +14,7 @@
 //!
 //! `zig build test-e2e` (build.zig) runs the same drivers natively, on the
 //! GitHub runners (Linux x86_64, Linux aarch64, macOS arm64). With no CC_SHIM
-//! the driver is native: MOJO_TOOLCHAIN is a Mojo 1.0.0 environment (the one
+//! the driver is native: MOJO_TOOLCHAIN is a Mojo 1.3.0 environment (the one
 //! `mopm sync --locked` makes in tests/mojo_env, `-Dmojo-env=<dir>`), `cc` is
 //! the system C compiler, the
 //! run keeps the runner's HOME and TMPDIR, and MOPM_E2E_SRC names the

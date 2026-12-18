@@ -1,6 +1,6 @@
 //! The port of the former tests/e2e/test_supervisor.sh and check_supervisor.py in Zig, for the build
 //! farm (no shell, no Python, no pgrep or pkill): `mopm test` running tests
-//! against the real Mojo toolchain (komira's pinned 1.0.0). They replace
+//! against the real Mojo toolchain (the 1.3.0 mopm pins). They replace
 //! tests/e2e/test_supervisor.sh and check_supervisor.py (deleted); the check is //:supervisor.
 //!
 //! tests/e2e/supervise is a package whose tests each must get one exact

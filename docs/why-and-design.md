@@ -207,8 +207,8 @@ through a generated harness, and runs **every test in its own process** under a 
   (default the smaller of 4096 MiB and physical memory) gives OOM; it is a sampled cap, not a kernel
   limit, and measures only the test process. After every test, for any reason, the group is killed again
   and checked empty; a leftover process makes the run exit 5.
-- **Verdicts that cannot lie.** A test that exits 0 without printing the TestSuite `PASS` line has not
-  passed (FAIL). A crash reports the signal. A file that does not build marks all its tests
+- **Verdicts that cannot lie.** A test that exits 0 without printing the TestSuite `PASS` line (`pass`
+  from Mojo 1.3.0) has not passed (FAIL). A crash reports the signal. A file that does not build marks all its tests
   COMPILE-ERROR. The discovery scan is compared with the binary's own `--skip-all` listing so a test
   that is silently not registered is an error.
 - **Flaky handling that names the problem.** `--retries <n>` reruns a test that did not pass, with the
@@ -241,7 +241,7 @@ declared input against the graph, run a pinned hermetic compiler wrapper with an
 require non-empty outputs. The toolchain is mopm's own pin (a closure of conda packages plus a pinned Zig
 as C compiler and linker), recorded in the lock as a hash, so a different mopm cannot silently build with
 different bytes; `plan` refuses a lock whose recorded hash is not the one this mopm computes. Mojo 1.0.0,
-1.1.0 and 1.2.0 are pinned today.
+1.1.0, 1.2.0 and 1.3.0 are pinned today.
 
 The Buck2 integration is in the separate buildrules project, which reads the unit graph (its mopm
 rules pin a mopm release). Its Mojo support is version 0 and runs on Linux x86_64 only; the mopm
@@ -306,4 +306,4 @@ Not built today (all **planned** unless stated):
 - Sharded repodata; signed package snapshots; Apple signing and notarization.
 - Test parallelism, flake history, `--failed`, `--shuffle`, result cache.
 - Homebrew and apt packages (only the install script and the GitHub release exist).
-- Mojo versions other than 1.0.0, 1.1.0 and 1.2.0 in the pinned toolchain; Windows.
+- Mojo versions other than 1.0.0, 1.1.0, 1.2.0 and 1.3.0 in the pinned toolchain; Windows.
