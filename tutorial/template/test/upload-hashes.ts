@@ -7,7 +7,7 @@ import { templateDefinition } from '../src/definition';
 import { listLessons } from '../src/inputs';
 
 async function hashes(root: string): Promise<{ src: string; filesHash: string }[]> {
-  const t = templateDefinition({ repoRoot: root, lessons: listLessons(root), mopm: { version: '0.0.1', sha256: '0'.repeat(64) } });
+  const t = templateDefinition({ repoRoot: root, lessons: listLessons(root), image: { version: '0.0.1', digest: `sha256:${'0'.repeat(64)}` } });
   const json = JSON.parse(await Template.toJSON(t, true)) as { steps: { type: string; args: string[]; filesHash: string }[] };
   return json.steps.filter((s) => s.type === 'COPY').map((s) => ({ src: s.args[0], filesHash: s.filesHash }));
 }

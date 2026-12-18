@@ -1,16 +1,34 @@
 import { spawnSync } from 'child_process';
-import { readdirSync, rmSync, statSync } from 'fs';
+import { readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'fs';
 import { join } from 'path';
-import { describe as describeSteps, installCommand, steps, TELEMETRY_PROFILE, templateDefinition } from '../src/definition';
+import { Template } from 'e2b';
+import {
+  describe as describeSteps,
+  imageRef,
+  MOPM_CACHE,
+  SANDBOX_HOME,
+  SANDBOX_USER,
+  steps,
+  SYNC_DOWNLOADED,
+  syncCommand,
+  templateDefinition,
+} from '../src/definition';
 import { listLessons, readBase, releaseOf } from '../src/inputs';
-import { fixtureRepo, REPO_ROOT } from './fixture';
+import { fixtureRepo, REPO_ROOT, scratchDir } from './fixture';
 
-const SHA = '0123456789abcdef'.repeat(4);
+const DIGEST = `sha256:${'0123456789abcdef'.repeat(4)}`;
 
-/** The definition of a repository, as the command builds it with a release of its VERSION's base. */
+/** The sync step's command, written out: what the definition must run in each lesson. */
+const SYNC =
+  `out="$(mopm sync --locked --cache /home/user/.cache/mopm/pkgs)"; status=$?; printf '%s\\n' "$out"; ` +
+  `if [ "$status" -ne 0 ]; then exit "$status"; fi; ` +
+  `if ! printf '%s\\n' "$out" | while IFS= read -r line; do case "$line" in 'downloading '*) exit 1;; esac; done; then ` +
+  `echo 'mopm sync downloaded a file: this lesson needs something the image does not hold' >&2; exit 1; fi`;
+
+/** The definition of a repository, as the command builds it with the image of a release of its VERSION's base. */
 function definitionOf(root: string, patch: number) {
   const version = releaseOf(readBase(root), `${readBase(root)}.${patch}`);
-  return templateDefinition({ repoRoot: root, lessons: listLessons(root), mopm: { version, sha256: SHA } });
+  return templateDefinition({ repoRoot: root, lessons: listLessons(root), image: { version, digest: DIGEST } });
 }
 
 /** The lesson ids the definition copies to /home/user/lessons/<id>/. */
@@ -19,25 +37,45 @@ async function copiedLessons(root: string): Promise<string[]> {
   return all.filter((s) => s.type === 'COPY' && s.args[1].startsWith('/home/user/lessons/')).map((s) => s.args[1].split('/')[4]);
 }
 
-test('the whole definition, step by step', async () => {
+test('the whole definition, step by step: the release image pinned by digest, then each lesson', async () => {
   const repo = fixtureRepo('0.3', ['hello', 'structs-2']);
   expect(await steps(definitionOf(repo.root, 7))).toEqual({
-    fromImage: 'e2bdev/base',
+    fromImage: `ghcr.io/komira-ai/mopm:0.3.7@${DIGEST}`,
     steps: [
-      { type: 'RUN', args: [installCommand({ version: '0.3.7', sha256: SHA }), 'root'] },
-      { type: 'RUN', args: ["echo 'export MODULAR_TELEMETRY_ENABLED=false' > /etc/profile.d/mopm-tutorial.sh", 'root'] },
       { type: 'COPY', args: ['tutorial/lessons/hello/project', '/home/user/lessons/hello/', 'user', ''] },
       { type: 'RUN', args: ['chown user:user /home/user/lessons && chown -R user:user /home/user/lessons/hello', 'root'] },
       { type: 'WORKDIR', args: ['/home/user/lessons/hello'] },
-      { type: 'RUN', args: ['mopm sync --locked --cache /home/user/.cache/mopm/pkgs', 'user'] },
+      { type: 'RUN', args: [SYNC, 'user'] },
       { type: 'COPY', args: ['tutorial/lessons/structs-2/project', '/home/user/lessons/structs-2/', 'user', ''] },
       { type: 'RUN', args: ['chown user:user /home/user/lessons && chown -R user:user /home/user/lessons/structs-2', 'root'] },
       { type: 'WORKDIR', args: ['/home/user/lessons/structs-2'] },
-      { type: 'RUN', args: ['mopm sync --locked --cache /home/user/.cache/mopm/pkgs', 'user'] },
+      { type: 'RUN', args: [SYNC, 'user'] },
       { type: 'WORKDIR', args: ['/home/user'] },
       { type: 'USER', args: ['user'] },
     ],
   });
+});
+
+test('the image is public and pinned: no registry credentials, and the reference carries the tag and the index digest', async () => {
+  const repo = fixtureRepo('0.0', ['hello']);
+  const json = JSON.parse(await Template.toJSON(definitionOf(repo.root, 169), false)) as Record<string, unknown>;
+  expect(json.fromImage).toBe(`ghcr.io/komira-ai/mopm:0.0.169@${DIGEST}`);
+  expect('fromImageRegistry' in json).toBe(false);
+  expect('fromTemplate' in json).toBe(false);
+  expect(imageRef({ version: '1.2.3', digest: 'sha256:abc' })).toBe('ghcr.io/komira-ai/mopm:1.2.3@sha256:abc');
+});
+
+test('nothing is installed over the image: the only root step is the ownership of the lessons', async () => {
+  // mopm, the toolchain and the telemetry setting come from the image; a download, install or profile step here
+  // would be a second environment beside the one the release tested.
+  const repo = fixtureRepo('0.0', ['hello', 'loops']);
+  const { steps: all } = await steps(definitionOf(repo.root, 1));
+  const root = all.filter((s) => s.type === 'RUN' && s.args[1] === 'root').map((s) => s.args[0]);
+  expect(root).toEqual([
+    'chown user:user /home/user/lessons && chown -R user:user /home/user/lessons/hello',
+    'chown user:user /home/user/lessons && chown -R user:user /home/user/lessons/loops',
+  ]);
+  expect(all.filter((s) => s.type === 'RUN' && /curl|install|profile\.d|TELEMETRY/.test(s.args[0]))).toEqual([]);
 });
 
 test("each lesson's directory is the sandbox user's before mopm sync runs there as that user", async () => {
@@ -49,20 +87,110 @@ test("each lesson's directory is the sandbox user's before mopm sync runs there 
   for (const id of ['hello', 'loops']) {
     const copy = kinds.indexOf(`COPY tutorial/lessons/${id}/project /home/user/lessons/${id}/`);
     const own = kinds.indexOf(`RUN chown user:user /home/user/lessons && chown -R user:user /home/user/lessons/${id} root`);
-    const sync = kinds.findIndex((k, i) => i > copy && k === 'RUN mopm sync --locked --cache /home/user/.cache/mopm/pkgs user');
+    const workdir = kinds.indexOf(`WORKDIR /home/user/lessons/${id}`);
+    const sync = kinds.findIndex((k, i) => i > copy && k === `RUN ${SYNC} user`);
     expect(copy).toBeGreaterThanOrEqual(0);
-    expect([copy < own, own < sync]).toEqual([true, true]);
+    expect([copy < own, own < workdir, workdir < sync]).toEqual([true, true, true]);
   }
 });
 
-test("the toolchain's telemetry is off in every sandbox command, set once by root before any lesson", async () => {
-  // Offline, the toolchain waits about 20 s per run for its telemetry export; E2B runs commands as bash -l, so a
-  // login profile reaches them all, for the sandbox user and root.
-  const repo = fixtureRepo('0.0', ['hello', 'loops']);
-  const { steps: all } = await steps(definitionOf(repo.root, 1));
-  const profile = all.filter((s) => s.type === 'RUN' && s.args[0].includes(TELEMETRY_PROFILE));
-  expect(profile).toEqual([{ type: 'RUN', args: ["echo 'export MODULAR_TELEMETRY_ENABLED=false' > /etc/profile.d/mopm-tutorial.sh", 'root'] }]);
-  expect(all.indexOf(profile[0])).toBeLessThan(all.findIndex((s) => s.type === 'COPY'));
+test("the sync step: mopm sync --locked from the image's cache, its output printed, a failed sync or any download fails the step", () => {
+  expect(syncCommand()).toBe(SYNC);
+  expect(MOPM_CACHE).toBe('/home/user/.cache/mopm/pkgs');
+  // In order: the sync, its status kept at once, its output printed whatever the status (so a failed sync's
+  // `downloading` lines reach the build log), mopm's own status if it failed, then the download check.
+  expect(
+    syncCommand().startsWith(
+      `out="$(mopm sync --locked --cache ${MOPM_CACHE})"; status=$?; printf '%s\\n' "$out"; if [ "$status" -ne 0 ]; then exit "$status"; fi; `,
+    ),
+  ).toBe(true);
+  // The line mopm prints per downloaded file (src/cli/sync_cmd.zig), matched at the start of a line only, with the
+  // shell's own read and case: no tool besides sh and mopm.
+  expect(syncCommand()).toContain(`case "$line" in 'downloading '*) exit 1;; esac; done; then echo '${SYNC_DOWNLOADED}' >&2; exit 1; fi`);
+  expect(syncCommand()).not.toContain('grep');
+  expect(syncCommand().endsWith('fi')).toBe(true);
+  // The message is one single-quoted shell word: no quote in it can end the word early.
+  expect(SYNC_DOWNLOADED).not.toContain("'");
+});
+
+/** What the sync step did when run by `sh` with a fake `mopm` first on PATH. */
+interface SyncRun {
+  status: number | null;
+  stdout: string;
+  stderr: string;
+  /** The arguments the fake mopm was called with, one line. */
+  args: string;
+}
+
+/**
+ * Runs `syncCommand()` as E2B runs a RUN step, `sh -c <command>`, in a fresh scratch directory, with a fake `mopm`
+ * there first on PATH: it prints `out` on standard output and `err` on standard error, records its arguments, and
+ * exits `exit`. Nothing else is faked, and nothing outside the scratch directory is read or written.
+ */
+function runSync(out: string, err: string, exit: number): SyncRun {
+  const dir = scratchDir('sync');
+  const fake = ['#!/bin/sh', `printf '%s\\n' "$*" > '${dir}/args'`, 'printf \'%s\' "$FAKE_OUT"', 'printf \'%s\' "$FAKE_ERR" >&2', 'exit "$FAKE_EXIT"', ''];
+  writeFileSync(join(dir, 'mopm'), fake.join('\n'), { mode: 0o755 });
+  const r = spawnSync('/bin/sh', ['-c', syncCommand()], {
+    cwd: dir,
+    encoding: 'utf8',
+    env: { PATH: `${dir}:${process.env.PATH ?? ''}`, FAKE_OUT: out, FAKE_ERR: err, FAKE_EXIT: String(exit) },
+  });
+  return { status: r.status, stdout: r.stdout, stderr: r.stderr, args: readFileSync(join(dir, 'args'), 'utf8') };
+}
+
+describe('the sync step, run', () => {
+  test("a sync from the image's cache that downloads nothing: its output printed, status 0, mopm given --locked and the image's cache", () => {
+    expect(runSync('environment ready\n', '', 0)).toEqual({
+      status: 0,
+      stdout: 'environment ready\n',
+      stderr: '',
+      args: 'sync --locked --cache /home/user/.cache/mopm/pkgs\n',
+    });
+  });
+
+  test('a sync that downloads a file and succeeds fails the step with the message, after printing what mopm printed', () => {
+    const out = 'downloading mojo-1.3.0-0.conda (1024 bytes)\nenvironment ready\n';
+    expect(runSync(out, '', 0)).toEqual({
+      status: 1,
+      stdout: out,
+      stderr: `${SYNC_DOWNLOADED}\n`,
+      args: 'sync --locked --cache /home/user/.cache/mopm/pkgs\n',
+    });
+  });
+
+  test("a failed sync fails the step with mopm's own status, its output and error printed, and no download message", () => {
+    const out = 'downloading mojo-1.3.0-0.conda (1024 bytes)\n';
+    expect(runSync(out, 'mopm sync: HashMismatch\n', 3)).toMatchObject({ status: 3, stdout: out, stderr: 'mopm sync: HashMismatch\n' });
+  });
+
+  test('a failed sync that printed nothing still fails with its status', () => {
+    expect(runSync('', 'mopm sync: AccessDenied\n', 1)).toMatchObject({ status: 1, stdout: '\n', stderr: 'mopm sync: AccessDenied\n' });
+  });
+
+  test("only a line that starts with 'downloading ' counts as a download", () => {
+    const out = 'nothing downloading here\n  downloading indented\ndownloading-not-a-download\n';
+    expect(runSync(out, '', 0)).toMatchObject({ status: 0, stdout: out, stderr: '' });
+  });
+});
+
+test('the image the template starts from creates the sandbox user and home, syncs its toolchain as that user, and turns telemetry off', () => {
+  // packaging/image/Dockerfile: the user E2B keeps (it creates `user` only when the image has none), the cache the
+  // sync step reads (the build's `mopm sync --locked` runs as that user, so the toolchain is in its home), and the
+  // telemetry setting the template no longer writes itself.
+  const dockerfile = readFileSync(join(REPO_ROOT, 'packaging/image/Dockerfile'), 'utf8').split('\n');
+  expect(dockerfile).toContain(
+    `RUN useradd --create-home --home-dir ${SANDBOX_HOME} --uid 1000 --user-group --shell /bin/bash ${SANDBOX_USER}`,
+  );
+  const user = dockerfile.indexOf(`USER ${SANDBOX_USER}`);
+  const sync = dockerfile.findIndex((l) => l.includes('mopm sync --locked'));
+  expect([user >= 0, user < sync]).toEqual([true, true]);
+  expect(dockerfile).toContain(`WORKDIR ${SANDBOX_HOME}`);
+  expect(MOPM_CACHE).toBe(`${SANDBOX_HOME}/.cache/mopm/pkgs`);
+  expect(dockerfile).toContain('ENV MODULAR_TELEMETRY_ENABLED=false');
+  expect(dockerfile).toContain('COPY --chmod=0644 mopm.sh /etc/profile.d/mopm.sh');
+  const profile = readFileSync(join(REPO_ROOT, 'packaging/image/mopm.sh'), 'utf8').split('\n');
+  expect(profile).toContain('export MODULAR_TELEMETRY_ENABLED=false');
 });
 
 test('every lesson under tutorial/lessons is in the definition, a new one appears and a removed one goes', async () => {
@@ -74,48 +202,33 @@ test('every lesson under tutorial/lessons is in the definition, a new one appear
   expect(await copiedLessons(repo.root)).toEqual(['loops']);
 });
 
-test('the mopm version follows VERSION: a release of another base cannot be put in', async () => {
+test("the image's version follows VERSION: a release of another base cannot be put in", async () => {
   const repo = fixtureRepo('0.0', ['hello']);
-  const install = async () => (await steps(definitionOf(repo.root, 4))).steps[0].args[0];
-  expect(await install()).toBe(installCommand({ version: '0.0.4', sha256: SHA }));
+  const from = async () => (await steps(definitionOf(repo.root, 4))).fromImage;
+  expect(await from()).toBe(`ghcr.io/komira-ai/mopm:0.0.4@${DIGEST}`);
   repo.write('VERSION', '2.5\n');
-  expect(await install()).toBe(installCommand({ version: '2.5.4', sha256: SHA }));
+  expect(await from()).toBe(`ghcr.io/komira-ai/mopm:2.5.4@${DIGEST}`);
   expect(() => releaseOf(readBase(repo.root), '0.0.4')).toThrow('mopm 0.0.4 is not a release of 2.5, the base in VERSION');
 });
 
-test('the install step: the release file, checked against its sha256, its binary on PATH, the version checked', () => {
-  expect(installCommand({ version: '0.3.7', sha256: SHA }).split(' && ')).toEqual([
-    'mkdir -p /opt/mopm-install',
-    'curl -fsSL --retry 3 -o /opt/mopm-install/mopm-0.3.7-linux-x86_64.tar.gz https://github.com/komira-ai/mopm/releases/download/v0.3.7/mopm-0.3.7-linux-x86_64.tar.gz',
-    `echo "${SHA}  /opt/mopm-install/mopm-0.3.7-linux-x86_64.tar.gz" | sha256sum -c -`,
-    'tar -xzf /opt/mopm-install/mopm-0.3.7-linux-x86_64.tar.gz -C /opt/mopm-install',
-    'install -m 0755 /opt/mopm-install/mopm-0.3.7-linux-x86_64/mopm /usr/local/bin/mopm',
-    'rm -r /opt/mopm-install',
-    'test "$(mopm --version)" = "mopm 0.3.7"',
-  ]);
-});
-
-test('this repository: the definition copies exactly the lesson directories of tutorial/lessons, with mopm of VERSION', async () => {
+test('this repository: the definition copies exactly the lesson directories of tutorial/lessons, from the image of VERSION', async () => {
   const dirs = readdirSync(join(REPO_ROOT, 'tutorial/lessons'))
     .filter((d) => statSync(join(REPO_ROOT, 'tutorial/lessons', d)).isDirectory())
     .sort();
   expect(dirs.length).toBeGreaterThan(0);
   expect(await copiedLessons(REPO_ROOT)).toEqual(dirs);
   const base = readBase(REPO_ROOT);
-  const install = (await steps(definitionOf(REPO_ROOT, 1))).steps[0].args[0];
-  expect(install).toBe(installCommand({ version: `${base}.1`, sha256: SHA }));
+  expect((await steps(definitionOf(REPO_ROOT, 1))).fromImage).toBe(`ghcr.io/komira-ai/mopm:${base}.1@${DIGEST}`);
 });
 
 test('the dry run lines: E2B Dockerfile form with the owner of each COPY and the user of each RUN', async () => {
   const repo = fixtureRepo('0.0', ['hello']);
   expect(await describeSteps(definitionOf(repo.root, 2))).toEqual([
-    'FROM e2bdev/base',
-    `RUN ${installCommand({ version: '0.0.2', sha256: SHA })} (as root)`,
-    "RUN echo 'export MODULAR_TELEMETRY_ENABLED=false' > /etc/profile.d/mopm-tutorial.sh (as root)",
+    `FROM ghcr.io/komira-ai/mopm:0.0.2@${DIGEST}`,
     'COPY tutorial/lessons/hello/project /home/user/lessons/hello/ (owner user)',
     'RUN chown user:user /home/user/lessons && chown -R user:user /home/user/lessons/hello (as root)',
     'WORKDIR /home/user/lessons/hello',
-    'RUN mopm sync --locked --cache /home/user/.cache/mopm/pkgs (as user)',
+    `RUN ${SYNC} (as user)`,
     'WORKDIR /home/user',
     'USER user',
   ]);

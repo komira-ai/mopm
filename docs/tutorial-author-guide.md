@@ -518,17 +518,18 @@ At `expires_at` E2B ends the sandbox and everything in it. The page knows the ti
 The sandbox runs E2B's template for the tutorial, defined in this repository: `tutorial/template/src/definition.ts`,
 with E2B's `Template()` builder (E2B, "Template quickstart", <https://docs.e2b.dev/template/quickstart>). Its steps:
 
-1. E2B's base image (`e2bdev/base`, Debian).
-2. mopm, the release of the repository's `VERSION`, downloaded from GitHub, checked against its sha256 and installed
-   at `/usr/local/bin/mopm` (as root).
-3. `/etc/profile.d/mopm-tutorial.sh` (as root), which turns the Mojo toolchain's telemetry off
-   (`MODULAR_TELEMETRY_ENABLED=false`) for every command in the sandbox. With no internet the export can never be
-   sent, and with it on every `mopm run` waited about 20 s after its output.
-4. For each lesson under `tutorial/lessons/<id>/`: its `project/` copied to `/home/user/lessons/<id>/`, that directory
+1. mopm's container image of a release of the repository's `VERSION`, `ghcr.io/komira-ai/mopm:<version>`, pinned by
+   the digest of its image index. The release built it and tested it with no network against every lesson
+   (RELEASING.md, "The container image"). It holds mopm at `/usr/local/bin/mopm`, the toolchain of mopm's default
+   Mojo in `/home/user/.cache/mopm/pkgs`, the user `user`, and the Mojo toolchain's telemetry off
+   (`MODULAR_TELEMETRY_ENABLED=false`, also in `/etc/profile.d/mopm.sh`) for every command in the sandbox. With no
+   internet the export can never be sent, and with it on every `mopm run` waited about 20 s after its output.
+2. For each lesson under `tutorial/lessons/<id>/`: its `project/` copied to `/home/user/lessons/<id>/`, that directory
    and `/home/user/lessons` given to `user` (E2B's copy creates them as root), and `mopm sync --locked` run there as
-   `user`, which installs the lesson's pinned Mojo toolchain and packages. The sandbox has no internet, so everything
-   a run needs is installed here.
-5. `user` and `/home/user` as the sandbox's user and working directory.
+   `user`, which installs the lesson's pinned Mojo toolchain from the image. The sandbox has no internet, so
+   everything a run needs is installed here, and the build stops if a lesson's sync downloads anything: a lesson
+   uses the Mojo the image holds and no package the image lacks.
+3. `user` and `/home/user` as the sandbox's user and working directory.
 
 **Add a lesson**: a directory `tutorial/lessons/<id>/` with `lesson.md`, `lesson.json` and `project/`
 (`tutorial/README.md` says what each holds). `lesson.md` shows what each action prints in a block ```` ```output run ````
@@ -536,11 +537,13 @@ with E2B's `Template()` builder (E2B, "Template quickstart", <https://docs.e2b.d
 `//:tutorial_lessons` checks the lesson on every pull request, and `//:autolink` runs each action with the real Mojo
 after the merge and compares what it prints with that block.
 
-**Add a tool** (a program the lessons use): add a step to `templateDefinition` before the lessons, for example
-`.aptInstall(['ripgrep'])` for a Debian package, or `.runCmd('<command>', { user: 'root' })` for anything else (E2B's
-template SDK reference, <https://docs.e2b.dev/sdk-reference/js-sdk/v2.64.0/template>). Pin what you download, by version
-and sha256, as the mopm step does. `tutorial/template/test/definition.test.ts` lists the steps, so update it in the
-same pull request. A template build has its own limits: one hour per build and per command
+**Add a tool** (a program the lessons use): add it to the image, `packaging/image/Dockerfile`, so the release
+tests it with the lessons and the tutorial runs what was tested (RELEASING.md, "The container image"); the template
+picks it up with the next release. A tool only the template needs could be a step in `templateDefinition` before the
+lessons (`.aptInstall([...])` or `.runCmd('<command>', { user: 'root' })`; E2B's template SDK reference,
+<https://docs.e2b.dev/sdk-reference/js-sdk/v2.64.0/template>), pinned by version and sha256, but then the tutorial no
+longer runs the environment the release tested. `tutorial/template/test/definition.test.ts` lists the steps, so update
+it in the same pull request. A template build has its own limits: one hour per build and per command
 (<https://docs.e2b.dev/faq/build-limits>), and on the Hobby plan 10 GiB of free disk in the built sandbox, on top of
 the image (the same page). The Mojo toolchain the lessons pin (1.3.0) is about 144 MiB compressed, the sum of the sizes in
 `src/core/toolchain/mojo-1.3.0-linux-64.json` (design section 4).
@@ -553,9 +556,8 @@ tool lands.
 You can build the same definition into **your own** E2B account to try a change before it lands: the same command with
 your key, `--stage beta` and a name of your own (the stage only labels the build). The command prints the steps
 without `--build`, so run that first. Then start the preview with `--e2b-template <your template's name>`: E2B's SDK
-sends a template's name as its `templateID`, so the preview's create call accepts it. That E2B's build environment
-reaches GitHub to download mopm is **unverified** until the first build: E2B's pages do not say whether a build has the
-internet, and the template's install step needs it.
+sends a template's name as its `templateID`, so the preview's create call accepts it. The template downloads nothing
+itself: E2B pulls the image, and the lessons sync from it (`tutorial/template/README.md`, "The image on E2B").
 
 ## 6. What the token cannot do, and the limits that shape the page
 

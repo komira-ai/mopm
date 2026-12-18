@@ -14,9 +14,14 @@ export interface Repo {
   addLesson(id: string): void;
 }
 
-export function fixtureRepo(version: string, lessons: string[]): Repo {
+/** A fresh empty directory under the package's test scratch, named `<prefix>-XXXXXX`. */
+export function scratchDir(prefix: string): string {
   mkdirSync(SCRATCH, { recursive: true });
-  const root = mkdtempSync(join(SCRATCH, 'r-'));
+  return mkdtempSync(join(SCRATCH, `${prefix}-`));
+}
+
+export function fixtureRepo(version: string, lessons: string[]): Repo {
+  const root = scratchDir('r');
   const write = (path: string, text: string) => {
     mkdirSync(dirname(join(root, path)), { recursive: true });
     writeFileSync(join(root, path), text);

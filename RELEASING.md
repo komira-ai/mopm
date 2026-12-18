@@ -244,7 +244,8 @@ with it in komira-ai/homebrew-tap, the repository `brew tap komira-ai/tap` reads
 ## The container image (the `image` and `image-push` stages)
 
 `ghcr.io/komira-ai/mopm:<version>` is mopm with the default Mojo toolchain installed, for `linux/amd64` and `linux/arm64`, made for
-sandboxes that run with the network off (the interactive tutorial). `packaging/image/Dockerfile`:
+sandboxes that run with the network off (the interactive tutorial, whose E2B template starts from it, pinned by digest:
+`tutorial/template/README.md`). `packaging/image/Dockerfile`:
 
 - Debian 12 slim, pinned by digest (the Mojo toolchain is a glibc build), with `ca-certificates` for mopm's own downloads and `gcc`
   and `libc6-dev`, which `mojo build` (so `mopm build` and `mopm test`) links with; nothing else is installed;

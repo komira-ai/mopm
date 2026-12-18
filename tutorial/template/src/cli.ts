@@ -1,10 +1,11 @@
 // The held build command of the tutorial's template (README.md): `build.ts` forwards to `main` here.
 // It is an operator step, never run in CI: by default a dry run that prints the plan and makes no network call;
 // with --build it builds the template on E2B with the team key and prints the new template id.
+import { createHash } from 'crypto';
 import { join } from 'path';
 import { Template } from 'e2b';
 import type { BuildInfo, BuildOptions, LogEntry, TemplateBuilder } from 'e2b';
-import { describe, releaseAsset, releaseUrl, templateDefinition } from './definition';
+import { describe, IMAGE_NAME, IMAGE_REGISTRY, IMAGE_REPOSITORY, imageRef, templateDefinition } from './definition';
 import { listLessons, readBase, releaseOf } from './inputs';
 
 /** The stages, as service/infra/stacks/lib/config.ts names them. */
@@ -23,11 +24,11 @@ export interface Deps {
   env: Record<string, string | undefined>;
   out: (line: string) => void;
   err: (line: string) => void;
-  /** Called only with --build: the latest release (when no --mopm-version) and the release's SHA256SUMS. */
+  /** Called only with --build: the latest release (when no --mopm-version), then the image's index (`imageDigest`). */
   fetch: (
     url: string,
     init: { headers: Record<string, string> },
-  ) => Promise<{ ok: boolean; status: number; json(): Promise<unknown>; text(): Promise<string> }>;
+  ) => Promise<{ ok: boolean; status: number; json(): Promise<unknown>; arrayBuffer(): Promise<ArrayBuffer> }>;
   /** E2B's `Template.build`, called only with --build. */
   build: (t: TemplateBuilder, name: string, options: Omit<BuildOptions, 'alias'>) => Promise<BuildInfo>;
 }
@@ -76,23 +77,53 @@ export async function latestRelease(fetch: Deps['fetch']): Promise<string> {
   return tag;
 }
 
+/** Where the registry hands out an anonymous pull token for the image's repository (the image is public). */
+export const REGISTRY_TOKEN_URL = `https://${IMAGE_REGISTRY}/token?scope=repository:${IMAGE_NAME}:pull`;
+
+/** Where the registry answers the manifest a tag names. */
+export function manifestUrl(version: string): string {
+  return `https://${IMAGE_REGISTRY}/v2/${IMAGE_NAME}/manifests/${version}`;
+}
+
+/** The media type of the image index every release pushes under its version tag (tools/image_push.zig). */
+export const INDEX_MEDIA_TYPE = 'application/vnd.oci.image.index.v1+json';
+
+/** The platforms the index must hold: the release builds both, and E2B pulls the one of its own architecture. */
+export const IMAGE_PLATFORMS = ['linux/amd64', 'linux/arm64'];
+
+interface ImageIndex {
+  mediaType?: unknown;
+  manifests?: { platform?: { os?: unknown; architecture?: unknown } }[];
+}
+
 /**
- * The sha256 of the release's linux-x86_64 file, from the release's own SHA256SUMS (`<64 hex>  <file>` lines, as
- * install.sh reads them): exactly one well-formed entry for the file, or the build stops.
+ * The digest of the image index that `ghcr.io/komira-ai/mopm:<version>` names: an anonymous pull token, then the
+ * tag's manifest, asked for as an OCI index. The digest is the sha256 of the bytes the registry answered, computed
+ * here, so it is the content address E2B then pulls by. The answer must be an OCI index listing every platform of
+ * `IMAGE_PLATFORMS`, or the build stops. It is the digest the release's `image-push` job writes to its summary.
  */
-export async function releaseSha256(fetch: Deps['fetch'], version: string): Promise<string> {
-  const url = releaseUrl(version, 'SHA256SUMS');
-  const res = await fetch(url, { headers: {} });
-  if (!res.ok) throw new Error(`could not read ${url}: it answered ${res.status}`);
-  const asset = releaseAsset(version);
-  const entries = (await res.text())
-    .split('\n')
-    .map((line) => line.trim().split(/\s+/))
-    .filter((f) => f.length === 2 && f[1] === asset);
-  if (entries.length !== 1 || !/^[0-9a-f]{64}$/.test(entries[0][0])) {
-    throw new Error(`${url} does not list ${asset} exactly once with a sha256`);
+export async function imageDigest(fetch: Deps['fetch'], version: string): Promise<string> {
+  const tokenRes = await fetch(REGISTRY_TOKEN_URL, { headers: {} });
+  if (!tokenRes.ok) throw new Error(`could not get a pull token: ${REGISTRY_TOKEN_URL} answered ${tokenRes.status}`);
+  const token = ((await tokenRes.json()) as { token?: unknown } | null)?.token;
+  if (typeof token !== 'string' || token === '') throw new Error(`could not get a pull token: ${REGISTRY_TOKEN_URL} named no token`);
+  const image = `${IMAGE_REPOSITORY}:${version}`;
+  const url = manifestUrl(version);
+  const res = await fetch(url, { headers: { accept: INDEX_MEDIA_TYPE, authorization: `Bearer ${token}` } });
+  if (!res.ok) throw new Error(`could not read ${image}: ${url} answered ${res.status}`);
+  const bytes = Buffer.from(await res.arrayBuffer());
+  let index: ImageIndex | null;
+  try {
+    index = JSON.parse(bytes.toString('utf8')) as ImageIndex | null;
+  } catch {
+    throw new Error(`${image}: ${url} did not answer JSON`);
   }
-  return entries[0][0];
+  const manifests = index?.manifests;
+  const platforms = Array.isArray(manifests) ? manifests.map((m) => `${m?.platform?.os}/${m?.platform?.architecture}`) : [];
+  if (index?.mediaType !== INDEX_MEDIA_TYPE || !IMAGE_PLATFORMS.every((p) => platforms.includes(p))) {
+    throw new Error(`${image} is not an OCI image index of ${IMAGE_PLATFORMS.join(' and ')}`);
+  }
+  return `sha256:${createHash('sha256').update(bytes).digest('hex')}`;
 }
 
 /** Replaces every occurrence of the key in `text`, so no line this command prints can carry it. */
@@ -132,14 +163,15 @@ export async function main(argv: string[], deps: Deps): Promise<number> {
       version = `${base}.<latest>`;
       mopmNote = `the latest release, looked up when --build runs; it must be a release of ${base} (VERSION)`;
     }
-    const sha256 = args.build ? await releaseSha256(deps.fetch, version) : '<sha256 from SHA256SUMS>';
-    const shaNote = args.build ? `from ${releaseUrl(version, 'SHA256SUMS')}` : 'read from the release when --build runs';
-    const template = templateDefinition({ repoRoot: deps.repoRoot, lessons, mopm: { version, sha256 } });
+    const digest = args.build ? await imageDigest(deps.fetch, version) : '<index digest>';
+    const digestNote = args.build ? `the index ${manifestUrl(version)} answered` : 'read from the registry when --build runs';
+    const image = { version, digest };
+    const template = templateDefinition({ repoRoot: deps.repoRoot, lessons, image });
     deps.out(args.build ? 'building the template on E2B' : 'dry run: nothing is built and nothing is sent (add --build to build)');
     deps.out(`stage: ${args.stage}`);
     deps.out(`name: ${args.name}`);
     deps.out(`mopm: ${version} (${mopmNote})`);
-    deps.out(`sha256 of ${releaseAsset(version)}: ${sha256} (${shaNote})`);
+    deps.out(`image: ${imageRef(image)} (${digestNote})`);
     deps.out(`lessons: ${lessons.join(', ')}`);
     deps.out('steps:');
     for (const line of await describe(template)) deps.out(`  ${line}`);
