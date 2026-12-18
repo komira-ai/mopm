@@ -41,6 +41,19 @@ Releases carry GitHub build-provenance attestations: `gh attestation verify
 mopm-<version>-<target>.tar.gz --repo komira-ai/mopm` checks that a tarball was built by this
 repository's release workflow.
 
+Or run mopm in a container. Each release publishes `ghcr.io/komira-ai/mopm:<version>` (and `:latest`, the highest release): mopm
+with its default Mojo toolchain installed, for `linux/amd64` and `linux/arm64`, built from the release's verified Linux tarballs
+and tested with the network off. It runs as the user `user` in `/home/user`:
+
+```sh
+docker run --rm -it -v "$PWD:/home/user/app" -w /home/user/app ghcr.io/komira-ai/mopm:1.2.3 mopm --version
+```
+
+The same image is copied to Docker Hub as [`komira/mopm`](https://hub.docker.com/r/komira/mopm), with the same tags and the same
+digests, so `docker search mopm` and Docker Desktop find it. Prefer `ghcr.io/komira-ai/mopm`: Docker Hub limits anonymous pulls
+per IP address. To pin exactly one image, pull it by digest (`ghcr.io/komira-ai/mopm@sha256:<digest>`); a release's digest is the
+same on both registries.
+
 ## Goals
 
 1. **Coverage for any Mojo package.** `mopm cov` builds and tests a package and

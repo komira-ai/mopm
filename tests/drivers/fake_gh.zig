@@ -16,6 +16,7 @@
 //!   compare_tag_<commit>  <commit>...<sha> for another base than main (a release tag's commit);
 //!                  tag_compare_status is the answer when that file is missing (default ahead)
 //!   releases_page_<n>  page n of the release listing (JSON array; a missing page is [])
+//!   release_list   what `release list ... --json tagName` prints (default []), for image_push_test.zig
 //!   release_exists the release exists (`release view`, `releases/tags/`)   release_state "<draft> <prerelease>"
 //!   assets/        the release's files (a download copies them; create and upload add to them)
 //!   asset_list     the release's asset names, one per line (default: the file names in assets/)
@@ -241,6 +242,8 @@ pub fn main() !void {
             std.debug.print("fake gh: unexpected api call: {s}\n", .{line});
             std.process.exit(3);
         }
+    } else if (std.mem.eql(u8, args[0], "release") and std.mem.eql(u8, args[1], "list")) {
+        try w.print("{s}\n", .{std.mem.trim(u8, fileText(a, dir, "release_list") orelse "[]", " \n")});
     } else if (std.mem.eql(u8, args[0], "release") and std.mem.eql(u8, args[1], "view")) {
         if (fileText(a, dir, "release_error") != null) failWith("Server Error (HTTP 500)");
         if (fileText(a, dir, "release_exists") == null) failWith("release not found");

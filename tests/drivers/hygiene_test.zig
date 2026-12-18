@@ -814,6 +814,33 @@ test "release.yml: the signing key is read only in the apt-signing environment a
     try expectStructure("release.yml", try std.mem.concat(a, u8, &.{ release, "  publish:\n    environment: apt-signing\n    runs-on: ubuntu-24.04\n" }), &.{"job publish: must not use secrets or an environment"});
 }
 
+test "release.yml: the Docker Hub token is read once, by a job with no environment" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const release = header ++
+        \\on:
+        \\  push:
+        \\    branches: [main]
+        \\  workflow_dispatch:
+        \\jobs:
+        \\  image-push-dockerhub:
+        \\    runs-on: ubuntu-24.04
+        \\    steps:
+        \\      - env:
+        \\          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        \\        run: 'true'
+        \\
+    ;
+    try expectStructure("release.yml", release, &.{});
+    // Defect caught: a second reference to the token.
+    try expectStructure("release.yml", try std.mem.concat(a, u8, &.{ release, "      - env:\n          T: ${{ secrets.DOCKERHUB_TOKEN }}\n        run: 'true'\n" }), &.{"must not use secrets or an environment"});
+    // The token is an organization secret: the job that reads it declares no environment, and none is made for it.
+    const hub_head = "  image-push-dockerhub:\n";
+    try expectStructure("release.yml", try std.mem.replaceOwned(u8, a, release, hub_head, hub_head ++ "    environment: dockerhub\n"), &.{"job image-push-dockerhub: must not use secrets or an environment"});
+    try expectStructure("release.yml", try std.mem.replaceOwned(u8, a, release, hub_head, hub_head ++ "    environment: release\n"), &.{"job image-push-dockerhub: must not use secrets or an environment"});
+}
+
 test "kpin-update.yml: KPIN_SETS has a line for every pins.lock.bzl, and only for those" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();

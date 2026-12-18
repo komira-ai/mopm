@@ -1,17 +1,20 @@
-//! image_push: the push of the release's container image, the one command release.yml's `image-push` job runs, after the
-//! release is published.
+//! image_push: the push of the release's container image, the one command release.yml's `image-push` job (ghcr.io) and
+//! `image-push-dockerhub` job (the copy on Docker Hub) run, after the release is published.
 //!
 //!   image_push --version <v> --repository <host>/<path> --repo <owner>/<name> --username <user> --archive <tar> --archive <tar>
-//!              --work <dir> --summary <file> [--skopeo <path>] [--gh <path>]
+//!              --work <dir> --summary <file> [--auth ghcr | --auth docker-hub --same-as <host>/<path>] [--skopeo <path>] [--gh <path>]
 //!
 //! It reads the two image archives the `image` stage tested (artifacts image-amd64 and image-arm64) into one OCI layout under
 //! <work>/layout with the image index of both (tools/image_push/layout.zig), then pushes it (tools/image_push/push.zig): the
 //! version tag never with other bytes, the read back with no credential, `:latest` only for the highest release, and a token
-//! refusal tried again whole. The token is GH_TOKEN (the job's own), given to skopeo on standard input; skopeo keeps the
-//! sign-in in <work>/auth.json. The digests go to --summary ($GITHUB_STEP_SUMMARY) and to standard output. Exit 0 pushed (or
-//! held already), 1 refused, 2 usage.
+//! refusal tried again whole. The token is GH_TOKEN (the job's own) with --auth ghcr, the default, and DOCKERHUB_TOKEN (Docker
+//! Hub's organization access token) with --auth docker-hub, given to skopeo on standard input; skopeo keeps the sign-in in
+//! <work>/auth.json. A copy (--same-as) first reads the copied repository's version tag with no credential and refuses unless it
+//! is this image index. Without DOCKERHUB_TOKEN, --auth docker-hub prints a workflow notice, does nothing else and exits 0. The
+//! digests go to --summary ($GITHUB_STEP_SUMMARY) and to standard output. Exit 0 pushed (or held already, or the copy skipped),
+//! 1 refused, 2 usage.
 //!
-//! This file is the program: it runs the processes, waits, and reads GH_TOKEN. The command itself is tools/image_push/cmd.zig.
+//! This file is the program: it runs the processes, waits, and reads the token. The command itself is tools/image_push/cmd.zig.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -55,7 +58,7 @@ pub fn main() !void {
         std.debug.print(cmd.usage, .{});
         std.process.exit(2);
     };
-    const token = std.process.getEnvVarOwned(a, "GH_TOKEN") catch "";
+    const token = std.process.getEnvVarOwned(a, cli.auth.tokenEnv()) catch "";
     var nothing: u8 = 0;
     switch (try cmd.run(a, cli, token, .{ .ctx = &nothing, .runFn = RealExec.run }, .{ .ctx = &nothing, .waitFn = RealWait.wait })) {
         .ok => |text| try std.io.getStdOut().writeAll(text),
