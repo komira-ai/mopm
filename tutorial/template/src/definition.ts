@@ -69,7 +69,8 @@ export const SYNC_DOWNLOADED = 'mopm sync downloaded a file: this lesson needs s
  * The lesson's `mopm sync --locked`, from the image's cache. mopm prints `downloading <file> (<n> bytes)` on standard
  * output for every file it has to fetch (src/cli/sync_cmd.zig). The step prints what the sync printed, whether or not
  * it succeeded, then fails with mopm's own status if the sync failed, and with `SYNC_DOWNLOADED` if a line says it
- * downloaded a file: every file a lesson needs must already be in the image. POSIX shell.
+ * downloaded a file: every file a lesson needs must already be in the image. POSIX shell, and nothing but its
+ * builtins besides mopm (the line check is `read` and `case`, not grep), so the check cannot pass for want of a tool.
  */
 export function syncCommand(): string {
   return [
@@ -77,7 +78,7 @@ export function syncCommand(): string {
     'status=$?',
     `printf '%s\\n' "$out"`,
     'if [ "$status" -ne 0 ]; then exit "$status"; fi',
-    `if printf '%s\\n' "$out" | grep -q '^downloading '; then echo '${SYNC_DOWNLOADED}' >&2; exit 1; fi`,
+    `if ! printf '%s\\n' "$out" | while IFS= read -r line; do case "$line" in 'downloading '*) exit 1;; esac; done; then echo '${SYNC_DOWNLOADED}' >&2; exit 1; fi`,
   ].join('; ');
 }
 

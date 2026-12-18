@@ -1,5 +1,5 @@
 import { spawnSync } from 'child_process';
-import { readdirSync, readFileSync, rmSync, statSync } from 'fs';
+import { readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { Template } from 'e2b';
 import {
@@ -14,7 +14,7 @@ import {
   templateDefinition,
 } from '../src/definition';
 import { listLessons, readBase, releaseOf } from '../src/inputs';
-import { fixtureRepo, REPO_ROOT } from './fixture';
+import { fixtureRepo, REPO_ROOT, scratchDir } from './fixture';
 
 const DIGEST = `sha256:${'0123456789abcdef'.repeat(4)}`;
 
@@ -22,7 +22,7 @@ const DIGEST = `sha256:${'0123456789abcdef'.repeat(4)}`;
 const SYNC =
   `out="$(mopm sync --locked --cache /home/user/.cache/mopm/pkgs)"; status=$?; printf '%s\\n' "$out"; ` +
   `if [ "$status" -ne 0 ]; then exit "$status"; fi; ` +
-  `if printf '%s\\n' "$out" | grep -q '^downloading '; then ` +
+  `if ! printf '%s\\n' "$out" | while IFS= read -r line; do case "$line" in 'downloading '*) exit 1;; esac; done; then ` +
   `echo 'mopm sync downloaded a file: this lesson needs something the image does not hold' >&2; exit 1; fi`;
 
 /** The definition of a repository, as the command builds it with the image of a release of its VERSION's base. */
@@ -104,11 +104,74 @@ test("the sync step: mopm sync --locked from the image's cache, its output print
       `out="$(mopm sync --locked --cache ${MOPM_CACHE})"; status=$?; printf '%s\\n' "$out"; if [ "$status" -ne 0 ]; then exit "$status"; fi; `,
     ),
   ).toBe(true);
-  // The line mopm prints per downloaded file (src/cli/sync_cmd.zig), matched at the start of a line only.
-  expect(syncCommand()).toContain(`grep -q '^downloading '; then echo '${SYNC_DOWNLOADED}' >&2; exit 1; fi`);
+  // The line mopm prints per downloaded file (src/cli/sync_cmd.zig), matched at the start of a line only, with the
+  // shell's own read and case: no tool besides sh and mopm.
+  expect(syncCommand()).toContain(`case "$line" in 'downloading '*) exit 1;; esac; done; then echo '${SYNC_DOWNLOADED}' >&2; exit 1; fi`);
+  expect(syncCommand()).not.toContain('grep');
   expect(syncCommand().endsWith('fi')).toBe(true);
   // The message is one single-quoted shell word: no quote in it can end the word early.
   expect(SYNC_DOWNLOADED).not.toContain("'");
+});
+
+/** What the sync step did when run by `sh` with a fake `mopm` first on PATH. */
+interface SyncRun {
+  status: number | null;
+  stdout: string;
+  stderr: string;
+  /** The arguments the fake mopm was called with, one line. */
+  args: string;
+}
+
+/**
+ * Runs `syncCommand()` as E2B runs a RUN step, `sh -c <command>`, in a fresh scratch directory, with a fake `mopm`
+ * there first on PATH: it prints `out` on standard output and `err` on standard error, records its arguments, and
+ * exits `exit`. Nothing else is faked, and nothing outside the scratch directory is read or written.
+ */
+function runSync(out: string, err: string, exit: number): SyncRun {
+  const dir = scratchDir('sync');
+  const fake = ['#!/bin/sh', `printf '%s\\n' "$*" > '${dir}/args'`, 'printf \'%s\' "$FAKE_OUT"', 'printf \'%s\' "$FAKE_ERR" >&2', 'exit "$FAKE_EXIT"', ''];
+  writeFileSync(join(dir, 'mopm'), fake.join('\n'), { mode: 0o755 });
+  const r = spawnSync('/bin/sh', ['-c', syncCommand()], {
+    cwd: dir,
+    encoding: 'utf8',
+    env: { PATH: `${dir}:${process.env.PATH ?? ''}`, FAKE_OUT: out, FAKE_ERR: err, FAKE_EXIT: String(exit) },
+  });
+  return { status: r.status, stdout: r.stdout, stderr: r.stderr, args: readFileSync(join(dir, 'args'), 'utf8') };
+}
+
+describe('the sync step, run', () => {
+  test("a sync from the image's cache that downloads nothing: its output printed, status 0, mopm given --locked and the image's cache", () => {
+    expect(runSync('environment ready\n', '', 0)).toEqual({
+      status: 0,
+      stdout: 'environment ready\n',
+      stderr: '',
+      args: 'sync --locked --cache /home/user/.cache/mopm/pkgs\n',
+    });
+  });
+
+  test('a sync that downloads a file and succeeds fails the step with the message, after printing what mopm printed', () => {
+    const out = 'downloading mojo-1.3.0-0.conda (1024 bytes)\nenvironment ready\n';
+    expect(runSync(out, '', 0)).toEqual({
+      status: 1,
+      stdout: out,
+      stderr: `${SYNC_DOWNLOADED}\n`,
+      args: 'sync --locked --cache /home/user/.cache/mopm/pkgs\n',
+    });
+  });
+
+  test("a failed sync fails the step with mopm's own status, its output and error printed, and no download message", () => {
+    const out = 'downloading mojo-1.3.0-0.conda (1024 bytes)\n';
+    expect(runSync(out, 'mopm sync: HashMismatch\n', 3)).toMatchObject({ status: 3, stdout: out, stderr: 'mopm sync: HashMismatch\n' });
+  });
+
+  test('a failed sync that printed nothing still fails with its status', () => {
+    expect(runSync('', 'mopm sync: AccessDenied\n', 1)).toMatchObject({ status: 1, stdout: '\n', stderr: 'mopm sync: AccessDenied\n' });
+  });
+
+  test("only a line that starts with 'downloading ' counts as a download", () => {
+    const out = 'nothing downloading here\n  downloading indented\ndownloading-not-a-download\n';
+    expect(runSync(out, '', 0)).toMatchObject({ status: 0, stdout: out, stderr: '' });
+  });
 });
 
 test('the image the template starts from creates the sandbox user and home, syncs its toolchain as that user, and turns telemetry off', () => {
