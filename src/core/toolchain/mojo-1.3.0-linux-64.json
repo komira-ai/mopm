@@ -201,44 +201,44 @@
     {
       "name": "keyutils",
       "version": "1.6.3",
-      "build": "h7cc23a3_1",
+      "build": "hebe6cf0_2",
       "build_number": 0,
       "subdir": "linux-64",
       "channel": "conda-forge",
-      "path": "linux-64/keyutils-1.6.3-h7cc23a3_1.conda",
-      "sha256": "dd053c96dcb0dcfd59422aefea9d2fe937a190167f34fba7893ec1e10a7e8963",
-      "md5": "ba55d1b89fd7775e67de8291029b4059",
-      "size": 135295,
+      "path": "linux-64/keyutils-1.6.3-hebe6cf0_2.conda",
+      "sha256": "924dd82710e33c07decb8e767a6ff6c2aaad812c350c8b933def7d90dc5d3e36",
+      "md5": "b2a084770f7173be21349e862c6d7cbe",
+      "size": 144202,
       "depends": [
-        "__glibc >=2.17,<3.0.a0",
-        "libgcc >=15"
+        "libgcc >=15",
+        "__glibc >=2.17,<3.0.a0"
       ],
       "constrains": [],
       "license": "LGPL-2.1-or-later",
-      "timestamp": 1786739238128
+      "timestamp": 1797774150347
     },
     {
       "name": "krb5",
-      "version": "1.22.3",
-      "build": "hcdfc7bb_1",
+      "version": "1.22.5",
+      "build": "h60a1d8a_1",
       "build_number": 0,
       "subdir": "linux-64",
       "channel": "conda-forge",
-      "path": "linux-64/krb5-1.22.3-hcdfc7bb_1.conda",
-      "sha256": "371de7877c5bd7298e7aa4c541b8d401166e142de7c21baef8b631e1c53647b5",
-      "md5": "1c60d3c1eda82d42db9b68ea6225b1e0",
-      "size": 1397282,
+      "path": "linux-64/krb5-1.22.5-h60a1d8a_1.conda",
+      "sha256": "88d3bdc12db7b95dfd5eff2cbe100b46e570633c222b6223e377320c62422a6d",
+      "md5": "bade7b1a7f7c413ecae2af655216eb63",
+      "size": 1528505,
       "depends": [
+        "libstdcxx >=15",
+        "libgcc >=15",
         "__glibc >=2.17,<3.0.a0",
         "keyutils >=1.6.3,<2.0a0",
         "libedit >=3.1.20260512,<3.2.0a0",
-        "libgcc >=15",
-        "libstdcxx >=15",
         "openssl >=3.5.10,<4.0a0"
       ],
       "constrains": [],
       "license": "MIT",
-      "timestamp": 1796349453632
+      "timestamp": 1797807757536
     },
     {
       "name": "lazy-importer",
@@ -523,22 +523,22 @@
     },
     {
       "name": "libxcrypt",
-      "version": "4.4.38",
-      "build": "h280c20c_0",
+      "version": "4.5.2",
+      "build": "hebe6cf0_0",
       "build_number": 0,
       "subdir": "linux-64",
       "channel": "conda-forge",
-      "path": "linux-64/libxcrypt-4.4.38-h280c20c_0.conda",
-      "sha256": "f7e9292dd219a6435bbb1223da9586c3e70d66d169c5a92f08db3f2127df04e9",
-      "md5": "f7a7ff5a6ab331e037abd34f379a631d",
-      "size": 101957,
+      "path": "linux-64/libxcrypt-4.5.2-hebe6cf0_0.conda",
+      "sha256": "2f4cd67c89df1bb793a8c93a295426bffd105fe1381332dbf125b90a6ac2e107",
+      "md5": "28965ccfccafbcd30cd0f61ee99ea53d",
+      "size": 123006,
       "depends": [
-        "libgcc >=14",
+        "libgcc >=15",
         "__glibc >=2.17,<3.0.a0"
       ],
       "constrains": [],
       "license": "LGPL-2.1-or-later",
-      "timestamp": 1785887123445
+      "timestamp": 1797807255949
     },
     {
       "name": "libzlib",
@@ -739,22 +739,22 @@
     },
     {
       "name": "platformdirs",
-      "version": "4.15.1",
+      "version": "4.16.0",
       "build": "pyh5ded981_0",
       "build_number": 0,
       "subdir": "noarch",
       "channel": "conda-forge",
-      "path": "noarch/platformdirs-4.15.1-pyh5ded981_0.conda",
-      "sha256": "e586aad7f738ee3af0873e75fed4cb45a17081adbfcfea5b72bc7c2e8e7df480",
-      "md5": "7855798c154982be6cba74d2e50994cf",
-      "size": 96663,
+      "path": "noarch/platformdirs-4.16.0-pyh5ded981_0.conda",
+      "sha256": "d878900739cac3dcd1a25ba0b73306fcc9c0db5d7961edbe8be4f3f6e56fac95",
+      "md5": "761148d493b6e542b5ec90de345dcc3c",
+      "size": 96715,
       "depends": [
         "python >=3.11",
         "python"
       ],
       "constrains": [],
       "license": "MIT",
-      "timestamp": 1797372287052
+      "timestamp": 1797602910285
     },
     {
       "name": "python",
