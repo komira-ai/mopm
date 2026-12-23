@@ -3,8 +3,8 @@
 
 SCHEMA = 1
 NODE = "24.21.0"
-PACKAGE_JSON_SHA256 = "9a5e0fe348cdd67f9d16f50f882fd57b58064dd4838880589961e82c3996bd1b"
-PACKAGE_LOCK_SHA256 = "bbc6e36bc9fbd3436fd89e2a1f243119149ac395ebe12ad737cbb90b22692f00"
+PACKAGE_JSON_SHA256 = "7efe669bddc4977d3b52a89d1cec9c01277b63be59409812a164870306183d10"
+PACKAGE_LOCK_SHA256 = "0a292a6f8e0321bd82a2d820066ec0e9803e71eed523ec5938e9896fb89ab0ed"
 
 PACKAGE = {
     "name": "mopm-tutorial-template",
@@ -334,21 +334,13 @@ NPM = {
         "sha256": "9d143b2941a86f3ca20fbb1d6613c39fb743b7e45ce1008f22f75749ca18a4f0",
         "size": 31413,
     },
-    "@e2b/dockerfile-utils@0.1.2": {
+    "@e2b/dockerfile-utils@0.1.3": {
         "name": "@e2b/dockerfile-utils",
-        "version": "0.1.2",
-        "url": "https://registry.npmjs.org/@e2b/dockerfile-utils/-/dockerfile-utils-0.1.2.tgz",
-        "sri512": "sha512-05xv2gW5JRlHe/AJK6bpO7ux/+1CQDKT27icQWeH1caqq7YySfQ7NwuN4WHRe5rM2jCJH79fML0JWXTkbn4d6A==",
-        "sha256": "8e8bfce832656900f03751b50cd98d10702fbf71fff499fa366a5e5b99ec8ac7",
-        "size": 64057,
-    },
-    "@isaacs/fs-minipass@4.0.1": {
-        "name": "@isaacs/fs-minipass",
-        "version": "4.0.1",
-        "url": "https://registry.npmjs.org/@isaacs/fs-minipass/-/fs-minipass-4.0.1.tgz",
-        "sri512": "sha512-wgm9Ehl2jpeqP3zw/7mo3kRHFp5MEDhqAdwy1fTGkHAwnkGOVsgpvQhL8B5n1qlb01jV3n/bI0ZfZp5lWA1k4w==",
-        "sha256": "7ac286e3cccc1ea8980e79e2039def6bb97d3182e17951cd9094f0400ed98236",
-        "size": 12383,
+        "version": "0.1.3",
+        "url": "https://registry.npmjs.org/@e2b/dockerfile-utils/-/dockerfile-utils-0.1.3.tgz",
+        "sri512": "sha512-OzhVg7KXbNLyt6mx/bcsnJwhhKCBM0G9TCFe4Wwu/O9dBzMnSIQCK/4WJbO//xEFAGXadJGVpME5m9ZQ5DNd5A==",
+        "sha256": "2ec7237ecc6cd090ec4bb88943ebd0d232b7049eea0c3d9ca8cf99a2d2fb6d12",
+        "size": 65227,
     },
     "@isaacs/nonrecursive-glob-match@1.1.0": {
         "name": "@isaacs/nonrecursive-glob-match",
@@ -838,13 +830,13 @@ NPM = {
         "sha256": "ebb87e60228c95fbac20668052d13ab3bd17c12c76f80d59b720ef1aa871af97",
         "size": 11525,
     },
-    "brace-expansion@5.0.13": {
+    "brace-expansion@5.1.5": {
         "name": "brace-expansion",
-        "version": "5.0.13",
-        "url": "https://registry.npmjs.org/brace-expansion/-/brace-expansion-5.0.13.tgz",
-        "sri512": "sha512-Vh3dmFbc4wZeox7M9I/0L9GfFd83Su4+yCck/OF9Gi/P/dAHn0RT7X4K9R7gMNMhDck3DvhR6QXsnQdjjgwNvQ==",
-        "sha256": "015c8761629e59fc31f3a6e472a940f6d759fc8227e67882c399dfb9a703ae6e",
-        "size": 32333,
+        "version": "5.1.5",
+        "url": "https://registry.npmjs.org/brace-expansion/-/brace-expansion-5.1.5.tgz",
+        "sri512": "sha512-+yXzsV+RwvCAGqV8W0WILg2cuoFtwpbbgup8JMlffopXf4sr/IJIewUK3tzaoO7oapMGKT4OEBFOh6bvxIy3rA==",
+        "sha256": "98db3775bae5c97e06e2cbfd62495fcfa207ae56b57f67980e2227132ab8efb9",
+        "size": 41007,
     },
     "braces@3.0.3": {
         "name": "braces",
@@ -942,14 +934,6 @@ NPM = {
         "sha256": "366fc94c4f6087985192b94fc7134601ddfc08ab5b7066c992c34956aa21ede1",
         "size": 2476,
     },
-    "chownr@3.0.0": {
-        "name": "chownr",
-        "version": "3.0.0",
-        "url": "https://registry.npmjs.org/chownr/-/chownr-3.0.0.tgz",
-        "sri512": "sha512-+IxzY9BZOQd/XuYPRmrvEVjF/nqj5kgT4kEq7VofrDoM1MxoRjEWkrCC3EtLi59TVawxTAn+orJwFQcrqEN1+g==",
-        "sha256": "4c24f5daa630142252da89de655f7df090ea479450a8825897751d78321b1360",
-        "size": 4405,
-    },
     "ci-info@3.9.0": {
         "name": "ci-info",
         "version": "3.9.0",
@@ -1005,14 +989,6 @@ NPM = {
         "sri512": "sha512-dOy+3AuW3a2wNbZHIuMZpTcgjGuLU/uBL/ubcZF9OXbDo8ff4O8yVp5Bf0efS8uEoYo5q4Fx7dY9OgQGXgAsQA==",
         "sha256": "507b7c4461e8eb941355af9a59e9a7e02cd0e7c6176b48d1809766344f3f1708",
         "size": 2868,
-    },
-    "compare-versions@6.1.1": {
-        "name": "compare-versions",
-        "version": "6.1.1",
-        "url": "https://registry.npmjs.org/compare-versions/-/compare-versions-6.1.1.tgz",
-        "sri512": "sha512-4hm4VPpIecmlg59CHXnRDnqGplJFrbLG4aFEl5vl6cK1u76ws3LLvX7ikFnTDl5vo39sjWD6AaDPYodJp/NNHg==",
-        "sha256": "0684b34270378cae9de9573fcd0e0677ede9c50ca09a66f095d002987df191db",
-        "size": 11531,
     },
     "concat-map@0.0.1": {
         "name": "concat-map",
@@ -1102,13 +1078,13 @@ NPM = {
         "sha256": "c65d9555d358e7f589926d72a85fe3c717d1c584bec31ac533fffb0b35a66579",
         "size": 98055,
     },
-    "e2b@2.64.0": {
+    "e2b@2.68.0": {
         "name": "e2b",
-        "version": "2.64.0",
-        "url": "https://registry.npmjs.org/e2b/-/e2b-2.64.0.tgz",
-        "sri512": "sha512-ywiGIEEXE9GsyQazWNORpMif1RMx1zIjjFJec4I5a8+G0HbFBn6ZpSypafwSxzjYl9ZZJ/p+sQMYQUUYnLi0ZA==",
-        "sha256": "4e93db1592362ea6613b4563fe161fc1cee14b8efa28c23e278614cb288d1baf",
-        "size": 688333,
+        "version": "2.68.0",
+        "url": "https://registry.npmjs.org/e2b/-/e2b-2.68.0.tgz",
+        "sri512": "sha512-OQQCmsS2M+MdgUwnnxyZGz3DNg1kng4o2g0eA+bcZb1LANDMRXOX+nFW8dxxaiHHdhX7sTwuj1sb0v3mpTSwyg==",
+        "sha256": "5981e353b33de36bf381d19dad0ef15c81d582d6b35a540e023f59b5d77d03fe",
+        "size": 749428,
     },
     "electron-to-chromium@1.5.492": {
         "name": "electron-to-chromium",
@@ -1287,13 +1263,13 @@ NPM = {
         "sha256": "932b374872f6626198963d6fba7f93164bd6b4f12aad4ebcd16b49717be51622",
         "size": 4273,
     },
-    "glob@14.0.6": {
+    "glob@14.0.9": {
         "name": "glob",
-        "version": "14.0.6",
-        "url": "https://registry.npmjs.org/glob/-/glob-14.0.6.tgz",
-        "sri512": "sha512-OwXjVP2svY5EyLY75Vek96C8qK43gqrt4xsZ+qSILdnaEiJPXkd62mcfUSNx/TQErQRdu5uM5kF67sfONragKw==",
-        "sha256": "25783530017d408140b709492053f419379b272ecd6ec36b09e23b65bc2e7467",
-        "size": 445513,
+        "version": "14.0.9",
+        "url": "https://registry.npmjs.org/glob/-/glob-14.0.9.tgz",
+        "sri512": "sha512-b/6Wnp44YaDWEjgsUduPeOq2X/1/ZvhRpSOwKI5+QpCtLKGpCydMXuQDcmiqFOVosTOoI+g7vXwZrmpz9bU9Lw==",
+        "sha256": "2496cc925f2b0e50b74b565ba97add36146ee3cf995c3e602f2a9e5a4333c0ba",
+        "size": 459058,
     },
     "glob@7.2.3": {
         "name": "glob",
@@ -1775,13 +1751,13 @@ NPM = {
         "sha256": "bb02b8b3d4372deaaae17caaa0acc5659cb93449c71a067666bf8c6ffa84b6c1",
         "size": 6117,
     },
-    "lru-cache@11.5.3": {
+    "lru-cache@11.6.0": {
         "name": "lru-cache",
-        "version": "11.5.3",
-        "url": "https://registry.npmjs.org/lru-cache/-/lru-cache-11.5.3.tgz",
-        "sri512": "sha512-U4N8FgzmWxc8k1VH8Kr6lQg18U7Fjvby6wXHVRX/ZZ7IwWbRMgrRbP0Wrb5q5NVinryp4SQampHKdvtecItxUg==",
-        "sha256": "d18739bbd7d0091d30d2cca58e120c8b70ac09a5a21aa4b2b3e9afb2dc4084d8",
-        "size": 697866,
+        "version": "11.6.0",
+        "url": "https://registry.npmjs.org/lru-cache/-/lru-cache-11.6.0.tgz",
+        "sri512": "sha512-YkzBl7mf6lJnQyG73hQg/cP4ScPVne3glI5MWlBRdHawpugolNHSQE6hQQ98JhSLldiMpC0JC38DUgZsKqXrDQ==",
+        "sha256": "82d0c4c7ea2b6d4462e257e3c732828fa9616ad965a81fdbd0fb8f1d4280d34d",
+        "size": 829195,
     },
     "lru-cache@5.1.1": {
         "name": "lru-cache",
@@ -1839,13 +1815,13 @@ NPM = {
         "sha256": "ea705c261486c4ef2a8c936b159c86ad1d7451d7afc7b7f97cc2d1805c0466bf",
         "size": 2119,
     },
-    "minimatch@11.0.9": {
+    "minimatch@11.0.13": {
         "name": "minimatch",
-        "version": "11.0.9",
-        "url": "https://registry.npmjs.org/minimatch/-/minimatch-11.0.9.tgz",
-        "sri512": "sha512-KCFkfyjqerNlSstjlhIGNXIKZGA/6O4V4RlhZ+Dsr621SPPw0mzlypE9D9ZOoPiVefHID+j7/XuMMlqfD/F60Q==",
-        "sha256": "fc8a4ba8a9ad37a4c8163fc170336bb22514597d247663d148d5435dda60c661",
-        "size": 123285,
+        "version": "11.0.13",
+        "url": "https://registry.npmjs.org/minimatch/-/minimatch-11.0.13.tgz",
+        "sri512": "sha512-TWcAlkmh2ownNpGJH476QHAIPg4OOf/tp1RsGS6xsvdc9xmrhRvImOZamqTrcW6z22e/DAuMnGwGPS0loIE88w==",
+        "sha256": "6c24296e1466adafd2c788925673b5f87e2b18b54483a6af2331a0dd031cf942",
+        "size": 126518,
     },
     "minimatch@3.1.5": {
         "name": "minimatch",
@@ -1870,14 +1846,6 @@ NPM = {
         "sri512": "sha512-tEBHqDnIoM/1rXME1zgka9g6Q2lcoCkxHLuc7ODJ5BxbP5d4c2Z5cGgtXAku59200Cx7diuHTOYfSBD8n6mm8A==",
         "sha256": "52ac61be743755e3fdc98e560086d0d4a1e2c7fd3643387792db38e322d27d12",
         "size": 83605,
-    },
-    "minizlib@3.1.0": {
-        "name": "minizlib",
-        "version": "3.1.0",
-        "url": "https://registry.npmjs.org/minizlib/-/minizlib-3.1.0.tgz",
-        "sri512": "sha512-KZxYo1BUkWD2TVFLr0MQoM8vUUigWD3LlD83a/75BqC+4qE0Hb1Vo5v1FgcfaNXvfXzr+5EhQ6ing/CaBijTlw==",
-        "sha256": "99bf2e29618172dd71f0654737490c68f71bc7e2379d473e38f9fef2dbece2e3",
-        "size": 18461,
     },
     "ms@2.1.3": {
         "name": "ms",
@@ -1951,22 +1919,6 @@ NPM = {
         "sha256": "f059b2ea801cb7b253c4613f43d96cd56ae8dda56faa0999539aa1795725aacd",
         "size": 2741,
     },
-    "openapi-fetch@0.17.0": {
-        "name": "openapi-fetch",
-        "version": "0.17.0",
-        "url": "https://registry.npmjs.org/openapi-fetch/-/openapi-fetch-0.17.0.tgz",
-        "sri512": "sha512-PsbZR1wAPcG91eEthKhN+Zn92FMHxv+/faECIwjXdxfTODGSGegYv0sc1Olz+HYPvKOuoXfp+0pA2XVt2cI0Ig==",
-        "sha256": "5d39dd70b545f28dbcb77e14309f57ae9e2ae0b021eb7972f09af5d78425b1af",
-        "size": 49035,
-    },
-    "openapi-typescript-helpers@0.1.0": {
-        "name": "openapi-typescript-helpers",
-        "version": "0.1.0",
-        "url": "https://registry.npmjs.org/openapi-typescript-helpers/-/openapi-typescript-helpers-0.1.0.tgz",
-        "sri512": "sha512-OKTGPthhivLw/fHz6c3OPtg72vi86qaMlqbJuVJ23qOvQ+53uw1n7HdmkJFibloF7QEjDrDkzJiOJuockM/ljw==",
-        "sha256": "3d8d5a86641dc3bedebdf0b366f25cbb0eec8fbf1256e4d8191f247b024a6775",
-        "size": 4911,
-    },
     "p-limit@2.3.0": {
         "name": "p-limit",
         "version": "2.3.0",
@@ -2039,13 +1991,13 @@ NPM = {
         "sha256": "a07a198ca727816296616928237bfab6571f211750d798030b3b7a3f4a5473a3",
         "size": 2067,
     },
-    "path-scurry@3.0.0": {
+    "path-scurry@3.0.3": {
         "name": "path-scurry",
-        "version": "3.0.0",
-        "url": "https://registry.npmjs.org/path-scurry/-/path-scurry-3.0.0.tgz",
-        "sri512": "sha512-1pTbQqH1wIwMi/eleQ5leFTTCkzFsPcgXNjwOA8YGGW/W4/kHT3dssE7Z6NH+zuqNLOzOB0uaD61yl7cAcVhgg==",
-        "sha256": "28d5862f70595973f00d63bb219083d6ed7a28488685a73a1c3340ba55688675",
-        "size": 103785,
+        "version": "3.0.3",
+        "url": "https://registry.npmjs.org/path-scurry/-/path-scurry-3.0.3.tgz",
+        "sri512": "sha512-Ie3c3F+7WJOUCr0r8V8uEunY5Sj4PGFDoBZvFw7JmHJs/+H5GZK+GsIM8tHMcZy7c27Zj+U1NOcVzqlC7tBJpg==",
+        "sha256": "04c716229f6826ef24c96592d30a2433f0956bb8df9575ea06b3c8a3c5404157",
+        "size": 106766,
     },
     "picocolors@1.1.1": {
         "name": "picocolors",
@@ -2319,13 +2271,13 @@ NPM = {
         "sha256": "97da1160af5344534182e72502978374d20875d32c6071cd2dae997be604f7f9",
         "size": 3810,
     },
-    "tar@7.5.23": {
+    "tar@8.1.9": {
         "name": "tar",
-        "version": "7.5.23",
-        "url": "https://registry.npmjs.org/tar/-/tar-7.5.23.tgz",
-        "sri512": "sha512-lkukzdoGngZHJZXxW4S/E4Fp9ghTDlyZXrQGRNoJ/LXvDKcXUTq2sg5yQe74po7Voea6n/IN09+wE/QvJMiifA==",
-        "sha256": "0fa9bdbc6ad7dfbc1814e3dbe6166e1c5140e49646a7f91f3b5fcf0a9bb2db01",
-        "size": 472096,
+        "version": "8.1.9",
+        "url": "https://registry.npmjs.org/tar/-/tar-8.1.9.tgz",
+        "sri512": "sha512-Plyss5boVYRxjz6MJKWsEvXdCsIHqIheY/E/ZqbNIbsPhh0IBIvfumnSHzjeZT3tNV3k5+37+YR5sGoFi9ZIBg==",
+        "sha256": "05ebae98f888f03a43bb1e1a15725e5a7f2866152dc4daddc9978aacc1cb6e1e",
+        "size": 763036,
     },
     "test-exclude@6.0.0": {
         "name": "test-exclude",
@@ -2415,13 +2367,13 @@ NPM = {
         "sha256": "cfa1a9a5e18988850e548f4f6b629c58da32dc32bebb116e58ea301e516fd16d",
         "size": 21020,
     },
-    "undici@8.13.0": {
+    "undici@8.14.1": {
         "name": "undici",
-        "version": "8.13.0",
-        "url": "https://registry.npmjs.org/undici/-/undici-8.13.0.tgz",
-        "sri512": "sha512-mxbeyRlRhHUTWE1zf/FwDOXTKMhE1vMQRz/o2oOir/5fIWsB79TeZrByMkj019EdDuxPg03jprCjFLxLkmxTCQ==",
-        "sha256": "38a538f085c41aeaa7355b3bd4da049ba3f5e337a4da0912b0066436eb965719",
-        "size": 552837,
+        "version": "8.14.1",
+        "url": "https://registry.npmjs.org/undici/-/undici-8.14.1.tgz",
+        "sri512": "sha512-mZ8eZekRw1Cv94xAigmXNwZJqvLz8VSt4w61TYkf61twqjTMog818vNzOIbnnuUeyWE5VrKQHG3607WVwRHEGQ==",
+        "sha256": "9819815615cee4bb63cdab40ae6cc46b5956970c001ba6b27670338de42c1979",
+        "size": 563578,
     },
     "update-browserslist-db@1.4.0": {
         "name": "update-browserslist-db",
@@ -2510,14 +2462,6 @@ NPM = {
         "sri512": "sha512-a4UGQaWPH59mOXUYnAG2ewncQS4i4F43Tv3JoAM+s2VDAmS9NsK8GpDMLrCHPksFT7h3K6TOoUNn2pb7RoXx4g==",
         "sha256": "50f14ae6cfe8360cb2259ba3e93305e069036f13251d69d3cbee9e1d4775ca04",
         "size": 4496,
-    },
-    "yallist@5.0.0": {
-        "name": "yallist",
-        "version": "5.0.0",
-        "url": "https://registry.npmjs.org/yallist/-/yallist-5.0.0.tgz",
-        "sri512": "sha512-YgvUTfwqyc7UXVMrB+SImsVYSmTS8X/tSrtdNZMImM+n7+QTriRXyXim0mBrTXNeqzVF0KWGgHPeiyViFFrNDw==",
-        "sha256": "7c9d43dbab7cab3b3133b0e6a5af14014482285316b39ec9f508efadd9ebce95",
-        "size": 9821,
     },
     "yargs-parser@21.1.1": {
         "name": "yargs-parser",
