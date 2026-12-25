@@ -244,8 +244,8 @@ const farm_macos_call = "./.github/workflows/" ++ farm_macos_file;
 const function_zips_file = "function-zips.yml";
 /// release.yml publishes a release with build-provenance attestations, so its publish job holds an
 /// id-token grant (the attestation is signed with the job's OIDC token; no cloud access). Allowed only
-/// when the triggers are a push to main and a manual run, with no secret but the release bot's key, the
-/// archive signing key (the apt-index jobs) and Docker Hub's token (image-push-dockerhub), no environment but `release` (on exactly the jobs that read RELEASE_BOT_*),
+/// when the triggers are a push to main and a manual run, with no secret but the release bot's key and the
+/// archive signing key (the apt-index jobs), no environment but `release` (on exactly the jobs that read RELEASE_BOT_*),
 /// `apt-signing` (APT_GPG_*) and `apt-publish` (APT_PUBLISH_*), and no id-token on a job that calls another workflow but farm-macos.yml.
 const release_file = "release.yml";
 /// The environment that holds the release bot's key, restricted to main.
@@ -641,14 +641,12 @@ const AllowedSecret = struct { ref: []const u8, times: usize };
 /// bot's GitHub App to actions/create-github-app-token. The apt-index jobs (three attempts, release_lint.zig holds where) read the archive signing
 /// key in their signing step (the key and its passphrase), in their gate only whether the key exists (a comparison with the empty string,
 /// which puts no secret into the environment), and the fingerprint of the signing subkey, which may be a secret or a variable, in the gate and in the signing step.
-/// The copy of the image on Docker Hub (image-push-dockerhub) reads Docker Hub's token, an organization secret, once, in its push step.
 const allowed_secrets = [_]AllowedSecret{
     .{ .ref = "${{ secrets.RELEASE_BOT_PRIVATE_KEY }}", .times = 3 },
     .{ .ref = "${{ secrets.APT_GPG_PRIVATE_KEY }}", .times = 3 },
     .{ .ref = "${{ secrets.APT_GPG_PASSPHRASE }}", .times = 3 },
     .{ .ref = "${{ secrets.APT_GPG_PRIVATE_KEY != '' }}", .times = 3 },
     .{ .ref = "${{ secrets.APT_GPG_FINGERPRINT || vars.APT_GPG_FINGERPRINT }}", .times = 6 },
-    .{ .ref = "${{ secrets.DOCKERHUB_TOKEN }}", .times = 1 },
 };
 
 /// The text of release.yml (comments dropped) without its allowed secret references (`allowed_secrets`). At most that many of each are removed;

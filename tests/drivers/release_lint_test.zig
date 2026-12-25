@@ -359,12 +359,6 @@ test "the glob matcher reads patterns as GitHub does" {
 
 const bump_head = "  bump:\n    needs: [tag, publish]\n    ";
 const bump_perms = "    permissions:\n      contents: read\n    steps:\n      - uses: actions/checkout";
-
-/// A variant inside release.yml's `bump` job (the first occurrence after its header): image-push-dockerhub, after bump, spells
-/// bump's permissions too.
-fn bumpDefect(name: []const u8, from: []const u8, to: []const u8, needle: []const u8) !void {
-    return defectAfter(release_path, "\n  bump:\n", name, from, to, needle);
-}
 const app_use = "        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0\n";
 
 test "defect: bump does not need publish, or runs on a manual run" {
@@ -375,12 +369,12 @@ test "defect: bump does not need publish, or runs on a manual run" {
 }
 
 test "defect: bump holds a write scope here, or more than contents" {
-    try bumpDefect("bump writes contents", bump_perms, "    permissions:\n      contents: write\n    steps:\n      - uses: actions/checkout", "bump: contents: write is not allowed here");
-    try bumpDefect("bump writes pull requests", bump_perms, "    permissions:\n      contents: read\n      pull-requests: write\n    steps:\n      - uses: actions/checkout", "bump: pull-requests: write is not allowed here");
-    try bumpDefect("bump reads more than contents", bump_perms, "    permissions:\n      contents: read\n      id-token: read\n    steps:\n      - uses: actions/checkout", "bump: permissions must be exactly contents: read");
-    try bumpDefect("bump with no permissions", bump_perms, "    steps:\n      - uses: actions/checkout", "bump: permissions must be exactly contents: read");
-    try bumpDefect("bump with write-all", bump_perms, "    permissions: write-all\n    steps:\n      - uses: actions/checkout", "grants every scope");
-    try bumpDefect("bump that may fail quietly", bump_head ++ push_main ++ "\n", bump_head ++ push_main ++ "\n    continue-on-error: true\n", "bump must not set continue-on-error");
+    try variant("bump writes contents", bump_perms, "    permissions:\n      contents: write\n    steps:\n      - uses: actions/checkout", "bump: contents: write is not allowed here");
+    try variant("bump writes pull requests", bump_perms, "    permissions:\n      contents: read\n      pull-requests: write\n    steps:\n      - uses: actions/checkout", "bump: pull-requests: write is not allowed here");
+    try variant("bump reads more than contents", bump_perms, "    permissions:\n      contents: read\n      id-token: read\n    steps:\n      - uses: actions/checkout", "bump: permissions must be exactly contents: read");
+    try variant("bump with no permissions", bump_perms, "    steps:\n      - uses: actions/checkout", "bump: permissions must be exactly contents: read");
+    try variant("bump with write-all", bump_perms, "    permissions: write-all\n    steps:\n      - uses: actions/checkout", "grants every scope");
+    try variant("bump that may fail quietly", bump_head ++ push_main ++ "\n", bump_head ++ push_main ++ "\n    continue-on-error: true\n", "bump must not set continue-on-error");
 }
 
 test "defect: a failed bump must not stop or un-release anything" {
@@ -972,7 +966,7 @@ test "defect: the apt tool's puts" {
     try aptToolDefect("the index before the .debs", "// The pool first:", "// try std.fs.path.join(a, &.{ root, rel }), cond)\n    // The pool first:", "the .debs must be put before the index");
 }
 
-// ---- the container image: release.yml's image, image-push and image-push-dockerhub, and release-image.yml ----
+// ---- the container image: release.yml's image and image-push, and release-image.yml ----
 
 const image_head = "  image:\n    needs: [plan, build, beta-user, verify]\n";
 const image_push_head = "  image-push:\n    needs: [tag, publish, image]\n    ";
@@ -1008,7 +1002,7 @@ test "defect: image-push runs after publish under a push to main, holds exactly 
     try variant("image-push with a third scope", image_push_perms, image_push_perms ++ "      actions: read\n", "image-push: permissions must be exactly contents: read and packages: write");
     try variant("image-push with no contents: read", image_push_perms, "    permissions:\n      packages: write\n", "image-push: permissions must be exactly contents: read and packages: write");
     try variant("packages: write in publish", "    timeout-minutes: 15\n    permissions:\n      contents: write\n", "    timeout-minutes: 15\n    permissions:\n      contents: write\n      packages: write\n", "publish: packages: write is not allowed here");
-    try variant("bump needs image-push (a red push would stop it)", "  bump:\n    needs: [tag, publish]", "  bump:\n    needs: [tag, publish, image-push]", "bump needs image-push; nothing but image-push-dockerhub may");
+    try variant("bump needs image-push (a red push would stop it)", "  bump:\n    needs: [tag, publish]", "  bump:\n    needs: [tag, publish, image-push]", "bump needs image-push; nothing may");
     try variant("no image-push job", image_push_head, "  image-gone:\n    needs: [tag, publish, image]\n    ", "jobs are");
 }
 
@@ -1021,54 +1015,33 @@ test "defect: image-push pushes the tested archives with the job token and the t
     try imagePushDefect("image-push with no token", "          GH_TOKEN: ${{ github.token }}\n", "", "image-push must give the push step GH_TOKEN: ${{ github.token }}");
     try imagePushDefect("image-push runs a step after the push", "--summary \"$GITHUB_STEP_SUMMARY\"'\n", "--summary \"$GITHUB_STEP_SUMMARY\"'\n      - run: echo done\n", "image-push must push in its last step");
     try imagePushDefect("image-push does not build the tool", "        run: zig build-exe tools/image_push.zig -O ReleaseSafe", "        run: zig build-exe tools/other.zig -O ReleaseSafe", "image-push must build tools/image_push.zig");
-    try variant("publish pushes an image", "      - name: Create the release from exactly the verified files", "      - run: docker push ghcr.io/komira-ai/mopm:latest\n      - name: Create the release from exactly the verified files", "publish step 5 pushes to a registry (docker push); only image-push and image-push-dockerhub may");
+    try variant("publish pushes an image", "      - name: Create the release from exactly the verified files", "      - run: docker push ghcr.io/komira-ai/mopm:latest\n      - name: Create the release from exactly the verified files", "publish step 5 pushes to a registry (docker push); only image-push may");
     try variant("bump copies an image to a registry", "      - name: Mint the installation token of the release bot, for komira-internal only", "      - run: skopeo copy oci:x docker://ghcr.io/komira-ai/mopm:1\n      - name: Mint the installation token of the release bot, for komira-internal only", "pushes to a registry (skopeo copy)");
 }
 
-const hub_head = "  image-push-dockerhub:\n    needs: [tag, image, image-push]\n    ";
-const hub_perms = "    timeout-minutes: 45\n    permissions:\n      contents: read\n";
-const hub_token = "          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}\n";
-
-/// A variant inside release.yml's `image-push-dockerhub` job (the first occurrence after its header).
-fn hubDefect(name: []const u8, from: []const u8, to: []const u8, needle: []const u8) !void {
-    return defectAfter(release_path, "\n  image-push-dockerhub:\n", name, from, to, needle);
+test "release.yml reads no Docker Hub token and names no docker.io, in any job or step" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const text = try real(a, release_path);
+    var named = false;
+    for (try problemsOf(a, release_path, text)) |l| {
+        if (std.mem.indexOf(u8, l, "the image is pushed to ghcr.io alone") != null) {
+            std.debug.print("{s}\n", .{l});
+            named = true;
+        }
+    }
+    try std.testing.expect(!named);
 }
 
-test "defect: image-push-dockerhub runs after image-push under a push to main, with no environment, holds contents: read alone, and nothing needs it" {
-    try variant("the copy before the push to ghcr.io", hub_head, "  image-push-dockerhub:\n    needs: [tag, image]\n    ", "image-push-dockerhub must need image-push");
-    try variant("the copy without the image stage", hub_head, "  image-push-dockerhub:\n    needs: [tag, image-push]\n    ", "image-push-dockerhub must need image");
-    try variant("the copy on a manual run", hub_head ++ push_main, "  image-push-dockerhub:\n    needs: [tag, image, image-push]\n    if: ${{ github.ref == 'refs/heads/main' }}", "image-push-dockerhub must run only under if");
-    try variant("the copy with no if", hub_head ++ push_main ++ "\n", "  image-push-dockerhub:\n    needs: [tag, image, image-push]\n", "image-push-dockerhub must run only under if");
-    try variant("the copy with packages: write (the job token could write ghcr.io)", hub_perms, hub_perms ++ "      packages: write\n", "image-push-dockerhub: packages: write is not allowed here");
-    try variant("the copy with a read scope beside contents", hub_perms, hub_perms ++ "      actions: read\n", "image-push-dockerhub: permissions must be exactly contents: read");
-    try variant("the copy with no permissions (the default token)", hub_perms, "    timeout-minutes: 45\n", "image-push-dockerhub: permissions must be exactly contents: read");
-    try variant("the copy in an environment of its own", hub_perms, "    timeout-minutes: 45\n    environment: dockerhub\n    permissions:\n      contents: read\n", "image-push-dockerhub must not use an environment");
-    try variant("the copy in the release environment (the release bot's key beside Docker Hub's token)", hub_perms, "    timeout-minutes: 45\n    environment: release\n    permissions:\n      contents: read\n", "image-push-dockerhub must not use an environment");
-    try variant("bump needs the copy (a red copy would stop it)", "  bump:\n    needs: [tag, publish]", "  bump:\n    needs: [tag, publish, image-push-dockerhub]", "bump needs image-push-dockerhub; nothing may");
-    try variant("no image-push-dockerhub job", hub_head, "  image-copy:\n    needs: [tag, image, image-push]\n    ", "jobs are");
-}
-
-test "defect: image-push-dockerhub copies the tested archives, reads Docker Hub's token once, only as a variable of its last step, never on the command line" {
-    try hubDefect("the copy rebuilds (downloads other artifacts)", "          name: image-arm64\n", "          name: verified-assets\n", "image-push-dockerhub must download exactly the artifacts image-amd64 and image-arm64");
-    try hubDefect("the copy tags with the planned version", "          VERSION: ${{ needs.tag.outputs.version }}\n", "          VERSION: ${{ needs.plan.outputs.version }}\n", "image-push-dockerhub must set VERSION to ${{ needs.tag.outputs.version }}");
-    try hubDefect("the copy does not check ghcr.io first", "--same-as ghcr.io/komira-ai/mopm ", "", "image-push-dockerhub must run exactly");
-    try hubDefect("the copy to another repository", "--repository docker.io/komira/mopm ", "--repository docker.io/komira/other ", "image-push-dockerhub must run exactly");
-    try hubDefect("the copy signs in to ghcr.io's scheme", "--auth docker-hub ", "", "image-push-dockerhub must run exactly");
-    try hubDefect("the token on the command line", "--username komira ", "--username komira --password \"$DOCKERHUB_TOKEN\" ", "image-push-dockerhub must run exactly");
-    try hubDefect("the token not given to the push step", hub_token, "", "image-push-dockerhub must give the push step DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}");
-    try hubDefect("the token from another secret", hub_token, "          DOCKERHUB_TOKEN: ${{ secrets.HUB_PAT }}\n", "image-push-dockerhub must give the push step DOCKERHUB_TOKEN");
-    try hubDefect("a second secret in the copy", hub_token, hub_token ++ "          EXTRA: ${{ secrets.OTHER }}\n", "image-push-dockerhub names 2 secrets");
-    try hubDefect("the token at the job's level", "    timeout-minutes: 45\n", "    timeout-minutes: 45\n    env:\n      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}\n", "DOCKERHUB is named 4 times in the workflow");
-    try hubDefect("the token given to an earlier step", "      - name: Build the push tool\n", "      - name: Build the push tool\n        env:\n" ++ hub_token, "DOCKERHUB is named 4 times in the workflow");
-    try hubDefect("the job token given to an earlier step", "      - name: Build the push tool\n", "      - name: Build the push tool\n        env:\n          GH_TOKEN: ${{ github.token }}\n", "image-push-dockerhub step 4 is given the token; only the push step is");
-    try hubDefect("no job token for the release list", "          GH_TOKEN: ${{ github.token }}\n", "", "image-push-dockerhub must give the push step GH_TOKEN");
-    try hubDefect("a step after the push", "--summary \"$GITHUB_STEP_SUMMARY\"'\n", "--summary \"$GITHUB_STEP_SUMMARY\"'\n      - run: echo done\n", "image-push-dockerhub must push in its last step");
-    try hubDefect("the tool not built", "        run: zig build-exe tools/image_push.zig -O ReleaseSafe", "        run: zig build-exe tools/other.zig -O ReleaseSafe", "image-push-dockerhub must build tools/image_push.zig");
-    try hubDefect("no push step", "        run: '\"$RUNNER_TEMP/image_push\" --auth docker-hub", "        run: '\"$RUNNER_TEMP/other\" --auth docker-hub", "image-push-dockerhub must run exactly");
-    // The token in another job, or at the workflow's level.
-    try imagePushDefect("image-push reads Docker Hub's token", "          GH_TOKEN: ${{ github.token }}\n", "          GH_TOKEN: ${{ github.token }}\n" ++ hub_token, "DOCKERHUB is named 4 times in the workflow, 2 in image-push-dockerhub");
-    try variant("the token at the workflow's level", "permissions:\n  contents: read\n\n# One release run", "permissions:\n  contents: read\n\nenv:\n  DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}\n\n# One release run", "DOCKERHUB is named 4 times in the workflow, 2 in image-push-dockerhub");
-    try variant("the token named with no copy job", hub_head, "  image-copy:\n    needs: [tag, image, image-push]\n    ", "names DOCKERHUB 2 times with no image-push-dockerhub job");
+test "defect: Docker Hub's token or docker.io anywhere in release.yml: a step, a job's env or if, the workflow's env" {
+    try imagePushDefect("image-push reads secrets.DOCKERHUB_TOKEN in its push step", "          GH_TOKEN: ${{ github.token }}\n", "          GH_TOKEN: ${{ github.token }}\n          HUB: ${{ secrets.DOCKERHUB_TOKEN }}\n", "image-push step 5 names DOCKERHUB_TOKEN; the image is pushed to ghcr.io alone");
+    try imagePushDefect("image-push reads the token with the index spelling", "          GH_TOKEN: ${{ github.token }}\n", "          GH_TOKEN: ${{ github.token }}\n          HUB: ${{ secrets['DOCKERHUB_TOKEN'] }}\n", "image-push step 5 names DOCKERHUB_TOKEN; the image is pushed to ghcr.io alone");
+    try imagePushDefect("image-push pushes to docker.io", "--repository ghcr.io/komira-ai/mopm ", "--repository docker.io/komira/mopm ", "image-push step 5 names docker.io; the image is pushed to ghcr.io alone");
+    try variant("publish copies the image to docker.io", "      - name: Create the release from exactly the verified files", "      - run: skopeo copy oci:x docker://index.docker.io/komira/mopm:1\n      - name: Create the release from exactly the verified files", "publish step 5 names docker.io; the image is pushed to ghcr.io alone");
+    try tagDefect("tag holds the token in its job env", "    runs-on: ubuntu-24.04\n", "    runs-on: ubuntu-24.04\n    env:\n      HUB: ${{ secrets.DOCKERHUB_TOKEN }}\n", "tag names DOCKERHUB_TOKEN in its env; the image is pushed to ghcr.io alone");
+    try defectAfter(release_path, "\n  bump:\n", "bump runs only when docker.io is named in its if", push_main, "if: ${{ github.event_name == 'push' && vars.REGISTRY != 'docker.io' }}", "bump names docker.io in its if; the image is pushed to ghcr.io alone");
+    try variant("the token at the workflow's level", "permissions:\n  contents: read\n\n# One release run", "permissions:\n  contents: read\n\nenv:\n  HUB: ${{ secrets.DOCKERHUB_TOKEN }}\n\n# One release run", "the workflow's env names DOCKERHUB_TOKEN; the image is pushed to ghcr.io alone");
 }
 
 test "defect: release-image.yml has exactly the two linux legs, none skipped or optional" {

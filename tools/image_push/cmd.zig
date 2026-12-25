@@ -6,24 +6,7 @@ const Allocator = std.mem.Allocator;
 const layout = @import("layout.zig");
 const push = @import("push.zig");
 
-pub const usage = "usage: image_push --version <v> --repository <host>/<path> --repo <owner>/<name> --username <user> --archive <tar> --archive <tar> --work <dir> --summary <file> [--auth ghcr | --auth docker-hub --same-as <host>/<path>] [--skopeo <path>] [--gh <path>]\n";
-
-/// Whose token signs in, and what its absence means.
-pub const Auth = enum {
-    /// ghcr.io with the job's own token (GH_TOKEN, packages: write). Without it the push is refused.
-    ghcr,
-    /// Docker Hub with an organization access token (DOCKERHUB_TOKEN, an organization secret). Without it
-    /// nothing is done: the copy is skipped with a notice and the command exits 0.
-    docker_hub,
-
-    /// The environment variable that holds the token (the program reads it; it is never a flag).
-    pub fn tokenEnv(auth: Auth) []const u8 {
-        return switch (auth) {
-            .ghcr => "GH_TOKEN",
-            .docker_hub => "DOCKERHUB_TOKEN",
-        };
-    }
-};
+pub const usage = "usage: image_push --version <v> --repository <host>/<path> --repo <owner>/<name> --username <user> --archive <tar> --archive <tar> --work <dir> --summary <file> [--skopeo <path>] [--gh <path>]\n";
 
 pub const Cli = struct {
     version: []const u8 = "",
@@ -36,16 +19,12 @@ pub const Cli = struct {
     work: []const u8 = "",
     /// The job summary ($GITHUB_STEP_SUMMARY); the digests are appended to it.
     summary: []const u8 = "",
-    auth: Auth = .ghcr,
-    /// The repository this push copies (`--same-as`): its `<version>` tag must already serve this image index, read with no
-    /// credential, before anything is pushed. Required with --auth docker-hub.
-    same_as: []const u8 = "",
     skopeo: []const u8 = "skopeo",
     gh: []const u8 = "gh",
 };
 
 /// The command line `args` (without the program's name), or null when a flag is unknown, lacks its value, or a required one
-/// is missing (--same-as is required with --auth docker-hub), or --auth is neither ghcr nor docker-hub. --archive may be given more than once; the layout refuses any set that is not one linux/amd64 and one linux/arm64.
+/// is missing. --archive may be given more than once; the layout refuses any set that is not one linux/amd64 and one linux/arm64.
 pub fn parseArgs(a: Allocator, args: []const []const u8) !?Cli {
     var cli = Cli{};
     var archives = std.ArrayList([]const u8).init(a);
@@ -68,14 +47,6 @@ pub fn parseArgs(a: Allocator, args: []const []const u8) !?Cli {
             cli.work = v;
         } else if (std.mem.eql(u8, k, "--summary")) {
             cli.summary = v;
-        } else if (std.mem.eql(u8, k, "--auth")) {
-            if (std.mem.eql(u8, v, "ghcr")) {
-                cli.auth = .ghcr;
-            } else if (std.mem.eql(u8, v, "docker-hub")) {
-                cli.auth = .docker_hub;
-            } else return null;
-        } else if (std.mem.eql(u8, k, "--same-as")) {
-            cli.same_as = v;
         } else if (std.mem.eql(u8, k, "--skopeo")) {
             cli.skopeo = v;
         } else if (std.mem.eql(u8, k, "--gh")) {
@@ -87,19 +58,13 @@ pub fn parseArgs(a: Allocator, args: []const []const u8) !?Cli {
         if (required.len == 0) return null;
     }
     if (cli.archives.len == 0) return null;
-    if (cli.auth == .docker_hub and cli.same_as.len == 0) return null;
     return cli;
 }
 
 /// The whole command: the layout of `cli.archives` under `<work>/layout`, the push with `token` (the registry credential, the
-/// job token, or Docker Hub's organization token), and the summary appended to `cli.summary`. The summary's text (for standard
-/// output), or why nothing (more) was done. With --auth docker-hub and no token, the text is a workflow notice that the copy was
-/// skipped, and nothing is run, written or pushed.
+/// job token), and the summary appended to `cli.summary`. The summary's text, or why nothing (more) was done.
 pub fn run(a: Allocator, cli: Cli, token: []const u8, exec: push.Exec, wait: push.Wait) !layout.Result([]const u8) {
-    if (token.len == 0) return switch (cli.auth) {
-        .ghcr => .{ .bad = "GH_TOKEN is not set: the registry credential (the job's own token)" },
-        .docker_hub => .{ .ok = try std.fmt.allocPrint(a, "::notice title=Docker Hub copy skipped::DOCKERHUB_TOKEN is empty (the organization secret is not set or not shared with this repository), so {s}:{s} was not pushed; {s}:{s} is the release's image (RELEASING.md, \"The container image\")\n", .{ cli.repository, cli.version, cli.same_as, cli.version }) },
-    };
+    if (token.len == 0) return .{ .bad = "GH_TOKEN is not set: the registry credential (the job's own token)" };
     const cwd = std.fs.cwd();
     const layout_path = try std.fs.path.join(a, &.{ cli.work, "layout" });
     try cwd.makePath(try std.fs.path.join(a, &.{ layout_path, "blobs", "sha256" }));
@@ -146,7 +111,6 @@ pub fn run(a: Allocator, cli: Cli, token: []const u8, exec: push.Exec, wait: pus
         .index_digest = index_digest,
         .manifests = manifests.items,
         .authfile = try std.fs.path.join(a, &.{ cli.work, "auth.json" }),
-        .same_as = if (cli.same_as.len == 0) null else cli.same_as,
         .skopeo = cli.skopeo,
         .gh = cli.gh,
     };

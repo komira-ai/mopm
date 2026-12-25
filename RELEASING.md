@@ -53,8 +53,7 @@ No job of this repository measures coverage today, so none is reported. `tests/d
 | `publish` | `tag`, `verify` | creates the GitHub release for `v<version>` from exactly the verified files (artifacts `verified-assets` and `notes-pin`, nothing else). Runs only for a push to `main`, never a manual run. It holds `contents: write` for the release, and `gh release create` is always called with `--verify-tag`, so it can never create a tag (the lint pins that in `tools/cut_release.zig`). |
 | `tap` | `tag`, `publish`, `verify` | renders `Formula/mopm.rb` from the verified `SHA256SUMS` and opens the pull request in komira-ai/homebrew-tap that adds it, with auto-merge when the tap allows it (below). Writes outside this repository; nothing needs it. |
 | `bump` | `tag`, `publish` | opens the pull request in komira-internal that moves its `mopm` submodule to this release, with auto-merge (below). The last stage with `tap`, the two that write outside this repository; nothing needs either. |
-| `image-push` | `tag`, `publish`, `image` | pushes the archives `image` tested, those bytes, as `ghcr.io/komira-ai/mopm:<version>` (below). The only job that holds `packages: write`, through the job's own token; it names no secret. Runs only for a push to `main`. Only `image-push-dockerhub` needs it: a red push un-releases nothing. |
-| `image-push-dockerhub` | `tag`, `image`, `image-push` | copies the same archives to Docker Hub as `docker.io/komira/mopm:<version>`, with the same digests, after it has read `ghcr.io/komira-ai/mopm:<version>` with no credential and found this image there (below). Holds `contents: read` only and declares no environment; Docker Hub's token is the organization secret `DOCKERHUB_TOKEN`, given only to its push step. While that secret is empty (not set, or not shared with this repository) it ends green with a notice and writes nothing. Runs only for a push to `main`. Nothing needs it: a red copy un-releases nothing and changes nothing on ghcr.io. |
+| `image-push` | `tag`, `publish`, `image` | pushes the archives `image` tested, those bytes, as `ghcr.io/komira-ai/mopm:<version>` (below). The only job that holds `packages: write`, through the job's own token; it names no secret. Runs only for a push to `main`. Nothing needs it: a red push un-releases nothing. |
 | `apt-deploy-read`, `apt-index`, `apt-deploy-write` (up to three attempts) | `publish` | puts the two `.deb`s into the shared apt repository (below). Three jobs per attempt so that no job holds both the signing key and the cloud role. Until the repository owner has made the settings, every one of them ends green with a notice and writes nothing. Nothing needs them: a red apt job goes red alone and un-releases nothing. |
 
 **The minimum macOS.** The `macos-arm64` binary is built on a `macos-15` runner for the Zig target `aarch64-macos.11.7.1` (`release-build.yml`), so it runs on every macOS the release has run on: 11.7.1 is what the Zig 0.12.0 default for `aarch64-macos` is, and a target written without a version would be that default and not the runner's own version. The `build` stage then reads the binary of the tarball with `tools/macho_minos.zig` (the `minos` of its `LC_BUILD_VERSION`, what `otool -l` prints) and fails when it is above 11.7.1; `ci.yml` does the same on the macOS leg of `registry-build` for a build made for that target. A build made natively on the runner, with no target, takes the runner's version (15.x), which is why the pinned target is spelled out. `release_lint.zig` holds the target, the limit and the step together (`macos_min`).
@@ -242,11 +241,9 @@ with it in komira-ai/homebrew-tap, the repository `brew tap komira-ai/tap` reads
   pull request merges itself.
 - **A failed tap un-releases nothing.** No job needs `tap`; re-run the `tap` job of that run, it finds what exists and finishes the rest.
 
-## The container image (the `image`, `image-push` and `image-push-dockerhub` stages)
+## The container image (the `image` and `image-push` stages)
 
-`ghcr.io/komira-ai/mopm:<version>` is the image's address, the one the docs give; `docker.io/komira/mopm:<version>` (Docker Hub,
-`komira/mopm`) is a copy of it, with the same tags and the same digests (below), there because Docker Hub is where `docker search`
-and Docker Desktop look. The image is mopm with the default Mojo toolchain installed, for `linux/amd64` and `linux/arm64`, made for
+`ghcr.io/komira-ai/mopm:<version>` is mopm with the default Mojo toolchain installed, for `linux/amd64` and `linux/arm64`, made for
 sandboxes that run with the network off (the interactive tutorial, whose E2B template starts from it, pinned by digest:
 `tutorial/template/README.md`). `packaging/image/Dockerfile`:
 
@@ -287,7 +284,7 @@ any step tries the whole push again after 60, 120, 240 and 480 s, five attempts 
 no secret, no App token and no personal token is involved. The workflow lint allows `packages` in `release.yml` only, and the release
 lint holds it to `image-push`, which runs only for a push to `main` and only after `publish`.
 
-**A failed push.** Nothing but the copy on Docker Hub needs `image-push`, so the release stands. Re-run the `image-push` job of that run: it finds what the
+**A failed push.** Nothing needs `image-push`, so the release stands. Re-run the `image-push` job of that run: it finds what the
 registry holds, pushes what is missing, and refuses only when the tag names other bytes (then the image stage of that run is not
 what was pushed before: find out why before anything else; never delete a version tag to make room). The re-run reads the image
 stage's archives, which are kept 30 days (`retention-days` in `release-image.yml`); after that the version's image cannot be pushed
@@ -299,40 +296,6 @@ from that run (a new run of a released commit builds nothing), and the next rele
 (the package's settings, "Change visibility", Public) and checks that it is linked to this repository (the label
 `org.opencontainers.image.source` links it). Until then the read back with no credential fails, so the first run's `image-push` goes
 red after its push; re-run it once the package is public (within the 30 days above), and it goes green without pushing anything again.
-
-**The copy on Docker Hub** (`image-push-dockerhub`, after `image-push`) runs the same tool on the same archives (the artifacts
-`image-amd64` and `image-arm64`; nothing is rebuilt) with `--auth docker-hub --same-as ghcr.io/komira-ai/mopm`:
-
-- it first reads `ghcr.io/komira-ai/mopm:<version>` with no credential and refuses, before it signs in or pushes anything, unless
-  that tag serves this very image index, byte for byte. So the copy is never an image ghcr.io does not have, and the index and
-  manifest digests on Docker Hub are the ones on ghcr.io;
-- it signs in to `docker.io` as `komira` (the organization's name, the username an organization access token takes) with the
-  token on standard input, then does what the push to ghcr.io does: the tag `<version>` never again with other bytes, each digest
-  read back with no credential (skopeo takes an anonymous token from Docker Hub, as `docker pull` does), `:latest` only for the
-  highest release, a refused token tried again whole, the digests in the job summary.
-
-The job holds `contents: read` (the job token only lists the releases, for `:latest`) and declares no environment. The
-organization secret `DOCKERHUB_TOKEN` is given only to the push step, as an environment variable; the tool reads it from there
-and never puts it on a command line or in its output. The release lint holds that (`dockerHubProblems` in
-`tests/drivers/release_lint.zig`: the name appears in that step and nowhere else in `release.yml`), and `hygiene.zig` allows that
-secret once. **While the secret is empty** (not set, or this repository no longer given access to it) the step prints a notice
-("Docker Hub copy skipped") and the job ends green, having pushed nothing. A red copy (Docker Hub down, the token expired, the rate limit on
-anonymous pulls during the read back) un-releases nothing and changes nothing on ghcr.io, which was pushed before it.
-
-**Re-running the copy for a version.** Re-run the `image-push-dockerhub` job of that version's release run (Actions, the `release`
-run of the release's commit, "Re-run jobs"). Like `image-push` it reads the image stage's archives, kept 30 days; it pushes what
-Docker Hub lacks and nothing it already holds. After the 30 days a version that was never copied stays on ghcr.io only; the
-next release copies its own version and moves `:latest`. Nobody pushes to Docker Hub by hand.
-
-**The token.** An organization access token of the Docker Hub organization `komira`, with read and write access to the
-repository `komira/mopm` only, stored as the organization secret `DOCKERHUB_TOKEN` of `komira-ai` (the organization's settings,
-"Secrets and variables", Actions), shared with this repository. An organization secret is not held to a branch the way the
-environment `release` is: a workflow on any branch of a repository the secret is shared with can read it, and the release lint
-only holds `release.yml`. So share it with the repositories that push the image and nothing else, and keep the token's scope to
-`komira/mopm`, so that what it can do is push to that one repository.
-Who made it, its scope and when it expires are kept in Docker Hub (the organization's settings, "Access tokens"), not in this
-repository. When it expires the copy goes red with Docker Hub's refusal; make a new token there, replace the secret, and re-run
-the job.
 
 Signing the image (cosign on the index digest) and its build provenance are not done yet.
 
@@ -408,7 +371,7 @@ releases `0.1.1`. This is rare; PATCH is never edited by hand, and the base neve
 
 A dry run is never made by a pull request (it used to be: `release-check.yml` is gone). Run the `release` workflow by hand (Actions, `release`, Run workflow) on `main`. It runs `beta`, `lint`, `plan`,
 `build`, `beta-user`, `attest`, `verify` and `image`: the candidate is built and tested on every platform, the container image is built and smoke-tested, and `plan` prints the version the
-next release would get. It creates no tag and publishes nothing (`tag`, `publish`, `tap`, `bump`, `image-push`, `image-push-dockerhub` and the apt jobs do not run; `attest` and `verify` do, as a rehearsal of the signing, whose signatures carry the trigger `workflow_dispatch` and are verified as such). From any other branch the run stops after `beta-user`: `attest` runs only on `main`, so an unmerged commit is never signed, and `verify` and `image` are skipped with it.
+next release would get. It creates no tag and publishes nothing (`tag`, `publish`, `tap`, `bump`, `image-push` and the apt jobs do not run; `attest` and `verify` do, as a rehearsal of the signing, whose signatures carry the trigger `workflow_dispatch` and are verified as such). From any other branch the run stops after `beta-user`: `attest` runs only on `main`, so an unmerged commit is never signed, and `verify` and `image` are skipped with it.
 
 ## A re-run and a failure
 
@@ -434,9 +397,7 @@ next release would get. It creates no tag and publishes nothing (`tag`, `publish
   adds the missing files or refuses the difference as above. A release that cannot be read is not complete either: not knowing costs a build, never a skipped release.
   `beta` and `lint` still run first. Every later job is skipped too, `bump`, `tap` and the apt deploy among them, so a "Re-run all jobs" of a complete release
   retries none of them: re-run only the failed job. "Complete" here means the files agree with the release's own SHA256SUMS; they are not compared with a build of the commit.
-- If `image-push` fails, the release stands. Re-run the `image-push` job; see "The container image". `image-push-dockerhub` waits for it,
-  so re-run that one after it.
-- If `image-push-dockerhub` fails, the release and ghcr.io stand. Re-run the `image-push-dockerhub` job; see "The container image".
+- If `image-push` fails, the release stands. Re-run the `image-push` job; see "The container image".
 - If `bump` fails, the release stands (it is already published and verified). Re-run the `bump` job; see "The komira-internal
   bump". A bump that cannot succeed because the tag or the old gitlink does not allow it (it refuses with the reason) is
   fixed in komira-internal by hand: move the submodule there with an ordinary pull request.
@@ -540,10 +501,3 @@ These are settings only an owner can change; the automation neither makes nor as
    deployed by the site's own deploy.
 5. **The container image's visibility**, once, after the first release that pushes it: make the package `komira-ai/mopm` on
    ghcr.io public (its settings, "Change visibility") and re-run that run's `image-push` job ("The container image" above).
-6. **The copy on Docker Hub**, once: in the Docker Hub organization `komira`, create the public repository `komira/mopm`
-   (a push to a missing repository creates it with the organization's default visibility, which may be private, and then the
-   read back with no credential fails), make
-   an organization access token with read and write access to that repository, and store it as the `komira-ai` organization
-   secret `DOCKERHUB_TOKEN`, shared with this repository. Until then `image-push-dockerhub` ends green with a notice and copies
-   nothing; after it, the next release copies its version, and an earlier one is copied by re-running its run's
-   `image-push-dockerhub` job within 30 days ("The container image" above).

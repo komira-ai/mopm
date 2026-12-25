@@ -695,7 +695,7 @@ zig_exe(  # buck-only: a `skopeo` whose registries are a directory, for :image_p
     **_TOOLS
 )
 
-zig_test(  # buck-only: tools/image_push.zig, the program, run with release.yml's command lines against the fake skopeo and gh: the skip notice, the copy's digests, the token's variable
+zig_test(  # buck-only: tools/image_push.zig, the program, run with image-push's command line against the fake skopeo and gh: the push, GH_TOKEN only on standard input, the usage
     name = "image_push",
     src = "tests/drivers/image_push_process_test.zig",
     imports = ["tests/drivers/harness.zig"],
@@ -2005,7 +2005,7 @@ zig_coverage(
     floor = "coverage/image_push.txt",
     test_targets = [":image_push_test"],
     # The command, the archive reader, the image index and the push; tools/image_push.zig, the program, only runs the
-    # processes, waits and reads the token (GH_TOKEN or DOCKERHUB_TOKEN), and is measured by :image_push (a process test), not here.
+    # processes, waits and reads GH_TOKEN, and is measured by :image_push (a process test), not here.
     # The test files are not counted.
     expect = ["tools/image_push/cmd.zig", "tools/image_push/layout.zig", "tools/image_push/push.zig"],
 )

@@ -1,24 +1,19 @@
-//! //:image_push: the program tools/image_push.zig, as release.yml runs it, against a fake `skopeo` (registries in a directory,
-//! tests/drivers/fake_skopeo.zig) and a fake `gh` (the release list). It runs the binary with the command line of each job and an
-//! environment that holds only what the test puts in it, so the command line, the choice of the token's variable and the push
-//! are tested together. Nothing here reaches a registry.
+//! //:image_push: the program tools/image_push.zig, as release.yml's image-push runs it, against a fake `skopeo` (registries in a
+//! directory, tests/drivers/fake_skopeo.zig) and a fake `gh` (the release list). It runs the binary with the job's command line
+//! and an environment that holds only what the test puts in it, so the command line, the token's variable and the push are
+//! tested together. Nothing here reaches a registry.
 //!
 //! What it proves:
-//!   - --auth docker-hub with DOCKERHUB_TOKEN unset or empty (GH_TOKEN set beside it) exits 0, prints the notice, runs nothing and
-//!     writes nothing: no layout, no summary, no registry call;
-//!   - --auth ghcr then --auth docker-hub, each with its own token, put the same image index under the same tags on both registries
-//!     (the version and latest), each token reaches its registry only on standard input, and neither is in a command line, the
-//!     output or the authfile;
-//!   - a copy whose version ghcr.io does not hold exits 1 before any sign-in, and Docker Hub gets nothing;
-//!   - --auth ghcr with only DOCKERHUB_TOKEN set is refused (exit 1): each scheme reads its own variable;
-//!   - --auth docker-hub without --same-as, or an unknown --auth, is a usage error (exit 2).
+//!   - the push puts the image index under the version and latest, and GH_TOKEN reaches the registry only on standard input:
+//!     it is not in a command line, the output, the summary or the authfile;
+//!   - without GH_TOKEN the push is refused (exit 1) and nothing is run;
+//!   - --auth and --same-as, whatever their value, are usage errors (exit 2): the push has one sign-in, to ghcr.io.
 
 const std = @import("std");
 const h = @import("harness.zig");
 const Allocator = std.mem.Allocator;
 
 const gh_token = "the-job-token-for-ghcr";
-const hub_token = "the-organization-token-for-docker-hub";
 
 /// A ustar archive of (name, bytes) files.
 fn tarOf(a: Allocator, files: []const [2][]const u8) ![]const u8 {
@@ -84,7 +79,6 @@ const World = struct {
         try tmp.dir.makePath("skopeo/tokens");
         try tmp.dir.makePath("gh");
         try tmp.dir.writeFile("skopeo/tokens/ghcr.io", gh_token);
-        try tmp.dir.writeFile("skopeo/tokens/docker.io", hub_token);
         try tmp.dir.writeFile("gh/release_list", "[{\"tagName\":\"v1.2.2\"},{\"tagName\":\"v1.2.3\"}]");
         try tmp.dir.writeFile("mopm-image-1.2.3-amd64.tar", try archive(a, "amd64"));
         try tmp.dir.writeFile("mopm-image-1.2.3-arm64.tar", try archive(a, "arm64"));
@@ -108,19 +102,10 @@ const World = struct {
         return true;
     }
 
-    /// The command line of release.yml's image-push (`ghcr`) or image-push-dockerhub (`hub`), with its own work directory and summary.
-    fn argv(w: World, comptime which: enum { ghcr, hub }, extra: []const []const u8) ![]const []const u8 {
+    /// The command line of release.yml's image-push, then `extra`.
+    fn argv(w: World, extra: []const []const u8) ![]const []const u8 {
         var l = std.ArrayList([]const u8).init(w.a);
-        try l.append(w.push);
-        if (which == .hub) try l.appendSlice(&.{ "--auth", "docker-hub" });
-        try l.appendSlice(&.{ "--version", "1.2.3" });
-        if (which == .hub) {
-            try l.appendSlice(&.{ "--repository", "docker.io/komira/mopm", "--same-as", "ghcr.io/komira-ai/mopm", "--username", "komira" });
-        } else {
-            try l.appendSlice(&.{ "--repository", "ghcr.io/komira-ai/mopm", "--username", "bot" });
-        }
-        const name = if (which == .hub) "hub" else "ghcr";
-        try l.appendSlice(&.{ "--repo", "komira-ai/mopm", "--archive", w.path("mopm-image-1.2.3-amd64.tar"), "--archive", w.path("mopm-image-1.2.3-arm64.tar"), "--work", w.path(try h.fmt(w.a, "work-{s}", .{name})), "--summary", w.path(try h.fmt(w.a, "summary-{s}.md", .{name})), "--skopeo", w.skopeo, "--gh", w.gh });
+        try l.appendSlice(&.{ w.push, "--version", "1.2.3", "--repository", "ghcr.io/komira-ai/mopm", "--username", "bot", "--repo", "komira-ai/mopm", "--archive", w.path("mopm-image-1.2.3-amd64.tar"), "--archive", w.path("mopm-image-1.2.3-arm64.tar"), "--work", w.path("work"), "--summary", w.path("summary.md"), "--skopeo", w.skopeo, "--gh", w.gh });
         try l.appendSlice(extra);
         return l.items;
     }
@@ -141,98 +126,50 @@ fn expectCode(r: h.Ran, code: u8) !void {
     try std.testing.expectEqual(code, r.code);
 }
 
-test "docker-hub with DOCKERHUB_TOKEN unset or empty: exit 0, the notice, and nothing run or written, even with GH_TOKEN set" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var w = try World.init(arena.allocator());
-    defer w.deinit();
-    const notice = "::notice title=Docker Hub copy skipped::DOCKERHUB_TOKEN is empty (the organization secret is not set or not shared with this repository), so docker.io/komira/mopm:1.2.3 was not pushed; ghcr.io/komira-ai/mopm:1.2.3 is the release's image (RELEASING.md, \"The container image\")\n";
-    for ([_][]const [2][]const u8{ &.{.{ "GH_TOKEN", gh_token }}, &.{ .{ "GH_TOKEN", gh_token }, .{ "DOCKERHUB_TOKEN", "" } } }) |tokens| {
-        const r = try w.run(try w.argv(.hub, &.{}), tokens);
-        try expectCode(r, 0);
-        try std.testing.expectEqualStrings(notice, r.text);
-        try std.testing.expect(!w.exists("work-hub"));
-        try std.testing.expect(!w.exists("summary-hub.md"));
-        try std.testing.expect(!w.exists("skopeo/log"));
-        try std.testing.expect(!w.exists("gh/log"));
-    }
-}
-
-test "ghcr, then the copy on docker-hub: the same image index under the version and latest on both, each token only on standard input" {
+test "the push: the same image index under the version and latest, GH_TOKEN only on standard input" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
     var w = try World.init(a);
     defer w.deinit();
-    const ghcr = try w.run(try w.argv(.ghcr, &.{}), &.{.{ "GH_TOKEN", gh_token }});
-    try expectCode(ghcr, 0);
-    // Both tokens set, as in the job: the copy signs in to docker.io with DOCKERHUB_TOKEN; GH_TOKEN is for gh alone.
-    const hub = try w.run(try w.argv(.hub, &.{}), &.{ .{ "GH_TOKEN", gh_token }, .{ "DOCKERHUB_TOKEN", hub_token } });
-    try expectCode(hub, 0);
+    const r = try w.run(try w.argv(&.{}), &.{.{ "GH_TOKEN", gh_token }});
+    try expectCode(r, 0);
 
     const index_digest = w.read("skopeo/reg/ghcr.io_komira-ai_mopm/tags/1.2.3");
     try std.testing.expect(std.mem.startsWith(u8, index_digest, "sha256:"));
-    try std.testing.expectEqualStrings(index_digest, w.read("skopeo/reg/docker.io_komira_mopm/tags/1.2.3"));
     try std.testing.expectEqualStrings(index_digest, w.read("skopeo/reg/ghcr.io_komira-ai_mopm/tags/latest"));
-    try std.testing.expectEqualStrings(index_digest, w.read("skopeo/reg/docker.io_komira_mopm/tags/latest"));
 
     const log = w.read("skopeo/log");
-    // The copy read ghcr.io's tag with no credential before it signed in to docker.io as the organization.
-    const same_at = std.mem.indexOf(u8, log, "inspect --raw --no-creds docker://ghcr.io/komira-ai/mopm:1.2.3\n").?;
-    const login_at = std.mem.indexOf(u8, log, try h.fmt(a, "login --authfile {s} --username komira --password-stdin docker.io\n", .{w.path("work-hub/auth.json")})).?;
-    try std.testing.expect(same_at < login_at);
-    try std.testing.expect(h.contains(log, try h.fmt(a, "inspect --raw --no-creds docker://docker.io/komira/mopm@{s}\n", .{index_digest})));
+    try std.testing.expect(h.contains(log, try h.fmt(a, "login --authfile {s} --username bot --password-stdin ghcr.io\n", .{w.path("work/auth.json")})));
+    try std.testing.expect(h.contains(log, try h.fmt(a, "inspect --raw --no-creds docker://ghcr.io/komira-ai/mopm@{s}\n", .{index_digest})));
     // No token in a command line, the output, the summary or the authfile.
-    for ([_][]const u8{ log, w.read("gh/log"), ghcr.text, hub.text, w.read("summary-hub.md"), w.read("work-hub/auth.json"), w.read("work-ghcr/auth.json") }) |text| {
+    for ([_][]const u8{ log, w.read("gh/log"), r.text, w.read("summary.md"), w.read("work/auth.json") }) |text| {
         try std.testing.expect(!h.contains(text, gh_token));
-        try std.testing.expect(!h.contains(text, hub_token));
     }
-    try std.testing.expect(h.contains(w.read("summary-hub.md"), try h.fmt(a, "`docker.io/komira/mopm:1.2.3` is `{s}` (pushed by this run)", .{index_digest})));
-    try std.testing.expect(h.contains(hub.text, "`ghcr.io/komira-ai/mopm:1.2.3` serves the same image index: these digests are the same on both registries.\n"));
+    try std.testing.expect(h.contains(w.read("summary.md"), try h.fmt(a, "`ghcr.io/komira-ai/mopm:1.2.3` is `{s}` (pushed by this run)", .{index_digest})));
 }
 
-test "a copy whose version ghcr.io does not hold exits 1 before any sign-in, and Docker Hub gets nothing" {
+test "without GH_TOKEN the push is refused, and nothing is run" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     var w = try World.init(arena.allocator());
     defer w.deinit();
-    const r = try w.run(try w.argv(.hub, &.{}), &.{ .{ "GH_TOKEN", gh_token }, .{ "DOCKERHUB_TOKEN", hub_token } });
-    try expectCode(r, 1);
-    try std.testing.expect(h.contains(r.text, "image_push: read ghcr.io/komira-ai/mopm:1.2.3 with no credential: skopeo: reading manifest ghcr.io/komira-ai/mopm:1.2.3: manifest unknown\n"));
-    try std.testing.expect(!h.contains(w.read("skopeo/log"), "login"));
-    try std.testing.expect(!w.exists("skopeo/reg/docker.io_komira_mopm"));
-    try std.testing.expect(!w.exists("summary-hub.md"));
-}
-
-test "each scheme reads its own variable: ghcr with only DOCKERHUB_TOKEN set is refused, and nothing is run" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var w = try World.init(arena.allocator());
-    defer w.deinit();
-    const r = try w.run(try w.argv(.ghcr, &.{}), &.{.{ "DOCKERHUB_TOKEN", hub_token }});
-    try expectCode(r, 1);
-    try std.testing.expectEqualStrings("image_push: GH_TOKEN is not set: the registry credential (the job's own token)\n", r.text);
+    for ([_][]const [2][]const u8{ &.{}, &.{.{ "GH_TOKEN", "" }} }) |tokens| {
+        const r = try w.run(try w.argv(&.{}), tokens);
+        try expectCode(r, 1);
+        try std.testing.expectEqualStrings("image_push: GH_TOKEN is not set: the registry credential (the job's own token)\n", r.text);
+    }
     try std.testing.expect(!w.exists("skopeo/log"));
+    try std.testing.expect(!w.exists("summary.md"));
 }
 
-test "usage: docker-hub without --same-as, or an --auth the tool does not know, exits 2 and runs nothing" {
+test "usage: --auth or --same-as, whatever the value, exits 2 and runs nothing" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
-    const a = arena.allocator();
-    var w = try World.init(a);
+    var w = try World.init(arena.allocator());
     defer w.deinit();
-    const full = try w.argv(.hub, &.{});
-    var without = std.ArrayList([]const u8).init(a);
-    var i: usize = 0;
-    while (i < full.len) : (i += 1) {
-        if (std.mem.eql(u8, full[i], "--same-as")) {
-            i += 1;
-            continue;
-        }
-        try without.append(full[i]);
-    }
-    for ([_][]const []const u8{ without.items, try w.argv(.ghcr, &.{ "--auth", "quay" }) }) |args| {
-        const r = try w.run(args, &.{ .{ "GH_TOKEN", gh_token }, .{ "DOCKERHUB_TOKEN", hub_token } });
+    for ([_][]const []const u8{ &.{ "--auth", "ghcr" }, &.{ "--auth", "docker-hub" }, &.{ "--same-as", "ghcr.io/komira-ai/mopm" } }) |extra| {
+        const r = try w.run(try w.argv(extra), &.{.{ "GH_TOKEN", gh_token }});
         try expectCode(r, 2);
         try std.testing.expect(std.mem.startsWith(u8, r.text, "usage: image_push "));
     }
