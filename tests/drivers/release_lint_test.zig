@@ -1071,6 +1071,31 @@ test "defect: image-push-dockerhub copies the tested archives, reads Docker Hub'
     try variant("the token named with no copy job", hub_head, "  image-copy:\n    needs: [tag, image, image-push]\n    ", "names DOCKERHUB 2 times with no image-push-dockerhub job");
 }
 
+test "release.yml reads no Docker Hub token and names no docker.io, in any job or step" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const text = try real(a, release_path);
+    var named = false;
+    for (try problemsOf(a, release_path, text)) |l| {
+        if (std.mem.indexOf(u8, l, "the image is pushed to ghcr.io alone") != null) {
+            std.debug.print("{s}\n", .{l});
+            named = true;
+        }
+    }
+    try std.testing.expect(!named);
+}
+
+test "defect: Docker Hub's token or docker.io anywhere in release.yml: a step, a job's env or if, the workflow's env" {
+    try imagePushDefect("image-push reads secrets.DOCKERHUB_TOKEN in its push step", "          GH_TOKEN: ${{ github.token }}\n", "          GH_TOKEN: ${{ github.token }}\n          HUB: ${{ secrets.DOCKERHUB_TOKEN }}\n", "image-push step 5 names DOCKERHUB_TOKEN; the image is pushed to ghcr.io alone");
+    try imagePushDefect("image-push reads the token with the index spelling", "          GH_TOKEN: ${{ github.token }}\n", "          GH_TOKEN: ${{ github.token }}\n          HUB: ${{ secrets['DOCKERHUB_TOKEN'] }}\n", "image-push step 5 names DOCKERHUB_TOKEN; the image is pushed to ghcr.io alone");
+    try imagePushDefect("image-push pushes to docker.io", "--repository ghcr.io/komira-ai/mopm ", "--repository docker.io/komira/mopm ", "image-push step 5 names docker.io; the image is pushed to ghcr.io alone");
+    try variant("publish copies the image to docker.io", "      - name: Create the release from exactly the verified files", "      - run: skopeo copy oci:x docker://index.docker.io/komira/mopm:1\n      - name: Create the release from exactly the verified files", "publish step 5 names docker.io; the image is pushed to ghcr.io alone");
+    try tagDefect("tag holds the token in its job env", "    runs-on: ubuntu-24.04\n", "    runs-on: ubuntu-24.04\n    env:\n      HUB: ${{ secrets.DOCKERHUB_TOKEN }}\n", "tag names DOCKERHUB_TOKEN in its env; the image is pushed to ghcr.io alone");
+    try bumpDefect("bump runs only when docker.io is named in its if", push_main, "if: ${{ github.event_name == 'push' && vars.REGISTRY != 'docker.io' }}", "bump names docker.io in its if; the image is pushed to ghcr.io alone");
+    try variant("the token at the workflow's level", "permissions:\n  contents: read\n\n# One release run", "permissions:\n  contents: read\n\nenv:\n  HUB: ${{ secrets.DOCKERHUB_TOKEN }}\n\n# One release run", "the workflow's env names DOCKERHUB_TOKEN; the image is pushed to ghcr.io alone");
+}
+
 test "defect: release-image.yml has exactly the two linux legs, none skipped or optional" {
     try imageDefect("release-image.yml on a pull request", "on:\n  workflow_call:\n", "on:\n  pull_request:\n  workflow_call:\n", "not exactly workflow_call");
     try imageDefect("the arm64 leg dropped", "          - { arch: arm64, target: linux-aarch64, os: ubuntu-24.04-arm }\n", "", "the matrix lacks the leg arm64 (linux-aarch64) on ubuntu-24.04-arm");

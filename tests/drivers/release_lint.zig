@@ -530,6 +530,7 @@ pub fn problems(a: Allocator, text: []const u8, out: *Out) !void {
     try tapProblems(a, doc, out);
     try imagePushProblems(a, jv, out);
     try dockerHubProblems(a, doc, out);
+    try ghcrOnlyProblems(a, doc, out);
 }
 
 /// The action that mints an App token: used in `bump` and `tag` alone, one step each, both of the release bot App.
@@ -1195,6 +1196,38 @@ fn dockerHubProblems(a: Allocator, doc: Value, out: *Out) !void {
     if (run_at + 1 != steps.len) try c.problem(a, out, prefix ++ "release.yml: image-push-dockerhub must push in its last step (the token is given to nothing after it)", .{});
     for (steps[0..run_at], 0..) |other, i| {
         if (mentions(other, "GH_TOKEN") or mentions(other, "github.token")) try c.problem(a, out, prefix ++ "release.yml: image-push-dockerhub step {d} is given the token; only the push step is", .{i});
+    }
+}
+
+/// What no part of release.yml names: Docker Hub's token (`DOCKERHUB_TOKEN`, so `secrets.DOCKERHUB_TOKEN` and any other
+/// spelling of that secret) and the registry `docker.io`. The image is pushed to ghcr.io/komira-ai/mopm alone.
+const not_in_release = [_][]const u8{ "DOCKERHUB_TOKEN", "docker.io" };
+
+/// release.yml pushes the image to one registry, ghcr.io: no job (its `env`, `if`, `with` and every other key), no step and
+/// nothing at the workflow's level reads Docker Hub's token or names docker.io. One line per place and word.
+fn ghcrOnlyProblems(a: Allocator, doc: Value, out: *Out) !void {
+    for (c.keys(doc)) |key| {
+        if (std.mem.eql(u8, key, "jobs")) continue;
+        for (not_in_release) |word| {
+            if (mentions(c.get(doc, key).?, word)) try c.problem(a, out, prefix ++ "release.yml: the workflow's {s} names {s}; the image is pushed to ghcr.io alone", .{ key, word });
+        }
+    }
+    const jv = c.get(doc, "jobs");
+    for (c.keys(jv)) |name| {
+        const job = c.get(jv, name).?;
+        for (c.keys(job)) |key| {
+            if (std.mem.eql(u8, key, "steps")) continue;
+            for (not_in_release) |word| {
+                if (mentions(c.get(job, key).?, word)) try c.problem(a, out, prefix ++ "release.yml: {s} names {s} in its {s}; the image is pushed to ghcr.io alone", .{ name, word, key });
+            }
+        }
+        const steps = c.get(job, "steps") orelse continue;
+        if (steps != .array) continue;
+        for (steps.array.items, 0..) |st, i| {
+            for (not_in_release) |word| {
+                if (mentions(st, word)) try c.problem(a, out, prefix ++ "release.yml: {s} step {d} names {s}; the image is pushed to ghcr.io alone", .{ name, i, word });
+            }
+        }
     }
 }
 
