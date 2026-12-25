@@ -49,10 +49,7 @@ and tested with the network off. It runs as the user `user` in `/home/user`:
 docker run --rm -it -v "$PWD:/home/user/app" -w /home/user/app ghcr.io/komira-ai/mopm:1.2.3 mopm --version
 ```
 
-The same image is copied to Docker Hub as [`komira/mopm`](https://hub.docker.com/r/komira/mopm), with the same tags and the same
-digests, so `docker search mopm` and Docker Desktop find it. Prefer `ghcr.io/komira-ai/mopm`: Docker Hub limits anonymous pulls
-per IP address. To pin exactly one image, pull it by digest (`ghcr.io/komira-ai/mopm@sha256:<digest>`); a release's digest is the
-same on both registries.
+To pin exactly one image, pull it by digest (`ghcr.io/komira-ai/mopm@sha256:<digest>`).
 
 ## Goals
 

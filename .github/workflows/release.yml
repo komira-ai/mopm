@@ -61,20 +61,14 @@ name: release
 #              each architecture's manifest by digest, then the image index; a version tag that names other bytes is never pushed
 #              again; each digest read back with no credential; :latest moved only when this version is the highest release; the
 #              whole push tried again when the registry refuses the token. It holds packages: write (the job token, no secret) and
-#              writes the digests to the job summary. Only image-push-dockerhub needs it: a failed push un-releases nothing; re-run
-#              this job, then image-push-dockerhub.
-#   image-push-dockerhub after image-push, the same archives as docker.io/komira/mopm:<version> (and :latest for the highest release),
-#              only after ghcr.io/komira-ai/mopm:<version> was read with no credential and found to be this image index, so the copy
-#              has the same digests; read back from Docker Hub with no credential. Docker Hub's token is the organization secret
-#              DOCKERHUB_TOKEN, given only to the push step; without it the job ends green with a notice and writes nothing.
-#              Nothing needs it.
+#              writes the digests to the job summary. Nothing needs it: a failed push un-releases nothing; re-run this job.
 #   apt        after publish, the .debs go into the shared apt repository (the apt-deploy-read, apt-index and apt-deploy-write jobs, in up to
 #              three attempts; tools/apt_publish.zig). No job holds both the signing key (environment apt-signing) and the cloud role
 #              (environment apt-publish, OIDC): one reads the index, one merges and signs it, one writes it. Until the repository owner
 #              has made the settings, every one of these jobs ends green with a notice and writes nothing. Nothing needs them.
 #
 # A manual run (workflow_dispatch) of main is a dry run: everything up to and including verify, and image (which writes nothing),
-# then nothing: tag, publish, tap, bump, image-push, image-push-dockerhub and the apt jobs do not run. From any other branch it builds and tests the candidate and stops before attest.
+# then nothing: tag, publish, tap, bump, image-push and the apt jobs do not run. From any other branch it builds and tests the candidate and stops before attest.
 # The only write to this repository by the job token is publish (contents), under a push to main; the tag is
 # written through the release bot App's token (above). Both tag and publish run only under a push to main (bump writes to komira-internal, through the App token, and holds contents: read here), and attest (id-token, attestations), beta-macos (id-token, for farm-connect in farm-macos.yml), image-push (packages, under a push to main) and the apt jobs that hold the cloud role (id-token) by tests/drivers/release_lint.zig, which
 # also holds the order of the stages, the data flow between them and the path filter; hygiene.zig holds the
@@ -470,44 +464,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.tag.outputs.version }}
         run: '"$RUNNER_TEMP/image_push" --version "$VERSION" --repository ghcr.io/komira-ai/mopm --repo "$GITHUB_REPOSITORY" --username "$GITHUB_ACTOR" --archive "images/mopm-image-$VERSION-amd64.tar" --archive "images/mopm-image-$VERSION-arm64.tar" --work "$RUNNER_TEMP/image" --summary "$GITHUB_STEP_SUMMARY"'
-
-  # After image-push: a copy of the same image on Docker Hub, docker.io/komira/mopm (RELEASING.md, "The container image"). It pushes
-  # the image stage's archives, those bytes (no rebuild), as <version> and, for the highest release, latest, with the same tool,
-  # after it has read ghcr.io/komira-ai/mopm:<version> with no credential and found this very image index there, so both registries
-  # serve the same digests; then it reads them back from Docker Hub with no credential. The organization access token
-  # DOCKERHUB_TOKEN (username komira, the organization) is a secret of the komira-ai organization, given only to the push step as
-  # an environment variable; while it is empty (unset, or this repository not given access) the step ends green with a notice
-  # and writes nothing. The job token reads
-  # only (gh release list, for latest). Nothing needs it: a red copy un-releases nothing and leaves ghcr.io as it is; re-run this job.
-  image-push-dockerhub:
-    needs: [tag, image, image-push]
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: image-amd64
-          path: images
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: image-arm64
-          path: images
-      - name: Install Zig 0.12.0 (sha256-pinned)
-        run: echo "$(tools/install_zig.sh "$RUNNER_TEMP/zig")" >> "$GITHUB_PATH"
-      - name: Build the push tool
-        run: zig build-exe tools/image_push.zig -O ReleaseSafe -femit-bin="$RUNNER_TEMP/image_push"
-      - name: Copy the tested image archives to docker.io/komira/mopm, the digests ghcr.io serves, and read them back with no credential (a notice until the token is set)
-        env:
-          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
-          GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ needs.tag.outputs.version }}
-        run: '"$RUNNER_TEMP/image_push" --auth docker-hub --version "$VERSION" --repository docker.io/komira/mopm --same-as ghcr.io/komira-ai/mopm --repo "$GITHUB_REPOSITORY" --username komira --archive "images/mopm-image-$VERSION-amd64.tar" --archive "images/mopm-image-$VERSION-arm64.tar" --work "$RUNNER_TEMP/image" --summary "$GITHUB_STEP_SUMMARY"'
 
   # ---- The apt repository (RELEASING.md, "The apt repository"). Three jobs per attempt, split so that no job holds both the signing
   # key and the cloud role: apt-deploy-read (the role, no key) reads the current index from S3; apt-index (the key, no cloud) merges

@@ -22,13 +22,12 @@ const Registry = struct {
         if (std.mem.eql(u8, argv[0], "gh")) return .{ .ok = true, .stdout = "[{\"tagName\":\"v1.2.3\"}]", .stderr = "" };
         if (std.mem.eql(u8, verb, "login")) return .{ .ok = true, .stdout = "", .stderr = "" };
         if (std.mem.eql(u8, verb, "copy")) return .{ .ok = !r.copy_fails, .stdout = "", .stderr = if (r.copy_fails) "denied: permission_denied: write_package" else "" };
-        // inspect: the version tag is absent; a read back by digest is the blob; :latest is the index (the last copy), and so is
-        // ghcr.io's version tag read with no credential (what a copy to Docker Hub checks first).
+        // inspect: the version tag is absent; a read back by digest is the blob; :latest is the index (the last copy).
         const ref = argv[argv.len - 1];
         if (std.mem.indexOf(u8, ref, "@sha256:")) |at| {
             return .{ .ok = true, .stdout = try std.fs.cwd().readFileAlloc(a, try std.fs.path.join(a, &.{ r.blobs, ref[at + "@sha256:".len ..] }), 1 << 20), .stderr = "" };
         }
-        if (std.mem.endsWith(u8, ref, ":latest") or (std.mem.eql(u8, ref, "docker://ghcr.io/komira-ai/mopm:1.2.3") and std.mem.eql(u8, argv[3], "--no-creds"))) {
+        if (std.mem.endsWith(u8, ref, ":latest")) {
             const idx = try std.fs.cwd().readFileAlloc(a, try std.fs.path.join(a, &.{ r.blobs, "..", "..", "index.json" }), 1 << 20);
             const at = std.mem.indexOf(u8, idx, "sha256:").? + "sha256:".len;
             return .{ .ok = true, .stdout = try std.fs.cwd().readFileAlloc(a, try std.fs.path.join(a, &.{ r.blobs, idx[at .. at + 64] }), 1 << 20), .stderr = "" };
@@ -162,57 +161,13 @@ test "parseArgs: every flag, --archive repeated, skopeo and gh defaulted; an unk
     try std.testing.expect(try cmd.parseArgs(a, &.{ "--version", "1.2.3", "--repository", "r", "--repo", "o/r", "--username", "u", "--work", "w", "--summary", "s" }) == null);
 }
 
-test "docker-hub without DOCKERHUB_TOKEN: a notice and nothing else, no command, no layout, no summary; with it, ghcr.io read first and the copy pushed to docker.io" {
-    var s = try Scratch.init();
-    defer s.deinit();
-    const a = s.arena.allocator();
-    var cli = try s.cli(&.{ try s.archive("amd64"), try s.archive("arm64") });
-    cli.auth = .docker_hub;
-    cli.repository = "docker.io/komira/mopm";
-    cli.username = "komira";
-    cli.same_as = "ghcr.io/komira-ai/mopm";
-    var r = try s.registry();
-    try std.testing.expectEqualStrings(
-        "::notice title=Docker Hub copy skipped::DOCKERHUB_TOKEN is empty (the organization secret is not set or not shared with this repository), so docker.io/komira/mopm:1.2.3 was not pushed; ghcr.io/komira-ai/mopm:1.2.3 is the release's image (RELEASING.md, \"The container image\")\n",
-        (try runWith(&s, &r, cli, "")).ok,
-    );
-    try std.testing.expectEqual(@as(usize, 0), r.calls.items.len);
-    try std.testing.expectError(error.FileNotFound, s.tmp.dir.access("work", .{}));
-    try std.testing.expectError(error.FileNotFound, s.tmp.dir.access("summary.md", .{}));
-
-    const text = (try runWith(&s, &r, cli, "the-hub-token")).ok;
-    try std.testing.expectEqualStrings("skopeo inspect --raw --no-creds docker://ghcr.io/komira-ai/mopm:1.2.3", r.calls.items[0]);
-    try std.testing.expectEqualStrings(try std.fmt.allocPrint(a, "skopeo login --authfile {s}/work/auth.json --username komira --password-stdin docker.io", .{s.root}), r.calls.items[1]);
-    const want_copy = try std.fmt.allocPrint(a, "skopeo copy --all --preserve-digests --authfile {s}/work/auth.json oci:{s}/work/layout:1.2.3 docker://docker.io/komira/mopm:1.2.3", .{ s.root, s.root });
-    var copied = false;
-    for (r.calls.items) |l| {
-        if (std.mem.eql(u8, l, want_copy)) copied = true;
-        // Nothing is ever pushed to ghcr.io by the copy.
-        try std.testing.expect(!(std.mem.startsWith(u8, l, "skopeo copy") and std.mem.indexOf(u8, l, "ghcr.io") != null));
-    }
-    try std.testing.expect(copied);
-    try std.testing.expect(std.mem.endsWith(u8, text, "`ghcr.io/komira-ai/mopm:1.2.3` serves the same image index: these digests are the same on both registries.\n"));
-    try std.testing.expectEqualStrings(text, try s.tmp.dir.readFileAlloc(a, "summary.md", 1 << 20));
-}
-
-test "the token of each sign-in: GH_TOKEN (the job token) for ghcr, DOCKERHUB_TOKEN (the organization's access token) for docker-hub" {
-    try std.testing.expectEqualStrings("GH_TOKEN", cmd.Auth.ghcr.tokenEnv());
-    try std.testing.expectEqualStrings("DOCKERHUB_TOKEN", cmd.Auth.docker_hub.tokenEnv());
-}
-
-test "parseArgs: --auth is ghcr by default, docker-hub needs --same-as, and any other --auth is refused" {
+test "parseArgs: --auth and --same-as are not flags of the push (it signs in to ghcr.io with GH_TOKEN only): refused, whatever their value" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const base = [_][]const u8{ "--version", "1.2.3", "--repository", "docker.io/k/m", "--repo", "o/r", "--username", "k", "--archive", "x.tar", "--work", "w", "--summary", "s.md" };
-    try std.testing.expectEqual(cmd.Auth.ghcr, (try cmd.parseArgs(a, &base)).?.auth);
-    try std.testing.expectEqualStrings("", (try cmd.parseArgs(a, &base)).?.same_as);
-    try std.testing.expectEqual(cmd.Auth.ghcr, (try cmd.parseArgs(a, &(base ++ [_][]const u8{ "--auth", "ghcr" }))).?.auth);
-    const hub = (try cmd.parseArgs(a, &(base ++ [_][]const u8{ "--auth", "docker-hub", "--same-as", "ghcr.io/o/r" }))).?;
-    try std.testing.expectEqual(cmd.Auth.docker_hub, hub.auth);
-    try std.testing.expectEqualStrings("ghcr.io/o/r", hub.same_as);
-    // A copy that does not say what it copies is refused, as is a scheme the tool does not know.
-    try std.testing.expect(try cmd.parseArgs(a, &(base ++ [_][]const u8{ "--auth", "docker-hub" })) == null);
-    try std.testing.expect(try cmd.parseArgs(a, &(base ++ [_][]const u8{ "--auth", "quay" })) == null);
-    try std.testing.expect(try cmd.parseArgs(a, &(base ++ [_][]const u8{ "--auth", "" })) == null);
+    const base = [_][]const u8{ "--version", "1.2.3", "--repository", "ghcr.io/o/r", "--repo", "o/r", "--username", "u", "--archive", "x.tar", "--work", "w", "--summary", "s.md" };
+    try std.testing.expect(try cmd.parseArgs(a, &base) != null);
+    inline for ([_][2][]const u8{ .{ "--auth", "ghcr" }, .{ "--auth", "docker-hub" }, .{ "--same-as", "ghcr.io/o/r" } }) |extra| {
+        try std.testing.expect(try cmd.parseArgs(a, &(base ++ extra)) == null);
+    }
 }
