@@ -171,6 +171,9 @@ test "the copy holds the hand-written files and the output below its out; a path
     try fx.put("src/app/util/strings.mojo", "def s():\n    pass\n");
     try fx.put("src/app/.editor.mojo", "not a source\n");
     try fx.put("src/app/gen/.keep", "");
+    // Files committed below the out, not dot names: one the generator does not write, one it writes with other bytes.
+    try fx.put("src/app/gen/stale.mojo", "def stale():\n    pass\n");
+    try fx.put("src/app/gen/greet.mojo", "def hi():\n    return\n");
     try fx.put("proto/mopm.toml", proto_manifest);
     try fx.put("out-app/greet.mojo", "def hi():\n    pass\n");
     try fx.put("out-proto/__init__.mojo", "struct Hi:\n    pass\n");
@@ -196,6 +199,7 @@ test "the copy holds the hand-written files and the output below its out; a path
     try std.testing.expectEqualStrings("def hi():\n    pass\n", try fx.read(a, ".mopm/generated/example/app/app/gen/greet.mojo"));
     try std.testing.expectError(error.FileNotFound, fx.tmp.dir.access(".mopm/generated/example/app/app/.editor.mojo", .{}));
     try std.testing.expectError(error.FileNotFound, fx.tmp.dir.access(".mopm/generated/example/app/app/gen/.keep", .{}));
+    try std.testing.expectError(error.FileNotFound, fx.tmp.dir.access(".mopm/generated/example/app/app/gen/stale.mojo", .{}));
     try std.testing.expectEqualStrings("struct Hi:\n    pass\n", try fx.read(a, ".mopm/generated/example/proto/proto/__init__.mojo"));
 
     // A second run starts from an empty copy: a file the generator no longer writes is gone.
@@ -203,6 +207,7 @@ test "the copy holds the hand-written files and the output below its out; a path
     try fx.put("out-app/bye.mojo", "def bye():\n    pass\n");
     _ = try staged(a, fx, &given, true);
     try std.testing.expectError(error.FileNotFound, fx.tmp.dir.access(".mopm/generated/example/app/app/gen/greet.mojo", .{}));
+    try std.testing.expectError(error.FileNotFound, fx.tmp.dir.access(".mopm/generated/example/app/app/gen/stale.mojo", .{}));
     try std.testing.expectEqualStrings("def bye():\n    pass\n", try fx.read(a, ".mopm/generated/example/app/app/gen/bye.mojo"));
 }
 
