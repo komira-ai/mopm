@@ -3,7 +3,8 @@
 - Tooling is written in Zig 0.12.0. Run `zig build test` from the repository
   root before opening a pull request; CI runs it on Linux x86_64 on
   every pull request and every merge group of the merge queue (the unit tier only: the end-to-end, packer-conformance and `install.sh`
-  checks and the release run after the merge). The other platforms, Linux aarch64 and macOS (arm64), run after the merge
+  checks and the release run after the merge; on the farm, a pull request also builds the real-Mojo end-to-end targets its change
+  reaches, "Building with Buck2" below). The other platforms, Linux aarch64 and macOS (arm64), run after the merge
   (push to `main`, as the beta stage of the release), nightly and on manual dispatch; a pull request never runs them
   and no label asks for them, so a change that touches platform-specific code is checked on those platforms once it is on `main`.
   On macOS that is also the build farm's Mac workers: `farm-macos.yml` (a push to `main`, and the release's `beta-macos` stage)
@@ -64,7 +65,7 @@ Two builds describe the same program, and both stay.
   `--overlay` install and the README's program, `mopm publish --staged`, a rejected member, yank), here against a loopback registry:
   with a stand-in compiler (`tests/drivers/fake_toolchain.zig`) and a stand-in toolchain closure for `mopm sync --toolchain`
   (`tests/drivers/conda_pkg.zig`) it is a unit test; `//:group_e2e_mojo` is the same file
-  with the real Mojo 1.0.0 (beta tier, not built for a pull request).
+  with the real Mojo 1.0.0 (beta tier: on a pull request only when the change reaches it, below).
   `//:signin_e2e` is the check that the smoke-linux job of `e2e.yml` runs after every deploy against the website's sign-in and
   sandbox routes (`tests/drivers/signin_e2e.zig`, `mopm-signin-e2e`), here against a loopback site host and API host that answer
   correctly and then wrong in each way the check names.
@@ -82,11 +83,16 @@ Two builds describe the same program, and both stay.
   `mopm unit build` of the libraries and the program, `mopm pack`, and an `--overlay` install of the packed set in a fresh project where
   the program is built and run again. With a stand-in compiler and toolchain closure it is a unit test (the graph, the C build, the link line, the
   archive in the install, the lock); `//:native_workspace_mojo` is the same file with the real Mojo 1.0.0 and checks the values the
-  program prints (beta tier, not built for a pull request).
+  program prints (beta tier).
   `//:build_targets` is `mopm build` of a package (fixture `tests/e2e/pathdep`): with no program it makes the library as a `.mojoc`
   and each program of `[targets]`, and a program (by file or by target) can import the package's path dependencies, including a path
   dependency of a path dependency. With a stand-in compiler that logs its command lines it checks what mopm asked the compiler for
   (a pull request); `//:build_targets_mojo` is the same file with the real Mojo 1.0.0 and checks the program's output (beta tier).
+  The beta targets (every target that depends on the Mojo compiler, `rdeps(//..., toolchains//:mojo_compiler_1.3.0)`) run on a
+  pull request when the change reaches them: `farm.yml` builds the list `//:pr-tier` (`tools/pr_tier.zig`) writes, the unit
+  targets and each beta target whose buck2 target hash (recursive, with file contents) differs from the one at `HEAD^1`, or every
+  beta target when a file the build files load, the buckconfig or the buck2 version changed. A change that reaches none builds
+  the unit targets alone; a push to main builds `//...`. `tests/drivers/farm_tier_lint.zig` holds `farm.yml` to that list.
   `//:define_reach_mojo` (beta tier only) shows where a `-D` given to a program's `mojo build` takes effect in a library
   precompiled to a `.mojoc` with no define (fixture `tests/e2e/define_reach`, real Mojo 1.0.0): a read in a function body and
   a module-level `comptime` read both see the program's value, and a generic function's `comptime assert`s fail the

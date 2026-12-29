@@ -725,6 +725,23 @@ zig_test(  # buck-only: tools/image_push.zig, the program, run with image-push's
     **_TOOLS
 )
 
+# ---- tools/pr_tier: the targets a pull request builds on the farm (farm.yml's build step builds the list it writes) ----
+# (tools/pr_tier/tier.zig says what it selects and how. The tests drive git and buck2 through a fake; nothing here runs either.)
+zig_test(  # buck-only: the unit tests of tools/pr_tier (which real-Mojo targets a change reaches and why, the base read and the head checked out again, the failures)
+    name = "pr_tier_test",
+    src = "tools/pr_tier/lib.zig",
+    imports = glob(["tools/pr_tier/*.zig"]),
+    **_TOOLS
+)
+
+zig_exe(  # buck-only: tools/pr_tier.zig, the program farm.yml's build step runs on a pull request, not built unless the unit tests pass
+    name = "pr-tier",
+    src = "tools/pr_tier.zig",
+    imports = glob(["tools/pr_tier/*.zig"]),
+    unit_tests = [":pr_tier_test"],
+    **_TOOLS
+)
+
 # ---- Contract checks, ported from Python (tests/contract, tests/resolve*) ------
 
 # The JSON Schema validator and what it needs, shared by the contract drivers.
@@ -1784,7 +1801,11 @@ _LINT_LIBS = [
 zig_test(  # buck-only: the hygiene scan, over every file of the repository
     name = "hygiene",
     src = "tests/drivers/hygiene_test.zig",
-    imports = _LINT_LIBS + ["tests/drivers/hygiene.zig"],
+    imports = _LINT_LIBS + [
+        "tests/drivers/farm_tier_lint.zig",
+        "tests/drivers/farm_tier_lint_test.zig",  # the tests of farm_tier_lint.zig, pulled in by hygiene_test.zig
+        "tests/drivers/hygiene.zig",
+    ],
     data = _REPO_FILES,
     **_TOOLS
 )
@@ -2045,6 +2066,16 @@ zig_coverage(
 )
 
 zig_coverage(
+    name = "pr_tier_coverage",
+    blocks = False,
+    floor = "coverage/pr_tier.txt",
+    test_targets = [":pr_tier_test"],
+    # The tier; tools/pr_tier.zig, the program, only runs the processes and writes the file (farm.yml runs it on every pull
+    # request). The test file is not counted, nor lib.zig (declarations: a declaration has no line).
+    expect = ["tools/pr_tier/tier.zig"],
+)
+
+zig_coverage(
     name = "build_parity_coverage",
     blocks = False,
     floor = "coverage/build_parity.txt",
@@ -2120,6 +2151,7 @@ zig_coverage(
         "tests/drivers/autopin_lint.zig",
         "tests/drivers/contract.zig",
         "tests/drivers/errors_gen.zig",
+        "tests/drivers/farm_tier_lint.zig",
         "tests/drivers/function_zips_lint.zig",
         "tests/drivers/hygiene.zig",
         "tests/drivers/jsonschema.zig",
