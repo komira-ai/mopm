@@ -11,6 +11,11 @@ const c = @import("lint_common.zig");
 const hyg = @import("hygiene.zig");
 const Allocator = std.mem.Allocator;
 
+// The pull request tier of farm.yml's build (against BUCK's _MOJO_TOOLS) is held by its own lint, tested in its own file.
+test {
+    _ = @import("farm_tier_lint_test.zig");
+}
+
 test "every file of the repository passes the text rules, and every workflow the structure rules" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();

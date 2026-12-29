@@ -1784,7 +1784,11 @@ _LINT_LIBS = [
 zig_test(  # buck-only: the hygiene scan, over every file of the repository
     name = "hygiene",
     src = "tests/drivers/hygiene_test.zig",
-    imports = _LINT_LIBS + ["tests/drivers/hygiene.zig"],
+    imports = _LINT_LIBS + [
+        "tests/drivers/farm_tier_lint.zig",
+        "tests/drivers/farm_tier_lint_test.zig",  # the tests of farm_tier_lint.zig, pulled in by hygiene_test.zig
+        "tests/drivers/hygiene.zig",
+    ],
     data = _REPO_FILES,
     **_TOOLS
 )
@@ -2120,6 +2124,7 @@ zig_coverage(
         "tests/drivers/autopin_lint.zig",
         "tests/drivers/contract.zig",
         "tests/drivers/errors_gen.zig",
+        "tests/drivers/farm_tier_lint.zig",
         "tests/drivers/function_zips_lint.zig",
         "tests/drivers/hygiene.zig",
         "tests/drivers/jsonschema.zig",
