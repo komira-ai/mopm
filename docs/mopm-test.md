@@ -9,7 +9,7 @@ codes. The code is `src/cli/test_cmd.zig` and `src/core/test_*.zig`.
 mopm test [<path>...] [--prefix <dir>] [--timeout <seconds>] [--memory <MiB>]
           [--opt-level <0-3>] [--format human|json] [--junit <file>]
           [--allow-empty] [--strict-discovery] [--retries <n>] [--deny-flaky]
-          [<setting>] [<selection>] [-- <pattern>...]
+          [<setting>] [--generated <package name>/<id>=<dir>]... [<selection>] [-- <pattern>...]
 mopm test --list [--check [--strict-discovery] [--prefix <dir>] [<setting>]]
           [<selection>] [<path>...] [-- <pattern>...]
 <selection>: [--skip <pattern>]... [--exact] [--ignored | --include-ignored]
@@ -39,7 +39,7 @@ mopm test --list [--check [--strict-discovery] [--prefix <dir>] [<setting>]]
    ([configuration](configuration.md), `[build]`; every case in `spec/build-settings.md`). A refused setting stops
    the run with exit status 2 before anything is built, and so does a `mopm.toml` mopm cannot read or refuses when
    `--runs-on` or `--host` is given; without them such a file counts as no setting, as before. With no setting there is no
-   define. A test is not refused on macOS for `aws-lambda` or `cloud-run`: it does not start a place's entry. The
+   define. A package with a `[generated.<id>]` table is tested with `--generated <package name>/<id>=<dir>` for each table of the package and of its path dependencies ([configuration](configuration.md), `[generated.<id>]`); without it `mopm test` stops with exit status 2 naming the table and the option, and `--list` needs none. A test is not refused on macOS for `aws-lambda` or `cloud-run`: it does not start a place's entry. The
    binary is
    `target/mopm/bin/<hash>/<stem>`.
 3. **Listing check.** Each binary runs once with `--skip-all`, and the names

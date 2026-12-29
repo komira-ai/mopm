@@ -168,6 +168,20 @@ A package's name is a full name, `<namespace>/<name>`, such as `komira-ai/json`.
   `"cloud-run"` or `"machine"`; `host` (`"shared"` or `"owned"`) is required
   with `"machine"` and refused with any other place. Only a package with
   programs (`[targets] bins`) may have the table.
+- `[generated.<id>]`: a library source that a generator writes and that is not
+  committed. `<id>` is a lower-case identifier, as a native's id. `generator`
+  (required, a non-empty string) is the generator's name and version as text;
+  mopm never runs or fetches it, and a generator whose output changes for the
+  same inputs bumps the text. `inputs` (required, a non-empty array) are globs of
+  the package's own files that the generator reads, with the rules of a native's
+  `srcs`: relative, no `..`, no `.` or empty segment. `out` (required) is the
+  directory the output becomes, relative to the package, with the same path
+  rules. The table has no other key: an unknown key is refused. `mopm plan`
+  hashes the inputs into a `generate` unit, and a build system runs the generator
+  and gives its output to `mopm unit build` or, with no build system, to `mopm
+  build`, `run`, `repl` and `test` with `--generated <full name>/<id>=<dir>`
+  (`unit-graph.md`, "Generated sources"). `mopm metadata` does not print the
+  table. `mopm.lock` does not change.
 
 ## Other tools' settings: `[package.metadata]`
 
@@ -287,5 +301,16 @@ untrusted; `description` and `license` are plain text to escape, never markup.
   manifests name in several namespaces gives no path through it), and a clash found before
   resolution shows a registry package's requirement in quotes in place of its
   version.
+- A generated source stays out of the tree and out of its own inputs. `out` is
+  the library directory (`[targets] lib`, else `src/<import name>`) or below it.
+  No two tables have `out`s that are equal or one below the other. An input
+  never lies under an `out`: the part of its pattern before any wildcard
+  segment (the whole pattern when it has none) is not an `out` and is not below
+  one. These are refused when `mopm.toml` is read. An input that matches no file,
+  or whose literal path is or passes through a symbolic link, is refused when
+  `mopm plan` hashes it, and a file in the tree below an `out` is refused by
+  `plan`, `stage`, `publish` and `pack` (the generated directory is not
+  committed: delete it). A mopm older than this table refuses the manifest in
+  every command with `unknown key 'generated' in mopm.toml`.
 - A package that links natives lists, in its generated metadata, every native
   library it needs from other packages.

@@ -1,6 +1,6 @@
 # A library built from a generator's output that is not committed
 
-Status: proposed. The decisions it carries out: generated code is not checked in (2026-11-28), and the committed
+Status: approved. The decisions it carries out: generated code is not checked in (2026-11-28), and the committed
 lock records each generator and its inputs, not the bytes it writes (2026-11-29).
 
 Facts below are at mopm `f562584`, buildrules `777bb5f` and komira `824f7d2` (each repository's main when this was
@@ -41,10 +41,10 @@ and every build generates.
 
 ## What changes, and what does not
 
-- **A package without generated sources:** nothing. Its manifest, lock, unit graph (byte for byte, still format 6),
+- **A package without generated sources:** nothing. Its manifest, lock, unit graph (byte for byte, still format 6, or 7 when it has a build setting),
   keys and builds are what they are today.
 - **A package with them:** its manifest has a `[generated.<id>]` table, and the generated directory is no longer in
-  the tree. Its graph, and the graph of every package that has it as a path dependency, is format 7.
+  the tree. Its graph, and the graph of every package that has it as a path dependency, is format 8.
 - **An installer:** nothing (section 4). A published package holds the compiled `.mojoc`, never library sources.
 - **A person without Buck2:** `mopm build` and `mopm test` take the generator's output by hand (`--generated`,
   section 1) and mopm compiles it.
@@ -105,7 +105,7 @@ missing when an `out` covers it. Today a missing default library directory means
 (`src/core/unit_graph.zig:602`, `has no library directory`); in both places a directory an `out` covers counts as
 present.
 
-### The graph: format 7
+### The graph: format 8
 
 Each table is a unit of kind `generate`, `generate:<full name>/<id>` (like a native unit, it has no
 `#mojo<version>`: generating does not depend on the Mojo version):
@@ -136,18 +136,20 @@ A library's key hashes the key of each unit it names, as it hashes a built nativ
 its natives). The `generate` unit's key covers its declaration, the generator text and the inputs, so an input edit
 or a generator version bump moves the library's key and every key above it.
 
-`unit_graph` is 7 for a graph that has a `generate` unit, and 6, byte for byte as today, for every other graph. This
-is how formats 3, 4 and 5 were added (`CHANGELOG.md`, `tests/compat/v0.0.108/core/unit_graph.zig:25-47`): a reader
-that does not know the new field would build without it, so a graph that has one says so in its number. Since
-format 6 the current code writes one number always (`src/core/unit_graph.zig:35`); format 7 brings back a number
-that depends on what the graph holds. mopm's reader today accepts exactly 6 (`src/cli/unit_cmd.zig:120`), and
-buildrules' accepts 1 to 6 (`cli/src/mojo_lock.zig:325`, `rules/mojo/system_libs.bzl:33`), so each refuses a format
-7 graph with the message it has: `<file> is unit graph format 7; this mopm reads 6`, and buildrules' `a newer
-format needs a newer buildrules: update buildrules`.
+`unit_graph` is 8 for a graph that has a `generate` unit, whatever else it holds (a graph with a generate unit and a
+build setting is 8 as well: 8 implies that 7's fields are known), and otherwise 7 for a graph with a build setting and
+6 for every other graph, byte for byte as today. This is how formats 3, 4, 5 and 7 were added (`CHANGELOG.md`,
+`tests/compat/v0.0.108/core/unit_graph.zig:25-47`): a reader that does not know the new field would build without it,
+so a graph that has one says so in its number. Since format 7 the writer picks 6 or 7 by what the graph holds
+(`format_version` and `format_setting` in `src/core/unit_graph.zig`); 8 is added the same way (`format_generated`).
+mopm's reader today accepts 6 and 7 (`formatProblem`, `src/cli/unit_cmd.zig`), and buildrules' accepts 1 to 6
+(`cli/src/mojo_lock.zig:325`, `rules/mojo/system_libs.bzl:33`), so the previous mopm refuses a format 8 graph with
+`<file> is unit graph format 8; this mopm reads 6 and 7`, and buildrules with `a newer format needs a newer
+buildrules: update buildrules`. This mopm reads 6, 7 and 8 and refuses 9 and above.
 
-The build-settings design (`build-settings.md`) also adds a format for a graph whose program units carry a build
-setting. The two are independent: whichever lands first takes 7 and the other 8, and the second to land updates the
-number in the other document.
+The build-settings design (`build-settings.md`) also added a format, for a graph whose program units carry a build
+setting. It landed first and took 7, so a graph with a `generate` unit is 8, and a graph with both a `generate` unit and
+a build setting is 8.
 
 ### Where generation runs: the build, staged by `mopm unit build`
 
@@ -157,14 +159,15 @@ number in the other document.
 A `lib` unit with generated sources takes one `--generated` for each `generate` unit it names; `<dir>` is that
 generator's output, as the build system made it in this build. Only a `lib` unit has generated sources: a `test` or
 `bin` unit's `srcs` are its own file, and it imports the library's `.mojoc`, so `unit test` and the build of a
-`test` or `bin` unit refuse `--generated` as an option no unit names. Before anything runs (`verify`,
-`src/core/unit_run.zig:67`), mopm refuses a missing `--generated`, one the unit does not name, and in `<dir>` a
+`test` or `bin` unit refuse every `--generated` as an option no unit names. Before anything runs (`verify`,
+`verify` in `src/core/unit_run.zig`), mopm refuses a missing `--generated`, one the unit does not name, and in `<dir>` a
 symbolic link, anything that is not a regular file or a directory, a name starting with `.`, a file that is not
 `.mojo` (a library source is Mojo), a name `plan` would take for a test file and leave out of a library
 (`test_harness.isTestPath`, `src/core/test_harness.zig:49`: on the path from the package directory, a
 `test_*.mojo` whose first directory is `tests`, or whose first directory is `src` and whose direct parent is
-`tests`), and an empty directory. No hash of the output is checked. Then it stages every `.mojo` file of `<dir>`
-below the library root at `out` with the other sources (`stage`, `src/core/unit_run.zig:246`). A `generate` unit
+`tests`; since the graph does not name the package directory, `unit build` checks the path from every directory above
+the library root, a superset of that test), and an empty directory. No hash of the output is checked. Then it stages every `.mojo` file of `<dir>`
+below the library root at `out` with the other sources (`stage`, `src/core/unit_run.zig`). A `generate` unit
 given to `mopm unit build` is refused, as a native unit is: the build system runs the generator.
 
 ### The other mopm commands
@@ -178,13 +181,20 @@ given to `mopm unit build` is refused, as a native unit is: the build system run
   job, which reads the tree; buildrules' `mojo_conda` stages no library directory (`rules/mojo/pack.bzl:37-87`,
   `workspace_tree`: "Nothing else of the package is staged"), so the packages it packs carry no digest today
   (`source_digest.zig:96-110`), and this does not change that.
-- The commands that compile from the tree themselves, `mopm build` and `mopm test` and also `mopm run`, `mopm repl`
-  and `mopm build <file>` (which put each path dependency's directory on the import path,
-  `build_cmd.importDirsHere`), take `--generated <full name>/<id>=<dir>` for each table of the package and of its
-  path dependencies, with the refusals of `mopm unit build`, copy the library with the `.mojo` files of `<dir>` below
-  its `out` into a scratch tree under `.mopm/`, and compile that. Without the option they refuse such a package,
-  naming the table and the option. A person without a build system runs the generator by hand and mopm compiles
-  what it wrote; mopm still runs no generator.
+- The commands that compile from the tree themselves, `mopm build`, `mopm build <file>`, `mopm run`, `mopm repl` and
+  `mopm test`, take `--generated <full name>/<id>=<dir>` for each table of the package in the current directory and of
+  its path dependencies, with the refusals of `mopm unit build` (the test-file name is checked against the exact
+  package directory). mopm copies each library that has tables (its hand-written files, nothing below an `out`) with
+  the `.mojo` files of each `<dir>` below its `out` into a scratch tree, `.mopm/generated/<namespace>/<name>/<name>/`,
+  and puts `-I .mopm/generated/<namespace>/<name>` first among the import directories, so that it shadows the tree's
+  copy; `mopm build` precompiles the scratch copy for the root library. Today only `mopm build` and `mopm build <file>`
+  put the path dependencies' directories on the import path (`build_cmd.importDirsHere`), `mopm test` passes
+  `-I <root>/src`, and `mopm run` and `repl` pass no import directory; they gain the scratch `-I` only when a package has
+  tables. Without a `--generated` for a table, the command refuses naming the table and the option (exit 1 for `build`,
+  `run` and `repl`, exit 2 for `test`), and a `--generated` that names no table is refused too. With `--print-cmd` the
+  directories are checked and the commands printed, but nothing is written. `mopm test --list` compiles nothing and
+  needs no `--generated`. A project with no tables and no `--generated` has every command line unchanged. A person
+  without a build system runs the generator by hand and mopm compiles what it wrote; mopm still runs no generator.
 - `mopm lock`, `update`, `sync`, `add`, `remove`, `tree` and `metadata` parse the table (the manifest must parse) and
   ignore it; `pack` reads it for the digest (above). `link-plan` reads installed packages' `.mopm.json` and no
   manifest.
@@ -193,14 +203,14 @@ given to `mopm unit build` is refused, as a native unit is: the build system run
 
 | reader | code | what it learns |
 |---|---|---|
-| mopm, writer | `src/core/unit_graph.zig` (`build`, `render`, `keyOf`, `libSrcs`, `defaultLib`, the path-dependency branch at :602), `src/cli/plan_cmd.zig` | hash the inputs; print `generate` units, `generated` on the library, format 7; the exit 4 above |
-| mopm, `unit build` / `unit test` | `src/cli/unit_cmd.zig` (`formatProblem` :120), `src/core/unit_run.zig` (`verify`, `stage`) | read 6 and 7; `--generated`; refuse a `generate` unit |
-| mopm tests and goldens | `src/core/unit_graph_*_test.zig`, the in-source graph texts of `unit_graph.zig`, `tests/drivers/{resolve_e2e,examples,native_static,native_workspace}_test.zig` | unchanged for format 6; new cases for 7 |
+| mopm, writer | `src/core/unit_graph.zig` (`build`, `render`, `keyOf`, `libSrcs`, `defaultLib`, the path-dependency branch, `has no library directory`), `src/cli/plan_cmd.zig` | hash the inputs; print `generate` units, `generated` on the library, format 8; the exit 4 above |
+| mopm, `unit build` / `unit test` | `src/cli/unit_cmd.zig` (`formatProblem`), `src/core/unit_run.zig` (`verify`, `stage`) | read 6, 7 and 8; `--generated`; refuse a `generate` unit |
+| mopm tests and goldens | `src/core/unit_graph_*_test.zig`, the in-source graph texts of `unit_graph.zig`, `tests/drivers/{resolve_e2e,examples,native_static,native_workspace}_test.zig` | unchanged for format 6; new cases for 8 |
 | mopm site | `site/test/docs-values.test.ts:172` pins the library-directory expression of `unit_graph.zig` | keeps passing if that expression stays |
-| buildrules, the table | `cli/src/mojo_lock.zig` (`parseGraph`, `newest_format`), `cli/src/mojo_cmd.zig` (`sync`, `check`), `cli/src/mojo_plan.zig`, `cli/src/mojo_versions.zig` | read 7; `generate` units; a library's `generated` (section 2) |
+| buildrules, the table | `cli/src/mojo_lock.zig` (`parseGraph`, `newest_format`), `cli/src/mojo_cmd.zig` (`sync`, `check`), `cli/src/mojo_plan.zig`, `cli/src/mojo_versions.zig` | read 8; `generate` units; a library's `generated` (section 2) |
 | buildrules, committed form | `rules/mojo/tools/graph_norm.zig` (`identityOnly`, which edits mopm's text by its line layout) | drop the `srcs` and `key` of a path dependency's `generate` unit, as it drops them from that dependency's `lib` unit, and keep the unit, which the dependent's `generated` check needs |
 | buildrules, checks | `rules/mojo/tools/table_check.zig` (`:table`), `rules/mojo/tools/files_check.zig` (`:check`), `ci/lock_hashes_check.zig` | nothing new: a `generate` unit's inputs are files of the tree, with a path and a sha256 like any source |
-| buildrules, rules | `rules/mojo/defs.bzl` (`mojo_package` :414, `unit_slice` :158), `unit.bzl`, `system_libs.bzl` (`NEWEST_FORMAT`, `compile_format`), `link.bzl`, `names.bzl`, `subdirs.bzl`, `versions.bzl`, `check.bzl` | format 7; the `generated` attribute (section 2) |
+| buildrules, rules | `rules/mojo/defs.bzl` (`mojo_package` :414, `unit_slice` :158), `unit.bzl`, `system_libs.bzl` (`NEWEST_FORMAT`, `compile_format`), `link.bzl`, `names.bzl`, `subdirs.bzl`, `versions.bzl`, `check.bzl` | format 8; the `generated` attribute (section 2) |
 | buildrules, its own checks | `ci/native_library.bzl`, `ci/negative.bzl`, `ci/subdirs.bzl`, `ci/system_libs.bzl`, `ci/mojo_versions.bzl` | unchanged for their format 6 graphs |
 | komira | every `src/<package>/buildrules.mojo.lock.bzl` (written by `buildrules mojo sync`, loaded by its `buildrules.mojo.bzl` for buildrules' rules) | nothing in komira's own code parses them |
 | komira | `release/mopm_native_ids.bzl` (loads each `GRAPH`; reads `units`, `id`, `package`, and `kind == "native"` at :90) | nothing: a `generate` unit fails the kind test |
@@ -216,17 +226,17 @@ and mopm's `rules/buck2` and `rules/bazel` are placeholders.
 |---|---|---|
 | this mopm and buildrules | a package without generated sources | the same graph and table, byte for byte |
 | an older mopm | a manifest with `[generated]` | refused: `unknown key 'generated' in mopm.toml` |
-| an older mopm | a format 7 graph | refused by `mopm unit` with its format message |
-| an older buildrules | a format 7 graph | refused by `sync`, `check` and the rules: update buildrules |
+| an older mopm | a format 8 graph | refused by `mopm unit` with its format message |
+| an older buildrules | a format 8 graph | refused by `sync`, `check` and the rules: update buildrules |
 | this mopm | a format 6 graph, or a lock from an older mopm | read as today |
 
 The test that runs the previous release on new data is new, `//:compat_generated`: it vendors the `src/core`
 readers of the release before this change under `tests/compat/v0.0.<n>/`, as `tests/compat/v0.0.108/` is vendored
 (its README: the core only, since `src/cli` imports the core as `mopm_core`), and asserts the second row with the old
-manifest reader, that the old `unit_graph.parse` reads a format 7 graph only as far as its number (the third row's
-refusal text is in `src/cli/unit_cmd.zig`, held by that file's own test of format 7), and the last row with these
+manifest reader, that the old `unit_graph.parse` reads a format 8 graph only as far as its number (the third row's
+refusal text is in `src/cli/unit_cmd.zig`, held by that file's own test of format 8), and the last row with these
 readers on the previous release's data. The fourth row is buildrules' own: its existing test that a format above
-`newest_format` is refused holds it today, and brief 4 keeps that test for format 8.
+`newest_format` is refused holds it today, and brief 4 keeps that test for format 9.
 
 ## 2. buildrules
 
@@ -494,7 +504,7 @@ generator build in every sync, and an order for the first conversion.
 
 Each lands alone. Pull requests 1 and 2 can start at once, in parallel.
 
-1. **mopm: the generated source.** The manifest table, format 7, `--generated` for `unit build`, `build`, `test`,
+1. **mopm: the generated source.** The manifest table, format 8, `--generated` for `unit build`, `build`, `test`,
    `run` and `repl`, the digest with the inputs, the specs, and `//:compat_generated`. After it: mopm can plan and
    build a library from uncommitted generator output; every other project is unchanged. Its merge releases mopm by
    itself (`RELEASING.md`: releases are automatic from main once every stage is green); nobody cuts it. Pull request
@@ -504,7 +514,7 @@ Each lands alone. Pull requests 1 and 2 can start at once, in parallel.
    and `release-macos.yml` compares their macOS output with it.
 3. **komira: the generated header's regeneration clause deleted** (step 2). After 2. After it: the nine committed
    directories, their tables and the goldens carry the final header.
-4. **buildrules: build a package with generated sources.** After mopm's release. Format 7, `generated` in
+4. **buildrules: build a package with generated sources.** After mopm's release. Format 8, `generated` in
    `mojo_package`, a unit's sources through a `glob`, the new mopm pin, and `examples/mojo/generated` converted.
    After it: buildrules builds such a package; every other package is unchanged.
 5. **komira: pin that mopm and buildrules** (step 3). After 4. After it: no behaviour changes; the tables name the
@@ -520,8 +530,8 @@ Each lands alone. Pull requests 1 and 2 can start at once, in parallel.
 
 **1. mopm (komira-ai/mopm): a library source generated by the build.** Add `[generated.<id>]` (`generator`, `inputs`,
 `out`) to the manifest with the rules of section 1; in `plan`, hash each table's inputs, refuse (exit 4) a file
-below an `out`, and print `generate` units, a library's `generated` and format 7 only when there is one, with the
-library's key hashing each `generate` unit's key; `mopm unit build` and `unit test` read formats 6 and 7, and
+below an `out`, and print `generate` units, a library's `generated` and format 8 only when there is one, with the
+library's key hashing each `generate` unit's key; `mopm unit build` and `unit test` read formats 6, 7 and 8, and
 `unit build` of a `lib` unit takes `--generated` and stages it with the refusals of section 1; `source_sha256`
 with the inputs' lines in `stage`, `publish` and `pack`; `mopm build`, `test`, `run` and `repl` take `--generated`
 and refuse such a package, or a path dependency with a table, without it. Update `spec/unit-graph.md`,
@@ -534,7 +544,7 @@ and an unused `--generated`, and without the option; `mopm run` and `mopm build 
 has a table, with and without the option; a path dependency whose library directory is an `out`; a format 6 graph
 read unchanged; the digest equal to one made from the manifest, the hand-written files and the inputs' lines,
 whatever the generated bytes; `//:compat_generated` (the previous release's core readers on new data, and these
-readers on the previous release's); `unit_cmd`'s format test for 7 and 8; a `generate` unit given to `unit build`
+readers on the previous release's); `unit_cmd`'s format test (6, 7 and 8 read, 9 refused); a `generate` unit given to `unit build`
 refused; an `out` outside the library directory, overlapping `out`s and an input below an `out` refused by the
 manifest; `stage`, `publish` and `pack` refusing a file below an `out`.
 
@@ -561,18 +571,18 @@ section 3 lists, on the new text and versions; the golden tests on the copied go
 `<name>_fresh` of the nine green on the pull request; `:command_agreement` holding the command where it is still
 spelled; no change to the tables of `calendar`, `calendar_ics` and `supervisor_proto`.
 
-**4. buildrules (komira-ai/buildrules): build a mopm package that has generated sources.** Read format 7 in the CLI
+**4. buildrules (komira-ai/buildrules): build a mopm package that has generated sources.** Read format 8 in the CLI
 (`mojo_lock.zig`, `graph_norm.zig`, `mojo_cmd.zig`) and the rules (`NEWEST_FORMAT`, `compile_format`,
 `unit_slice`); `graph_norm.zig` drops a path dependency's `generate` unit's `srcs` and `key` and keeps the unit; add
 `generated = {id: target}` to `mojo_package` with the checks both ways as a validation (not a load failure), the
 `generated_<id>` aliases declared from the attribute, a unit's sources taken through a `glob` of the graph's paths
 (so a missing file is refused at `unit.bzl:112`, not at load), `--generated` on the `:lib_ungated` compile, and the
 generated files among the inputs of the coverage tree; pin the mopm release; convert `examples/mojo/generated` to a
-generator that is a build target. Tests: a format 7 fixture through sync, check and the rules; the first conversion
+generator that is a build target. Tests: a format 8 fixture through sync, check and the rules; the first conversion
 (a package whose `generated` entry its committed table lacks, and whose table names a deleted file, loads, fails at
 `unit.bzl:112` and the validation, and builds after a sync); a missing and an extra `generated` entry; a changed
 input through `check`; a package with a coverage floor and a generated source through `:coverage`; `lock_hashes` on
-a table with a `generate` unit; the existing refusal of a format above `newest_format`, for 8; format 6 fixtures
+a table with a `generate` unit; the existing refusal of a format above `newest_format`, for 9; format 6 fixtures
 unchanged.
 
 **5. komira (komira-ai/komira): pin the new mopm and buildrules.** Bump `.buckconfig`'s buildrules commit, the
