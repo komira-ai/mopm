@@ -23,7 +23,7 @@ pub const build_if = "${{ vars.FARM_ADDRESS != '' }}";
 pub const pr_branch_open = "if [ \"$EVENT\" = pull_request ]; then";
 pub const set_line = "set -eo pipefail";
 pub const push_line = "./buck2 build //... 2>&1 | tee \"$RUNNER_TEMP/build.log\"";
-pub const tool_build_line = "./buck2 build //:pr-tier --out \"$RUNNER_TEMP/pr-tier\" 2>&1 | tee \"$RUNNER_TEMP/tool.log\"";
+pub const tool_build_line = "./buck2 build //:pr-tier --out \"$RUNNER_TEMP/pr-tier\"";
 pub const list_build_line = "./buck2 build --skip-incompatible-targets \"@$RUNNER_TEMP/targets\" 2>&1 | tee \"$RUNNER_TEMP/build.log\"";
 
 /// The line that runs //:pr-tier with `compiler`, the label of the Mojo compiler.

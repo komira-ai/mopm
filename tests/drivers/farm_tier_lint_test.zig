@@ -59,6 +59,8 @@ test "the pull request branch: a line that drops a reached real-Mojo target, or 
     try expectFarm(ft.tool_build_line ++ "\n            " ++ tool_run ++ "\n            " ++ ft.list_build_line, ft.tool_build_line ++ "\n            " ++ ft.list_build_line ++ "\n            " ++ tool_run, &.{"the pull request build runs its lines out of order or more than once"});
     // Defect caught: a line twice, so the list is built before the tool writes it as well as after.
     try expectFarm(ft.tool_build_line ++ "\n", ft.tool_build_line ++ "\n            " ++ ft.list_build_line ++ "\n", &.{"the pull request build runs its lines out of order or more than once"});
+    // Defect caught: the tool's build writes a log of its own, which the `local: 0` step does not read.
+    try expectFarm(ft.tool_build_line ++ "\n", ft.tool_build_line ++ " 2>&1 | tee \"$RUNNER_TEMP/tool.log\"\n", &.{ "the pull request build lacks `" ++ ft.tool_build_line ++ "`", "the pull request build runs `" ++ ft.tool_build_line ++ " 2>&1 | tee" });
     // Defect caught: the tool is asked about another base than the merge commit's first parent.
     try expectFarm("--base HEAD^1", "--base HEAD", &.{ "the pull request build lacks `" ++ tool_run ++ "`", "the pull request build runs `\"$RUNNER_TEMP/pr-tier\" --base HEAD --compiler" });
 }

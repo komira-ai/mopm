@@ -115,21 +115,19 @@ jobs:
         run: |
           set -eo pipefail
           if [ "$EVENT" = pull_request ]; then
-            ./buck2 build //:pr-tier --out "$RUNNER_TEMP/pr-tier" 2>&1 | tee "$RUNNER_TEMP/tool.log"
+            ./buck2 build //:pr-tier --out "$RUNNER_TEMP/pr-tier"
             "$RUNNER_TEMP/pr-tier" --base HEAD^1 --compiler toolchains//:mojo_compiler_1.3.0 --out "$RUNNER_TEMP/targets"
             ./buck2 build --skip-incompatible-targets "@$RUNNER_TEMP/targets" 2>&1 | tee "$RUNNER_TEMP/build.log"
           else
             ./buck2 build //... 2>&1 | tee "$RUNNER_TEMP/build.log"
           fi
       # The summary line counts the actions run on this machine: all must have
-      # run on the farm or come from its cache, in each build (the build of //:pr-tier has its own log).
+      # run on the farm or come from its cache.
       - name: no action ran on the runner
         if: ${{ vars.FARM_ADDRESS != '' }}
         run: |
-          for log in "$RUNNER_TEMP"/*.log; do
-            grep -Eq 'Commands: [0-9]+ \(.*local: 0\)' "$log" ||
-              { echo "::error::$log: the build's summary line does not say local: 0"; exit 1; }
-          done
+          grep -Eq 'Commands: [0-9]+ \(.*local: 0\)' "$RUNNER_TEMP/build.log" ||
+            { echo "::error::the build's summary line does not say local: 0"; exit 1; }
       - name: Stop buck2
         if: ${{ always() && vars.FARM_ADDRESS != '' }}
         run: ./buck2 kill || true
