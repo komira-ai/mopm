@@ -3,8 +3,9 @@
 //! holds no generated source: they take the output of each generator of the package in this directory and of its path
 //! dependencies, check it as `mopm unit build` does (src/core/generated.zig), and compile a copy of each library that has
 //! one, its hand-written files with the output below its `out`, made in the scratch tree
-//! `.mopm/generated/<namespace>/<name>/<name>`. mopm runs no generator. A project with no `[generated]` table, given no
-//! option, is not touched: every command line is what it was.
+//! `.mopm/generated/<namespace>/<name>/<name>`. A program beside a library directory that has a copy is compiled from a copy
+//! of it beside the library's copy (`program`), since Mojo searches a program's own directory before every `-I`. mopm runs
+//! no generator. A project with no `[generated]` table, given no option, is not touched: every command line is what it was.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -113,6 +114,16 @@ pub fn prepareIn(arena: Allocator, root: []const u8, given: []const generated.Gi
 pub const Staged = struct {
     include_dirs: []const []const u8 = &.{},
     root_lib: ?[]const u8 = null,
+    /// Each copy with the directory of the tree it stands in for, in the order of `include_dirs` (`program` reads it).
+    copies: []const Copy = &.{},
+};
+
+/// A copy of a library, and where the library directory it copies sits in the tree.
+pub const Copy = struct {
+    /// The directory of the tree that holds the library directory (`.` for the project directory itself).
+    tree_parent: []const u8,
+    /// The directory that holds the copy: the import directory of `Staged.include_dirs`.
+    parent: []const u8,
 };
 
 pub const Prepared = union(enum) {
@@ -148,16 +159,18 @@ pub fn prepare(arena: Allocator, root: []const u8, packages: []const Package, gi
         }
     }
     var includes = std.ArrayList([]const u8).init(arena);
+    var copies = std.ArrayList(Copy).init(arena);
     var root_lib: ?[]const u8 = null;
     for (packages) |p| {
         const parent = try under(arena, root, try std.fmt.allocPrint(arena, "{s}/{s}/{s}", .{ scratch_dir, p.namespace, p.name }));
         const copy = try std.fs.path.join(arena, &.{ parent, p.name });
+        const lib = try under(arena, root, if (p.dir.len == 0) p.lib else try std.fmt.allocPrint(arena, "{s}/{s}", .{ p.dir, p.lib }));
         try includes.append(parent);
+        try copies.append(.{ .tree_parent = std.fs.path.dirname(lib) orelse ".", .parent = parent });
         if (p.dir.len == 0) root_lib = copy;
         if (!write) continue;
         try std.fs.cwd().deleteTree(parent);
         try std.fs.cwd().makePath(copy);
-        const lib = try under(arena, root, if (p.dir.len == 0) p.lib else try std.fmt.allocPrint(arena, "{s}/{s}", .{ p.dir, p.lib }));
         try copyLibrary(arena, lib, copy, p);
         for (p.tables) |t| {
             const key = try keyOf(arena, p, t);
@@ -166,7 +179,55 @@ pub fn prepare(arena: Allocator, root: []const u8, packages: []const Package, gi
             }
         }
     }
-    return .{ .ok = .{ .include_dirs = includes.items, .root_lib = root_lib } };
+    return .{ .ok = .{ .include_dirs = includes.items, .root_lib = root_lib, .copies = copies.items } };
+}
+
+/// The file a program is compiled from (`program`).
+pub const Program = struct {
+    file: []const u8,
+    /// The program's own directory when `file` is a copy of it: an import directory after the copies, so that the program
+    /// still imports the other modules beside it. Null when the program is compiled where it is.
+    own_dir: ?[]const u8 = null,
+};
+
+/// The file to compile for the program `file` (relative to the current directory, or absolute). Mojo searches a
+/// program's own directory before every `-I`, so a program in the directory of the tree that holds a library directory
+/// with generated sources (`src/main.mojo` beside `src/<name>`) would import the tree's library, which lacks them, and
+/// not its copy. Such a program is compiled from a copy of it in the copy's parent, beside the copy (written when
+/// `write`; with `--print-cmd` only its path is given), with its own directory as an import directory after the copies.
+/// Any other program, and a program that cannot be read (the compiler reports it), is compiled where it is.
+pub fn program(arena: Allocator, staged: Staged, file: []const u8, write: bool) !Program {
+    if (staged.copies.len == 0) return .{ .file = file };
+    const cwd = std.fs.cwd();
+    cwd.access(file, .{}) catch return .{ .file = file };
+    const own = std.fs.path.dirname(file) orelse ".";
+    const real = try realOrNull(arena, own) orelse return .{ .file = file };
+    for (staged.copies) |c| {
+        const tree = try realOrNull(arena, c.tree_parent) orelse continue;
+        if (!std.mem.eql(u8, real, tree)) continue;
+        const dest = try std.fs.path.join(arena, &.{ c.parent, std.fs.path.basename(file) });
+        // `prepare` made the copy's parent when it wrote the copy.
+        if (write) try cwd.copyFile(file, cwd, dest, .{});
+        return .{ .file = dest, .own_dir = own };
+    }
+    return .{ .file = file };
+}
+
+/// The real path of `path`, or null when it cannot be resolved (it does not exist).
+fn realOrNull(arena: Allocator, path: []const u8) Allocator.Error!?[]const u8 {
+    return std.fs.cwd().realpathAlloc(arena, path) catch |e| switch (e) {
+        error.OutOfMemory => error.OutOfMemory,
+        else => null,
+    };
+}
+
+/// `dirs` with `extra` after them, unless it is one of them already or null.
+pub fn withDir(arena: Allocator, dirs: []const []const u8, extra: ?[]const u8) Allocator.Error![]const []const u8 {
+    const d = extra orelse return dirs;
+    for (dirs) |x| {
+        if (std.mem.eql(u8, x, d)) return dirs;
+    }
+    return std.mem.concat(arena, []const u8, &.{ dirs, &.{d} });
 }
 
 /// Whether `key` (`<full name>/<id>`) names a table of `packages`.

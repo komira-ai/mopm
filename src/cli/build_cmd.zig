@@ -64,6 +64,9 @@ pub const Inputs = struct {
     /// The copy of the library with its generated sources (src/cli/generated_tree.zig), precompiled in place of
     /// `targets.lib`; null when the package has none.
     lib_copy: ?[]const u8 = null,
+    /// The file each program of `targets.bins` is compiled from, in order (`generated_tree.program`): a copy beside the
+    /// library's copy for a program beside the library directory. Empty when every program is compiled where it is.
+    programs: []const generated_tree.Program = &.{},
 };
 
 fn contains(list: []const []const u8, s: []const u8) bool {
@@ -94,8 +97,9 @@ pub fn steps(arena: Allocator, in: Inputs, plan: link_planner.Plan) Allocator.Er
     if (in.targets.lib) |lib| {
         if (!contains(dirs.items, parentOf(lib))) try dirs.append(parentOf(lib));
     }
-    for (in.targets.bins) |bin| {
+    for (in.targets.bins, 0..) |bin, i| {
         const dest = try std.fs.path.join(arena, &.{ in.out_dir, bin.name });
+        const from: generated_tree.Program = if (in.programs.len > 0) in.programs[i] else .{ .file = bin.path };
         try out.append(.{
             .what = try std.fmt.allocPrint(arena, "binary {s}", .{bin.name}),
             .out = dest,
@@ -103,10 +107,10 @@ pub fn steps(arena: Allocator, in: Inputs, plan: link_planner.Plan) Allocator.Er
                 .tool = .build,
                 .prefix = in.prefix,
                 .os = in.os,
-                .file = bin.path,
+                .file = from.file,
                 .out = dest,
                 .flags = in.defines,
-                .include_dirs = dirs.items,
+                .include_dirs = try generated_tree.withDir(arena, dirs.items, from.own_dir),
             }, plan),
         });
     }
@@ -224,6 +228,15 @@ pub fn run(arena: Allocator, o: Options) u8 {
         return 1;
     };
     const dep_dirs = std.mem.concat(arena, []const u8, &.{ staged.include_dirs, path_dirs }) catch return 1;
+    // A program beside a library directory with generated sources is compiled from a copy beside the library's copy.
+    var programs = std.ArrayList(generated_tree.Program).init(arena);
+    for (project.m.targets.bins) |bin| {
+        const from = generated_tree.program(arena, staged, bin.path, !o.print_cmd) catch |e| {
+            err.print("mopm build: copying the program {s}: {s}\n", .{ bin.path, @errorName(e) }) catch {};
+            return 1;
+        };
+        programs.append(from) catch return 1;
+    }
     const list = steps(arena, .{
         .package = project.m.package.name,
         .full_name = project.m.package.full_name,
@@ -234,6 +247,7 @@ pub fn run(arena: Allocator, o: Options) u8 {
         .out_dir = o.out_dir,
         .defines = core.build_setting.defines(arena, setting) catch return 1,
         .lib_copy = staged.root_lib,
+        .programs = programs.items,
     }, tc.plan) catch return 1;
 
     if (o.print_cmd) {
