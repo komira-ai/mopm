@@ -52,7 +52,7 @@ const rev_head = "git rev-parse --verify HEAD^{commit}";
 const rev_base = "git rev-parse --verify HEAD^1^{commit}";
 const q_unit = "./buck2 uquery //... - rdeps(//..., toolchains//:mc)";
 const q_mojo = "./buck2 uquery //... ^ rdeps(//..., toolchains//:mc)";
-const hash_both = "./buck2 targets --show-target-hash --target-hash-recursive=true " ++ btm ++ " " ++ probe;
+const hash_both = "./buck2 targets --show-target-hash --target-hash-file-mode=paths_and_contents --target-hash-recursive=true " ++ btm ++ " " ++ probe;
 const config = "./buck2 audit config --all-cells";
 const version = "./buck2 --version";
 const diff = "git diff --name-only --no-renames b h";
@@ -185,7 +185,7 @@ test "a real-Mojo target the base does not have is built" {
     // The base has the probe alone.
     const steps = try cat(a, &.{ &headSteps("BUCK\n"), &rule_steps, &baseSteps(probe ++ " 2222\n") });
     steps[13] = .{ .line = q_mojo, .ran = out(probe ++ "\n") };
-    steps[14] = .{ .line = "./buck2 targets --show-target-hash --target-hash-recursive=true " ++ probe, .ran = out(probe ++ " 2222\n") };
+    steps[14] = .{ .line = "./buck2 targets --show-target-hash --target-hash-file-mode=paths_and_contents --target-hash-recursive=true " ++ probe, .ran = out(probe ++ " 2222\n") };
     const r = try planned(a, steps);
     try std.testing.expectEqualStrings(btm ++ ": the base has no such target\n" ++ probe ++ ": -\n", try whys(a, r.tier));
     // A base with no real-Mojo target at all: nothing to hash there, and each is new.
@@ -294,15 +294,17 @@ test "the head's own reads failing, or a base that is not here, is a failure" {
     try std.testing.expectEqualStrings("`buck2 targets --show-target-hash` printed mopm//:build_targets_mojo 1 2, not a target and its hash", try refused(a, three_words[0..5]));
 }
 
-test "a program that cannot be started is an error of the run, wherever it happens" {
+test "a program that cannot be started is an error of the run, wherever it happens, and the base is never left checked out" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
     const h = try cat(a, &.{ &headSteps(data_change), &rule_steps });
     const cases = [_][]const Step{
         &.{ .{ .line = rev_head, .ran = out("h\n") }, .{ .line = rev_base, .spawn_fails = true } },
-        try cat(a, &.{ h, &.{.{ .line = to_base, .spawn_fails = true }} }),
-        try cat(a, &.{ h, &.{ .{ .line = to_base }, .{ .line = q_mojo, .spawn_fails = true } } }),
+        try cat(a, &.{ h, &.{ .{ .line = to_base, .spawn_fails = true }, .{ .line = to_head }, .{ .line = rev_head, .ran = out("h\n") } } }),
+        try cat(a, &.{ h, &.{ .{ .line = to_base }, .{ .line = q_mojo, .spawn_fails = true }, .{ .line = to_head }, .{ .line = rev_head, .ran = out("h\n") } } }),
+        // The restore fails too: the run's own error is the one returned.
+        try cat(a, &.{ h, &.{ .{ .line = to_base }, .{ .line = q_mojo, .spawn_fails = true }, .{ .line = to_head, .ran = failed } } }),
     };
     for (cases) |steps| {
         var f = Fake{ .steps = steps };

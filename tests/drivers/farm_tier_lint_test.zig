@@ -56,7 +56,9 @@ test "the pull request branch: a line that drops a reached real-Mojo target, or 
         "the pull request build runs `./buck2 build --skip-incompatible-targets //:mopm 2>&1 | tee \"$RUNNER_TEMP/build.log\"`",
     });
     // Defect caught: the list is built before the tool writes it.
-    try expectFarm(ft.tool_build_line ++ "\n            " ++ tool_run ++ "\n            " ++ ft.list_build_line, ft.tool_build_line ++ "\n            " ++ ft.list_build_line ++ "\n            " ++ tool_run, &.{"the pull request build runs its lines out of order"});
+    try expectFarm(ft.tool_build_line ++ "\n            " ++ tool_run ++ "\n            " ++ ft.list_build_line, ft.tool_build_line ++ "\n            " ++ ft.list_build_line ++ "\n            " ++ tool_run, &.{"the pull request build runs its lines out of order or more than once"});
+    // Defect caught: a line twice, so the list is built before the tool writes it as well as after.
+    try expectFarm(ft.tool_build_line ++ "\n", ft.tool_build_line ++ "\n            " ++ ft.list_build_line ++ "\n", &.{"the pull request build runs its lines out of order or more than once"});
     // Defect caught: the tool is asked about another base than the merge commit's first parent.
     try expectFarm("--base HEAD^1", "--base HEAD", &.{ "the pull request build lacks `" ++ tool_run ++ "`", "the pull request build runs `\"$RUNNER_TEMP/pr-tier\" --base HEAD --compiler" });
 }
@@ -90,6 +92,16 @@ test "a push to main builds every target, and the step stops at the first failur
     try expectFarm("          fi\n", "          fi\n          ./buck2 build //:mopm\n", &.{"the build step runs [\"./buck2 build //:mopm\"] after its `fi`"});
 }
 
+test "the build step itself: it runs whenever the farm is configured, and its failure fails the job" {
+    const name = "      - name: buck2 build (the pull request tier on a pull request or a merge group, every target on a push to main)\n";
+    // Defect caught: a failed //:pr-tier, or a failed build of its list, would leave the job green.
+    try expectFarm(name, name ++ "        continue-on-error: true\n", &.{"the build step must not set continue-on-error"});
+    try expectFarm(name, name ++ "        working-directory: tests\n", &.{"the build step must not set working-directory"});
+    try expectFarm(name, name ++ "        shell: sh\n", &.{"the build step must not set shell"});
+    // Defect caught: the step is skipped on a pull request.
+    try expectFarm(name ++ "        if: ${{ vars.FARM_ADDRESS != '' }}\n", name ++ "        if: ${{ vars.FARM_ADDRESS != '' && github.event_name == 'push' }}\n", &.{"the build step has if: \"${{ vars.FARM_ADDRESS != '' && github.event_name == 'push' }}\", expected"});
+}
+
 test "the checkout fetches the base //:pr-tier compares with" {
     try expectFarm("          persist-credentials: false\n          fetch-depth: 2\n", "          persist-credentials: false\n", &.{"the checkout has fetch-depth nil; it must be 2"});
     try expectFarm("          fetch-depth: 2\n", "          fetch-depth: 1\n", &.{"the checkout has fetch-depth 1; it must be 2"});
@@ -109,8 +121,8 @@ test "a farm.yml the lint cannot follow is a finding, not a pass" {
     try c.expectLines("no steps", try problemsOf(a, buck, "jobs:\n  build:\n    runs-on: x\n"), &.{ "no step checks out the repository", "no step sets EVENT" });
     try c.expectLines("steps not a list", try problemsOf(a, buck, "jobs:\n  build:\n    steps: x\n"), &.{ "no step checks out the repository", "no step sets EVENT" });
     try c.expectLines("no build step", try problemsOf(a, buck, head), &.{"farm tier: farm.yml: job build: no step sets EVENT"});
-    const step = "      - env:\n          EVENT: x\n        run: |\n";
-    try c.expectLines("empty script", try problemsOf(a, buck, head ++ "      - env:\n          EVENT: x\n"), &.{ "must start with `set -eo pipefail`", "has no `if [ \"$EVENT\" = pull_request ]; then` branch" });
+    const step = "      - if: ${{ vars.FARM_ADDRESS != '' }}\n        env:\n          EVENT: x\n        run: |\n";
+    try c.expectLines("empty script", try problemsOf(a, buck, head ++ "      - if: ${{ vars.FARM_ADDRESS != '' }}\n        env:\n          EVENT: x\n"), &.{ "must start with `set -eo pipefail`", "has no `if [ \"$EVENT\" = pull_request ]; then` branch" });
     try c.expectLines("no else", try problemsOf(a, buck, head ++ step ++ "          set -eo pipefail\n          if [ \"$EVENT\" = pull_request ]; then\n          fi\n"), &.{"has no `else` (the push to main)"});
     try c.expectLines("no fi", try problemsOf(a, buck, head ++ step ++ "          set -eo pipefail\n          if [ \"$EVENT\" = pull_request ]; then\n          else\n"), &.{"the build step's `if` has no `fi`"});
     // The whole script, written out for the compiler `t`, passes.

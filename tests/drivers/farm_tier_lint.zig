@@ -18,6 +18,8 @@ const Out = c.Out;
 
 const prefix = "farm tier: ";
 
+/// The build step's condition: whenever the farm is configured.
+pub const build_if = "${{ vars.FARM_ADDRESS != '' }}";
 pub const pr_branch_open = "if [ \"$EVENT\" = pull_request ]; then";
 pub const set_line = "set -eo pipefail";
 pub const push_line = "./buck2 build //... 2>&1 | tee \"$RUNNER_TEMP/build.log\"";
@@ -108,6 +110,11 @@ pub fn problems(a: Allocator, buck: []const u8, farm: []const u8, out: *Out) !vo
     } else try c.problem(a, out, prefix ++ "farm.yml: job build: no step checks out the repository", .{});
 
     const step = buildStep(job) orelse return c.problem(a, out, prefix ++ "farm.yml: job build: no step sets EVENT, so there is no build step to check", .{});
+    // The step itself: it runs whenever the farm is configured, from the checkout's root, in the default shell, and its failure fails the job.
+    if (!c.isStr(c.get(step, "if"), build_if)) try c.problem(a, out, prefix ++ "farm.yml: job build: the build step has if: {s}, expected {s}", .{ try c.inspect(a, c.get(step, "if")), build_if });
+    for ([_][]const u8{ "continue-on-error", "working-directory", "shell" }) |k| {
+        if (c.get(step, k) != null) try c.problem(a, out, prefix ++ "farm.yml: job build: the build step must not set {s}", .{k});
+    }
     const got = try scriptLines(a, c.str(c.get(step, "run")) orelse "");
     const want = try buildStepLines(a, compiler);
 
@@ -119,13 +126,14 @@ pub fn problems(a: Allocator, buck: []const u8, farm: []const u8, out: *Out) !vo
     // The pull request branch: exactly the build of //:pr-tier, its run, and the build of its list, in that order.
     const pr_got = got[open + 1 .. else_at];
     const pr_want = want[2..5];
+    const before = out.items.len;
     for (pr_want) |w| {
         if (indexOf(pr_got, w) == null) try c.problem(a, out, prefix ++ "farm.yml: job build: the pull request build lacks `{s}`", .{w});
     }
     for (pr_got) |g| {
         if (indexOf(pr_want, g) == null) try c.problem(a, out, prefix ++ "farm.yml: job build: the pull request build runs `{s}`: it builds the list //:pr-tier writes and nothing else, or a reached real-Mojo target can be left out", .{g});
     }
-    if (c.eqlList(try sorted(a, pr_got), try sorted(a, pr_want)) and !c.eqlList(pr_got, pr_want)) try c.problem(a, out, prefix ++ "farm.yml: job build: the pull request build runs its lines out of order: build //:pr-tier, run it, then build its list", .{});
+    if (out.items.len == before and !c.eqlList(pr_got, pr_want)) try c.problem(a, out, prefix ++ "farm.yml: job build: the pull request build runs its lines out of order or more than once: build //:pr-tier, run it, then build its list, once each", .{});
 
     // The push to main: every target, and nothing dropped.
     const push_got = got[else_at + 1 .. fi_at];
@@ -136,14 +144,4 @@ pub fn problems(a: Allocator, buck: []const u8, farm: []const u8, out: *Out) !vo
 fn indexOfAfter(lines: []const []const u8, after: usize, line: []const u8) ?usize {
     const i = indexOf(lines[after + 1 ..], line) orelse return null;
     return after + 1 + i;
-}
-
-fn lessThan(_: void, x: []const u8, y: []const u8) bool {
-    return std.mem.lessThan(u8, x, y);
-}
-
-fn sorted(a: Allocator, lines: []const []const u8) ![]const []const u8 {
-    const s = try a.dupe([]const u8, lines);
-    std.mem.sort([]const u8, s, {}, lessThan);
-    return s;
 }

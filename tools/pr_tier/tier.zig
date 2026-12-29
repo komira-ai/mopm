@@ -169,7 +169,7 @@ fn readSide(r: *Runner, mojo: []const []const u8) !Side {
     var hashes = std.ArrayList(Hash).init(r.a);
     if (mojo.len != 0) {
         var argv = std.ArrayList([]const u8).init(r.a);
-        try argv.appendSlice(&.{ buck2, "targets", "--show-target-hash", "--target-hash-recursive=true" });
+        try argv.appendSlice(&.{ buck2, "targets", "--show-target-hash", "--target-hash-file-mode=paths_and_contents", "--target-hash-recursive=true" });
         try argv.appendSlice(mojo);
         for (try lines(r.a, try r.must(argv.items))) |l| {
             var words = std.mem.tokenizeAny(u8, l, " \t");
@@ -208,6 +208,35 @@ fn changedRuleFile(r: *Runner, mojo_query: []const u8, changed: []const []const 
     return null;
 }
 
+/// The checkout of the base and its side, or error.Failed (with `failure` set) when either fails.
+fn baseSide(r: *Runner, base: []const u8, mojo_query: []const u8) !Side {
+    _ = try r.must(&.{ "git", "checkout", "-q", "--detach", base });
+    return readSide(r, try lines(r.a, try r.must(&.{ buck2, "uquery", mojo_query })));
+}
+
+/// The head checked out again, and HEAD made sure to be it.
+fn restore(r: *Runner, head: []const u8) !void {
+    _ = try r.must(&.{ "git", "checkout", "-q", "--detach", head });
+    const back = trim(try r.must(&.{ "git", "rev-parse", "--verify", "HEAD^{commit}" }));
+    if (!std.mem.eql(u8, back, head)) return r.fail("after reading the base the checkout is at {s}, not at {s}: nothing is built", .{ back, head });
+}
+
+/// The base's side, or null when it cannot be read (`failure` says why). The head is checked out again on every way out, an
+/// error of the run included (then the error is returned whatever the restore did: the run fails, so nothing is built).
+fn readBase(r: *Runner, base: []const u8, head: []const u8, mojo_query: []const u8) !?Side {
+    const side = baseSide(r, base, mojo_query) catch |err| switch (err) {
+        error.Failed => null,
+        else => {
+            restore(r, head) catch {};
+            return err;
+        },
+    };
+    const why = r.failure;
+    try restore(r, head);
+    r.failure = why;
+    return side;
+}
+
 fn planOrFail(r: *Runner, base_rev: []const u8, compiler: []const u8) !Tier {
     const a = r.a;
     const head = trim(try r.must(&.{ "git", "rev-parse", "--verify", "HEAD^{commit}" }));
@@ -232,24 +261,8 @@ fn planOrFail(r: *Runner, base_rev: []const u8, compiler: []const u8) !Tier {
         all = try std.fmt.allocPrint(a, "{s} changed, and the build files of the real-Mojo targets load it", .{f});
     } else {
         // The base: checked out, read, and the head checked out again whatever the read did.
-        then = blk: {
-            _ = r.must(&.{ "git", "checkout", "-q", "--detach", base }) catch |err| switch (err) {
-                error.Failed => break :blk null,
-                else => return err,
-            };
-            const old_mojo = try lines(a, r.must(&.{ buck2, "uquery", mojo_query }) catch |err| switch (err) {
-                error.Failed => break :blk null,
-                else => return err,
-            });
-            break :blk readSide(r, old_mojo) catch |err| switch (err) {
-                error.Failed => null,
-                else => return err,
-            };
-        };
+        then = try readBase(r, base, head, mojo_query);
         const unreadable = r.failure;
-        _ = try r.must(&.{ "git", "checkout", "-q", "--detach", head });
-        const back = trim(try r.must(&.{ "git", "rev-parse", "--verify", "HEAD^{commit}" }));
-        if (!std.mem.eql(u8, back, head)) return r.fail("after reading the base the checkout is at {s}, not at {s}: nothing is built", .{ back, head });
         if (then) |old| {
             if (!std.mem.eql(u8, old.version, now.version)) {
                 all = "buck2 at the base is another version";
