@@ -543,13 +543,19 @@ fn autolink(arena: std.mem.Allocator, tool: mojo_cmd.Tool, args: []const []const
         }
     }
 
+    // A program beside a library directory with generated sources is compiled from a copy beside the library's copy.
+    const from: generated_tree.Program = if (file) |f| (generated_tree.program(arena, staged, f, !o.print_cmd) catch |e| {
+        err.print("mopm {s}: copying the program {s}: {s}\n", .{ name, f, @errorName(e) }) catch {};
+        return 1;
+    }) else .{ .file = "" };
+
     const cmd = mojo_cmd.construct(arena, .{
         .tool = tool,
         .prefix = prefix,
         .os = o.os,
-        .file = file orelse "",
+        .file = from.file,
         .out = o.out,
-        .include_dirs = dep_dirs,
+        .include_dirs = generated_tree.withDir(arena, dep_dirs, from.own_dir) catch return 1,
         .flags = compileFlags(arena, tool, setting_defines, o.opt_level) catch return 1,
         .args = o.program_args,
         .debugserver = debugserver,

@@ -23,7 +23,9 @@
 //!   8. Generated sources (`[generated.<id>]`, docs/design/generated-sources.md): `mopm build`, `mopm build <file>`, `mopm
 //!      run`, `mopm repl` and `mopm test` without `--generated` are refused before any compiler runs, naming the table and the
 //!      option; with it, the library is compiled from its copy in `.mopm/generated` (precompiled from there, and its parent
-//!      the first `-I`), and `--print-cmd` writes nothing. The program built from the copy prints what the output makes.
+//!      the first `-I`; a program beside the library directory is compiled from its own copy beside the library's copy, as
+//!      Mojo searches a program's own directory first), and `--print-cmd` writes nothing. The program built from the copy
+//!      prints what the output makes.
 //!
 //! Two tiers run this file (BUCK): `build_targets` (pull requests) stands in for the Mojo compiler
 //! (tests/drivers/fake_toolchain.zig), which logs every command line, so it checks what mopm asked the compiler for and
@@ -441,11 +443,13 @@ fn generatedSources(c: *Ctx, env: *std.process.EnvMap, root: []const u8, prefix:
     // --print-cmd with --generated: the copy's command lines, and nothing written.
     var r = try c.mopmRun(env, gen, &.{ "build", "--print-cmd", "--prefix", prefix, "--generated", flag });
     const want_lib = try h.fmt(a, "{s}/bin/mojo precompile -I {s} {s}/genapp -o target/build/genapp.mojoc", .{ env_real, copy_dir, copy_dir });
-    const want_bin = try h.fmt(a, "{s}/bin/mojo build -I {s} -I src -Xlinker -rpath -Xlinker {s}/lib -o target/build/genapp src/main.mojo", .{ env_real, copy_dir, env_real });
-    rep.check("generated: build --print-cmd precompiles the copy, and the program's first -I is the copy's parent", !r.signaled and r.code == 0 and h.contains(r.text, want_lib) and h.contains(r.text, want_bin), r.text);
+    // The program sits beside the library directory, and Mojo searches a program's own directory first: it is compiled
+    // from its copy beside the library's copy, with its own directory after the copy's parent.
+    const want_bin = try h.fmt(a, "{s}/bin/mojo build -I {s} -I src -Xlinker -rpath -Xlinker {s}/lib -o target/build/genapp {s}/main.mojo", .{ env_real, copy_dir, env_real, copy_dir });
+    rep.check("generated: build --print-cmd precompiles the copy, and builds the program's copy with the copy's parent as its first -I", !r.signaled and r.code == 0 and h.contains(r.text, want_lib) and h.contains(r.text, want_bin), r.text);
     rep.check("generated: build --print-cmd writes nothing", !Ctx.exists(try h.join(a, &.{ gen, ".mopm" })) and !Ctx.exists(try h.join(a, &.{ gen, "target" })), ".mopm/ or target/ exists");
     r = try c.mopmRun(env, gen, &.{ "run", "src/main.mojo", "--print-cmd", "--prefix", prefix, "--generated", flag });
-    rep.check("generated: run --print-cmd gives the copy's parent as -I", !r.signaled and r.code == 0 and h.contains(r.text, try h.fmt(a, "{s}/bin/mojo run -I {s} src/main.mojo", .{ env_real, copy_dir })), r.text);
+    rep.check("generated: run --print-cmd runs the program's copy, with the copy's parent, then the program's own directory, as -I", !r.signaled and r.code == 0 and h.contains(r.text, try h.fmt(a, "{s}/bin/mojo run -I {s} -I src {s}/main.mojo", .{ env_real, copy_dir, copy_dir })), r.text);
     r = try c.mopmRun(env, gen, &.{ "repl", "--print-cmd", "--prefix", prefix, "--generated", flag });
     rep.check("generated: repl --print-cmd gives the copy's parent as -I", !r.signaled and r.code == 0 and h.contains(r.text, try h.fmt(a, "{s}/bin/mojo repl -I {s}", .{ env_real, copy_dir })), r.text);
     r = try c.mopmRun(env, gen, &.{ "build", "--print-cmd", "--prefix", prefix, "--generated", flag, "--generated", "example/genapp/schema=x" });
@@ -455,6 +459,7 @@ fn generatedSources(c: *Ctx, env: *std.process.EnvMap, root: []const u8, prefix:
     r = try c.mopmRun(env, gen, &.{ "build", "--prefix", prefix, "--generated", flag });
     try c.must("generated: mopm build --generated", r);
     rep.check("generated: the copy holds the hand-written file and the output below its out", Ctx.size(try h.join(a, &.{ gen, copy_dir, "genapp/__init__.mojo" })) > 0 and Ctx.size(try h.join(a, &.{ gen, copy_dir, "genapp/gen/greeting.mojo" })) > 0, "missing");
+    rep.check("generated: the program's copy beside the library's copy holds the program", std.mem.eql(u8, try h.readFile(a, try h.join(a, &.{ gen, copy_dir, "main.mojo" })), try h.readFile(a, try h.join(a, &.{ gen, "src/main.mojo" }))), "differs");
     rep.check("generated: the tree is unchanged: no output below the out", !Ctx.exists(try h.join(a, &.{ gen, "src/genapp/gen" })), "src/genapp/gen exists");
     try c.runProgram("generated: target/build/genapp", try h.join(a, &.{ gen, "target/build/genapp" }), generated_prints);
     if (c.stand_in != null) {

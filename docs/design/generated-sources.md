@@ -187,7 +187,11 @@ given to `mopm unit build` is refused, as a native unit is: the build system run
   package directory). mopm copies each library that has tables (its hand-written files, nothing below an `out`) with
   the `.mojo` files of each `<dir>` below its `out` into a scratch tree, `.mopm/generated/<namespace>/<name>/<name>/`,
   and puts `-I .mopm/generated/<namespace>/<name>` first among the import directories, so that it shadows the tree's
-  copy; `mopm build` precompiles the scratch copy for the root library. Today only `mopm build` and `mopm build <file>`
+  copy; `mopm build` precompiles the scratch copy for the root library. Mojo searches a program's own directory before
+  every `-I`, so a program in the directory of the tree that holds a library directory with a copy (`src/main.mojo` beside
+  `src/<name>`) would still import the tree's library: such a program is compiled from a copy of it in
+  `.mopm/generated/<namespace>/<name>/`, beside the library's copy, with its own directory as an import directory after the
+  copies (`generated_tree.program`). Today only `mopm build` and `mopm build <file>`
   put the path dependencies' directories on the import path (`build_cmd.importDirsHere`), `mopm test` passes
   `-I <root>/src`, and `mopm run` and `repl` pass no import directory; they gain the scratch `-I` only when a package has
   tables. Without a `--generated` for a table, the command refuses naming the table and the option (exit 1 for `build`,

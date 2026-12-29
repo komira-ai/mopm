@@ -276,3 +276,129 @@ test "mopm run and mopm repl take -I only for the copies; with none, their comma
     const bare = try mojo_cmd.construct(a, .{ .tool = .repl, .prefix = "/e", .os = .linux }, p);
     try std.testing.expectEqual(@as(usize, 2), bare.argv.len);
 }
+
+test "a program beside a library directory with generated sources is compiled from a copy beside the library's copy, with its own directory after the copies" {
+    var st = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer st.deinit();
+    const a = st.allocator();
+    var fx = try Fx.init(a);
+    defer fx.tmp.cleanup();
+    try fx.put("mopm.toml", app_head ++ app_table ++ with_proto);
+    try fx.put("src/app/__init__.mojo", "from .gen.greet import hi\n");
+    try fx.put("src/main.mojo", "from app import hi\n");
+    try fx.put("examples/hello.mojo", "from app import hi\n");
+    try fx.put("proto/mopm.toml", proto_manifest);
+    try fx.put("proto/src/tool.mojo", "from proto import Hi\n");
+    try fx.put("out-app/greet.mojo", "def hi():\n    pass\n");
+    try fx.put("out-proto/__init__.mojo", "struct Hi:\n    pass\n");
+    const given = [_]core.generated.Given{
+        .{ .id = "example/app/protos", .dir = try fx.path(a, "out-app") },
+        .{ .id = "example/proto/messages", .dir = try fx.path(a, "out-proto") },
+    };
+    const main = try fx.path(a, "src/main.mojo");
+
+    // --print-cmd: the copy's path and the program's own directory, and nothing written.
+    const dry_staged = try staged(a, fx, &given, false);
+    try std.testing.expectEqual(@as(usize, 2), dry_staged.copies.len);
+    try std.testing.expectEqualStrings(try fx.path(a, "src"), dry_staged.copies[0].tree_parent);
+    try std.testing.expectEqualStrings(try fx.path(a, ".mopm/generated/example/app"), dry_staged.copies[0].parent);
+    try std.testing.expectEqualStrings(try fx.path(a, "proto/src"), dry_staged.copies[1].tree_parent);
+    const dry = try generated_tree.program(a, dry_staged, main, false);
+    try std.testing.expectEqualStrings(try fx.path(a, ".mopm/generated/example/app/main.mojo"), dry.file);
+    try std.testing.expectEqualStrings(try fx.path(a, "src"), dry.own_dir.?);
+    try std.testing.expectError(error.FileNotFound, fx.tmp.dir.access(".mopm", .{}));
+
+    // A run: the same paths, and the copy holds the program's bytes.
+    const s = try staged(a, fx, &given, true);
+    const from = try generated_tree.program(a, s, main, true);
+    try std.testing.expectEqualStrings(dry.file, from.file);
+    try std.testing.expectEqualStrings(dry.own_dir.?, from.own_dir.?);
+    try std.testing.expectEqualStrings("from app import hi\n", try fx.read(a, ".mopm/generated/example/app/main.mojo"));
+
+    // Beside a path dependency's library: the copy goes beside that library's copy.
+    const tool = try generated_tree.program(a, s, try fx.path(a, "proto/src/tool.mojo"), true);
+    try std.testing.expectEqualStrings(try fx.path(a, ".mopm/generated/example/proto/tool.mojo"), tool.file);
+    try std.testing.expectEqualStrings(try fx.path(a, "proto/src"), tool.own_dir.?);
+    try std.testing.expectEqualStrings("from proto import Hi\n", try fx.read(a, ".mopm/generated/example/proto/tool.mojo"));
+
+    // A program in a directory that holds no library directory, and a program that does not exist, are compiled where
+    // they are, and nothing is copied for them.
+    const hello = try fx.path(a, "examples/hello.mojo");
+    const kept = try generated_tree.program(a, s, hello, true);
+    try std.testing.expectEqualStrings(hello, kept.file);
+    try std.testing.expect(kept.own_dir == null);
+    try std.testing.expectError(error.FileNotFound, fx.tmp.dir.access(".mopm/generated/example/app/hello.mojo", .{}));
+    const gone = try fx.path(a, "src/gone.mojo");
+    const missing = try generated_tree.program(a, s, gone, true);
+    try std.testing.expectEqualStrings(gone, missing.file);
+    try std.testing.expect(missing.own_dir == null);
+    try std.testing.expectError(error.FileNotFound, fx.tmp.dir.access(".mopm/generated/example/app/gone.mojo", .{}));
+
+    // A copy whose tree directory does not exist (a path dependency whose library is all output, with no src/) is
+    // passed over.
+    try fx.tmp.dir.deleteTree("proto/src");
+    const after = try staged(a, fx, &given, true);
+    try fx.put("proto/elsewhere/tool.mojo", "from proto import Hi\n");
+    const elsewhere = try fx.path(a, "proto/elsewhere/tool.mojo");
+    try std.testing.expectEqualStrings(elsewhere, (try generated_tree.program(a, after, elsewhere, true)).file);
+    try std.testing.expectEqualStrings(try fx.path(a, ".mopm/generated/example/app/main.mojo"), (try generated_tree.program(a, after, main, true)).file);
+}
+
+test "with no copies, every program is compiled where it is: a project without [generated] is not touched" {
+    var st = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer st.deinit();
+    const a = st.allocator();
+    var fx = try Fx.init(a);
+    defer fx.tmp.cleanup();
+    try fx.put("mopm.toml", app_head);
+    try fx.put("src/app/__init__.mojo", "def run():\n    pass\n");
+    try fx.put("src/main.mojo", "from app import run\n");
+    const main = try fx.path(a, "src/main.mojo");
+    const from = try generated_tree.program(a, try staged(a, fx, &.{}, true), main, true);
+    try std.testing.expectEqualStrings(main, from.file);
+    try std.testing.expect(from.own_dir == null);
+    try std.testing.expectError(error.FileNotFound, fx.tmp.dir.access(".mopm", .{}));
+}
+
+test "withDir puts the program's own directory after the others, once" {
+    var st = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer st.deinit();
+    const a = st.allocator();
+    const dirs = [_][]const u8{ ".mopm/generated/example/app", "src" };
+    const same = try generated_tree.withDir(a, &dirs, null);
+    try std.testing.expectEqual(@as(usize, 2), same.len);
+    const again = try generated_tree.withDir(a, &dirs, "src");
+    try std.testing.expectEqual(@as(usize, 2), again.len);
+    const more = try generated_tree.withDir(a, &dirs, "tools");
+    try std.testing.expectEqual(@as(usize, 3), more.len);
+    try std.testing.expectEqualStrings(".mopm/generated/example/app", more[0]);
+    try std.testing.expectEqualStrings("src", more[1]);
+    try std.testing.expectEqualStrings("tools", more[2]);
+}
+
+test "mopm build compiles a program beside the library from its copy, with -I for its own directory once, after the copies" {
+    var st = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer st.deinit();
+    const a = st.allocator();
+    const list = try build_cmd.steps(a, .{
+        .package = "app",
+        .full_name = "example/app",
+        .targets = .{ .lib = "src/app", .bins = &.{ .{ .name = "app", .path = "src/main.mojo" }, .{ .name = "tool", .path = "tools/tool.mojo" } } },
+        .prefix = "/e",
+        .os = .linux,
+        .dep_dirs = &.{".mopm/generated/example/app"},
+        .out_dir = "target/build",
+        .lib_copy = ".mopm/generated/example/app/app",
+        .programs = &.{
+            .{ .file = ".mopm/generated/example/app/main.mojo", .own_dir = "src" },
+            .{ .file = ".mopm/generated/example/app/tool.mojo", .own_dir = "tools" },
+        },
+    }, try core.link_planner.plan(a, &.{}));
+    try std.testing.expectEqual(@as(usize, 3), list.len);
+    const app = [_][]const u8{ "/e/bin/mojo", "build", "-I", ".mopm/generated/example/app", "-I", "src", "-Xlinker", "-rpath", "-Xlinker", "/e/lib", "-o", "target/build/app", ".mopm/generated/example/app/main.mojo" };
+    try std.testing.expectEqual(app.len, list[1].cmd.argv.len);
+    for (app, list[1].cmd.argv) |w, g| try std.testing.expectEqualStrings(w, g);
+    const tool = [_][]const u8{ "/e/bin/mojo", "build", "-I", ".mopm/generated/example/app", "-I", "src", "-I", "tools", "-Xlinker", "-rpath", "-Xlinker", "/e/lib", "-o", "target/build/tool", ".mopm/generated/example/app/tool.mojo" };
+    try std.testing.expectEqual(tool.len, list[2].cmd.argv.len);
+    for (tool, list[2].cmd.argv) |w, g| try std.testing.expectEqualStrings(w, g);
+}
