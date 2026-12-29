@@ -32,6 +32,8 @@ pub const usage =
     \\                     over the unit's profile, whose host it drops (none: the profile's)
     \\  --host <host>      shared or owned, for runs-on machine; alone, it keeps the
     \\                     profile's runs_on
+    \\  --generated <id>=<dir>  the output of the generate unit <id>, for a lib unit
+    \\                     that compiles it; once for each (no hash is checked)
     \\
 ;
 
@@ -50,6 +52,8 @@ pub const Args = struct {
     target_cpu: ?[]const u8 = null,
     /// `--runs-on`, `--host`: over the unit's profile.
     setting: core.unit_run.SettingFlags = .{},
+    /// `--generated <id>=<dir>`, each given (`generatedOf`).
+    generated: []const core.generated.Given = &.{},
 };
 
 /// The options of `unit <verb>`; null on a usage error.
@@ -87,6 +91,9 @@ pub fn parseArgs(args: []const []const u8) ?Args {
             a.setting.runs_on = v;
         } else if (std.mem.eql(u8, args[i], "--host")) {
             a.setting.host = v;
+        } else if (std.mem.eql(u8, args[i], "--generated")) {
+            // Repeatable: `generatedOf` collects them, once each is known to be `<id>=<dir>`.
+            if (core.generated.parseGiven(v) == null) return null;
         } else return null;
     }
     a.unit = unit orelse return null;
@@ -94,6 +101,17 @@ pub fn parseArgs(args: []const []const u8) ?Args {
     a.out = out orelse return null;
     a.toolchain = toolchain orelse return null;
     return a;
+}
+
+/// The `--generated` values of `args`, options that `parseArgs` has accepted, in order.
+pub fn generatedOf(arena: Allocator, args: []const []const u8) Allocator.Error![]const core.generated.Given {
+    var out = std.ArrayList(core.generated.Given).init(arena);
+    var i: usize = 1;
+    while (i + 1 < args.len) : (i += 2) {
+        if (!std.mem.eql(u8, args[i], "--generated")) continue;
+        if (core.generated.parseGiven(args[i + 1])) |one| try out.append(one);
+    }
+    return out.items;
 }
 
 fn say(comptime fmt: []const u8, args: anytype) void {
@@ -122,10 +140,11 @@ pub fn settingProblem(arena: Allocator, flags: core.unit_run.SettingFlags) Alloc
 }
 
 pub fn main(arena: Allocator, args: []const []const u8) u8 {
-    const a = parseArgs(args) orelse {
+    var a = parseArgs(args) orelse {
         std.io.getStdErr().writeAll(usage) catch {};
         return exit_usage;
     };
+    a.generated = generatedOf(arena, args) catch return 1;
     var why: []const u8 = "";
     const cpu = cpuOf(arena, a, &why) catch {
         say("{s}\n", .{why});
@@ -144,8 +163,8 @@ pub fn main(arena: Allocator, args: []const []const u8) u8 {
 /// Why a graph of format `format` cannot be read, or null when this mopm reads it.
 pub fn formatProblem(arena: Allocator, path: []const u8, format: u32) Allocator.Error!?[]const u8 {
     const g = core.unit_graph;
-    if (format == g.format_version or format == g.format_setting) return null;
-    return try std.fmt.allocPrint(arena, "{s} is unit graph format {d}; this mopm reads {d} and {d}", .{ path, format, g.format_version, g.format_setting });
+    if (format == g.format_version or format == g.format_setting or format == g.format_generated) return null;
+    return try std.fmt.allocPrint(arena, "{s} is unit graph format {d}; this mopm reads {d}, {d} and {d}", .{ path, format, g.format_version, g.format_setting, g.format_generated });
 }
 
 /// Why a graph file cannot be used, or null: a unit has no `import`, the directory its sources are staged in and the
@@ -190,6 +209,7 @@ pub fn dirsOf(arena: Allocator, a: Args, g: core.unit_graph.Graph, idx: usize, c
         .stage = a.stage orelse try std.fmt.allocPrint(arena, "{s}.stage", .{std.mem.trimRight(u8, a.out, "/")}),
         .target_cpu = cpu,
         .defines = try core.unit_run.settingDefines(arena, g, idx, a.setting, why),
+        .generated = a.generated,
     };
 }
 
@@ -276,6 +296,28 @@ test "unit build and test take the unit, the graph, the output and the toolchain
     try std.testing.expect(parseArgs(&empty_host) == null);
 }
 
+test "--generated <id>=<dir> is repeatable and kept in order; a value without '=' or with an empty side is a usage error" {
+    var st = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer st.deinit();
+    const a = st.allocator();
+    const base = [_][]const u8{ "build", "--unit", "example/p@1.0.0#mojo1.0.0/lib", "--graph", "g.json", "--out", "o", "--toolchain", "t" };
+    try std.testing.expectEqual(@as(usize, 0), (try generatedOf(a, &base)).len);
+    const two = base ++ [_][]const u8{ "--generated", "generate:example/p/protos=gen/p", "--src", "w", "--generated", "generate:example/p/schema=gen/s=1" };
+    try std.testing.expect(parseArgs(&two) != null);
+    const got = try generatedOf(a, &two);
+    try std.testing.expectEqual(@as(usize, 2), got.len);
+    try std.testing.expectEqualStrings("generate:example/p/protos", got[0].id);
+    try std.testing.expectEqualStrings("gen/p", got[0].dir);
+    try std.testing.expectEqualStrings("generate:example/p/schema", got[1].id);
+    try std.testing.expectEqualStrings("gen/s=1", got[1].dir);
+    for ([_][]const u8{ "protos", "=gen", "protos=", "" }) |bad| {
+        const args = base ++ [_][]const u8{ "--generated", bad };
+        try std.testing.expect(parseArgs(&args) == null);
+    }
+    const dangling = base ++ [_][]const u8{"--generated"};
+    try std.testing.expect(parseArgs(&dangling) == null);
+}
+
 test "settingProblem: an unknown place or host, a host off a machine and a machine with no host are usage errors; a lone --host waits for the profile" {
     var st = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer st.deinit();
@@ -339,9 +381,12 @@ test "a unit graph of another format is refused with its message; this format is
     // 7: a graph whose units carry the build setting in their profiles.
     try std.testing.expect((try formatProblem(a, "g.json", core.unit_graph.format_setting)) == null);
     try std.testing.expect((try formatProblem(a, "g.json", 7)) == null);
-    try std.testing.expectEqualStrings("g.json is unit graph format 1; this mopm reads 6 and 7", (try formatProblem(a, "g.json", 1)).?);
-    try std.testing.expectEqualStrings("g.json is unit graph format 5; this mopm reads 6 and 7", (try formatProblem(a, "g.json", 5)).?);
-    try std.testing.expectEqualStrings("g.json is unit graph format 8; this mopm reads 6 and 7", (try formatProblem(a, "g.json", 8)).?);
+    // 8: a graph with generate units.
+    try std.testing.expect((try formatProblem(a, "g.json", core.unit_graph.format_generated)) == null);
+    try std.testing.expect((try formatProblem(a, "g.json", 8)) == null);
+    try std.testing.expectEqualStrings("g.json is unit graph format 1; this mopm reads 6, 7 and 8", (try formatProblem(a, "g.json", 1)).?);
+    try std.testing.expectEqualStrings("g.json is unit graph format 5; this mopm reads 6, 7 and 8", (try formatProblem(a, "g.json", 5)).?);
+    try std.testing.expectEqualStrings("g.json is unit graph format 9; this mopm reads 6, 7 and 8", (try formatProblem(a, "g.json", 9)).?);
 
     var with_loads = core.unit_graph.Unit{ .id = "example/p@1.0.0#mojo1.0.0/test:tests/test_p.mojo", .package = "example/p", .import = "p", .version = "1.0.0", .kind = "test" };
     try std.testing.expect((try testLoadsProblem(a, with_loads)) == null);
@@ -367,12 +412,16 @@ test "a unit graph of another format is refused with its message; this format is
     try std.testing.expectEqual(exit_refused, try run(a, new, null));
     try tmp.dir.writeFile("seven.json", try std.mem.replaceOwned(u8, a, no_units, "@F@", "7"));
     try tmp.dir.writeFile("eight.json", try std.mem.replaceOwned(u8, a, no_units, "@F@", "8"));
+    try tmp.dir.writeFile("nine.json", try std.mem.replaceOwned(u8, a, no_units, "@F@", "9"));
     var seven = base;
     seven.graph = try std.fs.path.join(a, &.{ root, "seven.json" });
     try std.testing.expectEqual(exit_refused, try run(a, seven, null));
     var eight = base;
     eight.graph = try std.fs.path.join(a, &.{ root, "eight.json" });
-    try std.testing.expectEqual(@as(u8, 1), try run(a, eight, null));
+    try std.testing.expectEqual(exit_refused, try run(a, eight, null));
+    var nine = base;
+    nine.graph = try std.fs.path.join(a, &.{ root, "nine.json" });
+    try std.testing.expectEqual(@as(u8, 1), try run(a, nine, null));
     // A unit that is there is checked before anything runs: the toolchain directory is missing, so it is refused (4).
     var one = base;
     one.graph = try std.fs.path.join(a, &.{ root, "one.json" });

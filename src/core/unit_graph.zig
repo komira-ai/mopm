@@ -30,6 +30,7 @@ const conda = @import("conda.zig");
 const native_link = @import("native_link.zig");
 const pkg_names = @import("names.zig");
 const setting_reads = @import("setting_reads.zig");
+const generated = @import("generated.zig");
 
 /// The format `render` writes for a graph without the build setting, and one `mopm unit` reads (spec/unit-graph.md): unit
 /// ids and `package` carry the full name (`<namespace>/<name>`), `import` the import name, and a native unit is
@@ -40,6 +41,11 @@ pub const format_version: u32 = 6;
 /// `[build]`. A reader that did not know them would build the program for no place, so a graph that has them says 7; any
 /// other graph is format 6, byte for byte what mopm wrote before them.
 pub const format_setting: u32 = 7;
+
+/// 8: a graph with a `generate` unit, whose library names it in `generated` (docs/design/generated-sources.md). A reader
+/// that did not know them would build the library without its generated sources, so a graph that has one says 8, whatever
+/// else it holds (a reader of 8 reads 7's setting too); any other graph is 7 or 6 as before.
+pub const format_generated: u32 = 8;
 
 pub const Src = struct { path: []const u8, sha256: []const u8 };
 /// A native library in a unit's dependency closure: pinned by `sha256`, from `package` (a full name). `kind`, `needs` and `exclusive`
@@ -84,7 +90,7 @@ pub const Unit = struct {
     /// its sources are staged in a directory of that name. Empty only in a graph written before format 6.
     import: []const u8 = "",
     version: []const u8,
-    /// `lib`, `test`, `bin`, `prebuilt` or `native`.
+    /// `lib`, `test`, `bin`, `prebuilt`, `native` or `generate`.
     kind: []const u8,
     /// lib: the package directory, relative to the workspace.
     root: []const u8 = "",
@@ -114,6 +120,12 @@ pub const Unit = struct {
     mojoc: []const u8 = "",
     profile: ?Profile = null,
     outputs: []const []const u8 = &.{},
+    /// generate: the generator's name and version (`[generated.<id>] generator`), and the directory its output becomes,
+    /// relative to the workspace: the library directory or below it. Its `srcs` are the generator's inputs.
+    generator: []const u8 = "",
+    out: []const u8 = "",
+    /// lib: the ids of the `generate` units whose output the library compiles, sorted; their files are in no `srcs`.
+    generated: []const []const u8 = &.{},
     key: []const u8 = "",
 };
 
@@ -471,9 +483,12 @@ const Builder = struct {
     /// The `.mojo` files under `lib_rel` (relative to the workspace), sorted,
     /// without the test files of the package at `member_rel`. A source that reads the build setting is refused, unless
     /// `is_entry` (the library is an entry library) and the read is inside a function body (src/core/setting_reads.zig).
-    fn libSrcs(b: *Builder, member_rel: []const u8, lib_rel: []const u8, is_entry: bool) ![]const Src {
+    /// `has_generated`: the library also compiles generated sources, so it may have no file of its own, nor a directory
+    /// (`addGenerated` has refused any file below an `out`).
+    fn libSrcs(b: *Builder, member_rel: []const u8, lib_rel: []const u8, is_entry: bool, has_generated: bool) ![]const Src {
         const full = try std.fs.path.join(b.arena, &.{ b.in.dir, lib_rel });
         var dir = std.fs.cwd().openDir(full, .{ .iterate = true }) catch |e| {
+            if (e == error.FileNotFound and has_generated) return &.{};
             return b.fail("the library directory {s} cannot be read: {s}", .{ lib_rel, @errorName(e) });
         };
         defer dir.close();
@@ -490,7 +505,7 @@ const Builder = struct {
             try out.append(try b.src(rel));
         }
         std.mem.sort(Src, out.items, {}, Builder.lessSrc);
-        if (out.items.len == 0) return b.fail("{s} holds no .mojo file", .{lib_rel});
+        if (out.items.len == 0 and !has_generated) return b.fail("{s} holds no .mojo file", .{lib_rel});
         for (out.items) |one| {
             const r = setting_reads.firstRefused(try b.readRel(one.path), is_entry) orelse continue;
             return b.fail("{s}", .{try setting_reads.message(b.arena, one.path, r)});
@@ -506,7 +521,9 @@ const Builder = struct {
         const rel = m.targets.lib orelse try std.fmt.allocPrint(b.arena, "src/{s}", .{m.package.name});
         const lib_at = try b.fromWorkspace(member_rel, rel);
         const full = try std.fs.path.join(b.arena, &.{ b.in.dir, lib_at });
-        var d = std.fs.cwd().openDir(full, .{}) catch return null;
+        // Every `out` is the library directory or below it (mopm.toml checks it), so a package with generated sources
+        // has a library even when none of it is in the tree.
+        var d = std.fs.cwd().openDir(full, .{}) catch return if (m.generated.len > 0) lib_at else null;
         d.close();
         return lib_at;
     }
@@ -525,7 +542,8 @@ const Builder = struct {
         return out;
     }
 
-    fn addLib(b: *Builder, m: manifest.Manifest, member_rel: []const u8, deps: []const []const u8, lib_rel: []const u8) !void {
+    /// `gen_ids`: the `generate` units of the package (`addGenerated`), whose output the library compiles.
+    fn addLib(b: *Builder, m: manifest.Manifest, member_rel: []const u8, deps: []const []const u8, lib_rel: []const u8, gen_ids: []const []const u8) !void {
         try b.units.append(.{
             .id = try std.fmt.allocPrint(b.arena, "{s}/lib", .{try b.base(m.package.full_name, m.package.version)}),
             .package = m.package.full_name,
@@ -533,7 +551,8 @@ const Builder = struct {
             .version = m.package.version,
             .kind = "lib",
             .root = lib_rel,
-            .srcs = try b.libSrcs(member_rel, lib_rel, m.targets.lib_entry),
+            .srcs = try b.libSrcs(member_rel, lib_rel, m.targets.lib_entry, gen_ids.len > 0),
+            .generated = gen_ids,
             .deps = deps,
             .profile = Builder.lib_profile(),
             .outputs = try b.arena.dupe([]const u8, &.{try std.fmt.allocPrint(b.arena, "{s}.mojoc", .{m.package.name})}),
@@ -612,6 +631,46 @@ const Builder = struct {
         try b.member_natives.put(m.package.full_name, refs.items);
     }
 
+    /// The generated sources of the package at `member_rel` (`[generated.<id>]` of its mopm.toml `file`): one `generate`
+    /// unit each, `generate:<full name>/<id>`, whose `srcs` are the generator's inputs, hashed like any source; the ids,
+    /// sorted, for the library's `generated`. A file in the tree below an `out` is refused: a generated source is not
+    /// committed, so a committed copy and a generated one can never both be a source.
+    fn addGenerated(b: *Builder, m: manifest.Manifest, member_rel: []const u8, file: []const u8) ![]const []const u8 {
+        var ids = std.ArrayList([]const u8).init(b.arena);
+        for (m.generated) |g| {
+            const out = try b.fromWorkspace(member_rel, g.out);
+            if (try generated.committedFile(b.arena, b.in.dir, out)) |found| {
+                return b.fail("{s}", .{try generated.committedMessage(b.arena, found, out, g.id)});
+            }
+            const root = try std.fs.path.join(b.arena, &.{ b.in.dir, member_rel });
+            const files = switch (try native_files.expand(b.arena, root, g.inputs)) {
+                .files => |f| f,
+                .unmatched => |pat| return b.fail("{s}: input \"{s}\" of [generated.{s}] matches no file", .{ file, pat, g.id }),
+                .link => |pat| return b.fail("{s}: input \"{s}\" of [generated.{s}] is a symbolic link or passes through one; a unit graph reads the files of the member itself", .{ file, pat, g.id }),
+            };
+            var srcs = std.ArrayList(Src).init(b.arena);
+            for (files) |f| try srcs.append(try b.src(try b.join(member_rel, f)));
+            const id = try std.fmt.allocPrint(b.arena, "generate:{s}/{s}", .{ m.package.full_name, g.id });
+            try b.units.append(.{
+                .id = id,
+                .package = m.package.full_name,
+                .import = m.package.name,
+                .version = m.package.version,
+                .kind = "generate",
+                .generator = g.generator,
+                .out = out,
+                .srcs = srcs.items,
+            });
+            try ids.append(id);
+        }
+        std.mem.sort([]const u8, ids.items, {}, lessStr);
+        return ids.items;
+    }
+
+    fn lessStr(_: void, a: []const u8, c: []const u8) bool {
+        return std.mem.lessThan(u8, a, c);
+    }
+
     /// The unit ids of dependencies named in `names`, in order.
     fn depIds(b: *Builder, owner: []const u8, names: []const []const u8) ![]const []const u8 {
         var out = std.ArrayList([]const u8).init(b.arena);
@@ -643,7 +702,7 @@ const Builder = struct {
             const lib_rel = (try b.defaultLib(pm, mp)) orelse return b.fail("{s} has no library directory (src/{s} or [targets] lib)", .{ file, pm.package.name });
             try b.checkBelow("the library of a path dependency", lib_rel);
             try b.checkInside("the library of a path dependency", mp, lib_rel);
-            try b.addLib(pm, mp, ids, lib_rel);
+            try b.addLib(pm, mp, ids, lib_rel, try b.addGenerated(pm, mp, file));
             try b.addNatives(pm, mp, file);
             return;
         }
@@ -731,8 +790,8 @@ const Builder = struct {
         var index = std.StringHashMap(usize).init(b.arena);
         for (b.units.items, 0..) |u, i| try index.put(u.id, i);
         for (b.units.items, 0..) |start, i| {
-            // A `native` unit is built, not linked: it lists no natives.
-            if (std.mem.eql(u8, start.kind, "native")) continue;
+            // A `native` unit is built, not linked, and a `generate` unit is run by the build system: they list no natives.
+            if (std.mem.eql(u8, start.kind, "native") or std.mem.eql(u8, start.kind, "generate")) continue;
             var found = std.ArrayList(NativeRef).init(b.arena);
             var seen = std.StringHashMap(void).init(b.arena);
             var todo = std.ArrayList(usize).init(b.arena);
@@ -840,7 +899,9 @@ const Builder = struct {
         return out.items;
     }
 
-    /// `key`: sha256 of the unit's rendering (without key) and its deps' keys.
+    /// `key`: sha256 of the toolchain's closure hash, the unit's rendering (without key) and its deps' keys. A `generate`
+    /// unit's key is its rendering alone: generating depends on its declaration, the generator text and the inputs, not on
+    /// the Mojo toolchain.
     fn keys(b: *Builder) !void {
         var index = std.StringHashMap(usize).init(b.arena);
         for (b.units.items, 0..) |u, i| try index.put(u.id, i);
@@ -856,9 +917,11 @@ const Builder = struct {
         var h = Sha256.init(.{});
         var buf = std.ArrayList(u8).init(b.arena);
         try writeUnit(buf.writer(), b.units.items[i], "    ");
-        h.update("toolchain ");
-        h.update(b.closure);
-        h.update("\n");
+        if (!std.mem.eql(u8, b.units.items[i].kind, "generate")) {
+            h.update("toolchain ");
+            h.update(b.closure);
+            h.update("\n");
+        }
         h.update(buf.items);
         for (b.units.items[i].deps) |d| {
             const di = index.get(d) orelse return b.fail("{s} depends on {s}, which is no unit", .{ b.units.items[i].id, d });
@@ -873,6 +936,14 @@ const Builder = struct {
             try b.keyOf(ni, index, state);
             h.update("\nnative ");
             h.update(b.units.items[ni].key);
+        }
+        // The library compiles the generator's output, which no key names: what moves the library's key is the key of the
+        // `generate` unit, so an input edit or a new generator version does.
+        for (b.units.items[i].generated) |g| {
+            const gi = index.get(g) orelse return b.fail("{s} compiles the output of {s}, which is no unit", .{ b.units.items[i].id, g });
+            try b.keyOf(gi, index, state);
+            h.update("\ngenerate ");
+            h.update(b.units.items[gi].key);
         }
         // The names in `loads` do not move when a pin does: the bytes of each library are part of the key.
         for (b.units.items[i].loads) |n| {
@@ -945,7 +1016,7 @@ pub fn build(arena: Allocator, in: Input, why: *[]const u8) !Graph {
     if (lib_rel) |lr| {
         try b.checkBelow("the library of the root package", lr);
         try b.checkInside("the library of the root package", in.pkg, lr);
-        try b.addLib(m, in.pkg, dep_ids, lr);
+        try b.addLib(m, in.pkg, dep_ids, lr, try b.addGenerated(m, in.pkg, try b.join(in.pkg, "mopm.toml")));
         lib_id = b.units.items[b.units.items.len - 1].id;
     }
     try b.addNatives(m, in.pkg, try b.join(in.pkg, "mopm.toml"));
@@ -1008,8 +1079,10 @@ pub fn build(arena: Allocator, in: Input, why: *[]const u8) !Graph {
     try b.keys();
     var with_loads = false;
     var with_setting = false;
+    var with_generated = false;
     for (b.units.items) |u| {
         with_loads = with_loads or u.loads.len > 0;
+        with_generated = with_generated or std.mem.eql(u8, u.kind, "generate");
         if (u.profile) |p| with_setting = with_setting or p.runs_on != null or p.host != null;
     }
     var libs: []const SystemLib = &.{};
@@ -1019,7 +1092,7 @@ pub fn build(arena: Allocator, in: Input, why: *[]const u8) !Graph {
         libs = out;
     }
     return .{
-        .unit_graph = if (with_setting) format_setting else format_version,
+        .unit_graph = if (with_generated) format_generated else if (with_setting) format_setting else format_version,
         .package = try std.fmt.allocPrint(arena, "{s}@{s}", .{ m.package.full_name, m.package.version }),
         .mojo = in.mojo,
         .toolchain = tc,
@@ -1074,6 +1147,12 @@ pub fn writeUnit(w: anytype, u: Unit, ind: []const u8) !void {
         try w.print(",\n{s}  \"root\": ", .{ind});
         try str(w, u.root);
     }
+    if (std.mem.eql(u8, u.kind, "generate")) {
+        try w.print(",\n{s}  \"generator\": ", .{ind});
+        try str(w, u.generator);
+        try w.print(",\n{s}  \"out\": ", .{ind});
+        try str(w, u.out);
+    }
     const is_native = std.mem.eql(u8, u.kind, "native");
     if (is_native) {
         try w.print(",\n{s}  \"soname\": ", .{ind});
@@ -1081,6 +1160,11 @@ pub fn writeUnit(w: anytype, u: Unit, ind: []const u8) !void {
         if (u.provided) try w.print(",\n{s}  \"provided\": true", .{ind});
     }
     try srcList(w, ind, "srcs", u.srcs);
+    // Only a library that compiles generated sources has the list: every other unit is the bytes it was before it.
+    if (u.generated.len > 0) {
+        try w.print(",\n{s}  \"generated\": ", .{ind});
+        try strList(w, u.generated);
+    }
     if (is_native) {
         try srcList(w, ind, "hdrs", u.hdrs);
         if (u.cflags.len > 0) {

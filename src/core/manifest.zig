@@ -131,6 +131,19 @@ pub const Targets = struct {
     tests: []const []const u8 = &.{},
 };
 
+/// `[generated.<id>]`: a library source the build system generates (docs/design/generated-sources.md, section 1). mopm
+/// never runs or fetches the generator: `plan` hashes `inputs` into a `generate` unit and the library compiles the
+/// generator's output, which the build gives to `mopm unit build` with `--generated`.
+pub const Generated = struct {
+    id: []const u8,
+    /// The generator's name and version, as text: it moves the keys of the `generate` unit and of the library.
+    generator: []const u8,
+    /// Globs, relative to the package, of the package's own files the generator reads (the rules of a native's `srcs`).
+    inputs: []const []const u8,
+    /// The directory the output becomes, relative to the package: the library directory or below it.
+    out: []const u8,
+};
+
 /// `[build] runs-on`: where a program runs (docs/design/build-settings.md, section 1).
 pub const RunsOn = enum {
     aws_lambda,
@@ -180,6 +193,8 @@ pub const Manifest = struct {
     targets: Targets = .{},
     /// `[build]`; null when the file has none.
     build: ?Build = null,
+    /// `[generated.<id>]`, in the order of the file.
+    generated: []const Generated = &.{},
     /// What mopm says about the file without refusing it, one line each (the callers print them): a dependency key
     /// whose import name is a module of the Mojo standard library.
     warnings: []const []const u8 = &.{},
@@ -273,7 +288,7 @@ const Checker = struct {
 
     fn manifest(c: *Checker, root: Table) Error!Manifest {
         try c.onlyKeys(root, "mopm.toml", &.{
-            "package", "toolchain", "build", "dependencies", "dev-dependencies", "native-dependencies", "native", "targets",
+            "package", "toolchain", "build", "dependencies", "dev-dependencies", "native-dependencies", "native", "targets", "generated",
         });
         const pkg = root.get("package") orelse return c.fail(.{ .line = 1, .col = 1 }, "missing the [package] table", .{});
         const pkg_table = try c.table(pkg, "mopm.toml");
@@ -292,6 +307,8 @@ const Checker = struct {
         if (root.get("targets")) |e| m.targets = try c.targets(try c.table(e, "mopm.toml"), m.package.name);
         // After [targets]: whether the package has programs decides whether it may say where they run.
         if (root.get("build")) |e| m.build = try c.build(try c.table(e, "mopm.toml"), m.targets.bins.len > 0);
+        // After [targets] too: each out must be the library directory or below it.
+        if (root.get("generated")) |e| m.generated = try c.generatedTables(try c.table(e, "mopm.toml"), try libraryDir(c.arena, m));
         m.warnings = c.warnings.items;
         return m;
     }
@@ -529,6 +546,51 @@ const Checker = struct {
         }
     }
 
+    /// `[generated]` (`t`): one table per generated source, with the refusals of docs/design/generated-sources.md, section 1.
+    /// `lib_dir` is the library directory, relative to the package: every `out` is it or below it.
+    fn generatedTables(c: *Checker, t: Table, lib_dir: []const u8) Error![]const Generated {
+        var out = std.ArrayList(Generated).init(c.arena);
+        // Where each table's `inputs` is, for the refusal of an input below an out.
+        var inputs_at = std.ArrayList(toml.Pos).init(c.arena);
+        for (t.entries.items) |*e| {
+            const in = try std.fmt.allocPrint(c.arena, "[generated.{s}]", .{e.key});
+            if (!isIdentifier(e.key)) {
+                return c.fail(e.pos, "generated source id '{s}' must be a lowercase identifier (letters, digits, '_')", .{e.key});
+            }
+            const sub = try c.table(e, "[generated]");
+            try c.onlyKeys(sub, in, &.{ "generator", "inputs", "out" });
+            const gen_e = sub.get("generator") orelse return c.fail(sub.pos, "{s} needs a 'generator': the generator's name and version", .{in});
+            const generator = try c.str(gen_e, in);
+            if (std.mem.trim(u8, generator, " \t").len == 0) return c.fail(gen_e.pos, "'generator' in {s} must not be empty", .{in});
+            const inputs_e = sub.get("inputs") orelse return c.fail(sub.pos, "{s} needs 'inputs': the package's files the generator reads", .{in});
+            const inputs = try c.memberPaths(sub, "inputs", in, false);
+            if (inputs.len == 0) return c.fail(inputs_e.pos, "'inputs' in {s} must name at least one file", .{in});
+            const out_e = sub.get("out") orelse return c.fail(sub.pos, "{s} needs an 'out': the directory the generator's output becomes", .{in});
+            const out_path = try c.str(out_e, in);
+            if (memberPathProblem(out_path, false)) |why| return c.fail(out_e.pos, "'out' in {s}: \"{s}\" {s}", .{ in, out_path, why });
+            if (!atOrBelow(out_path, lib_dir)) {
+                return c.fail(out_e.pos, "'out' in {s}: \"{s}\" is not the library directory {s} or below it; mopm unit build stages a library from below its root", .{ in, out_path, lib_dir });
+            }
+            for (out.items) |o| {
+                if (atOrBelow(out_path, o.out) or atOrBelow(o.out, out_path)) {
+                    return c.fail(out_e.pos, "'out' in {s}: \"{s}\" overlaps \"{s}\", the out of [generated.{s}]; two generated sources may not write one directory", .{ in, out_path, o.out, o.id });
+                }
+            }
+            try out.append(.{ .id = e.key, .generator = generator, .inputs = inputs, .out = out_path });
+            try inputs_at.append(inputs_e.pos);
+        }
+        // Once every out is known: a generator's output is never an input, of its own table or of another.
+        for (out.items, 0..) |g, i| {
+            for (g.inputs) |pattern| {
+                for (out.items) |o| {
+                    if (!atOrBelow(literalPath(pattern), o.out)) continue;
+                    return c.fail(inputs_at.items[i], "'inputs' in [generated.{s}]: \"{s}\" lies under \"{s}\", the out of [generated.{s}]; a generator's output is never an input", .{ g.id, pattern, o.out, o.id });
+                }
+            }
+        }
+        return try out.toOwnedSlice();
+    }
+
     /// The array of package-relative paths or globs at `key` of `sub` (empty when absent); a path that is empty,
     /// absolute or leaves the package is refused. `dot_ok`: a lone "." (the package directory) is allowed.
     fn memberPaths(c: *Checker, sub: Table, key: []const u8, in: []const u8, dot_ok: bool) Error![]const []const u8 {
@@ -669,6 +731,39 @@ fn memberPathProblem(p: []const u8, dot_ok: bool) ?[]const u8 {
         if (std.mem.eql(u8, seg, ".")) return "has a '.' segment; leave it out";
     }
     return null;
+}
+
+/// The library directory of `m`, relative to the package and without `.` or empty segments: `[targets] lib`, else
+/// `src/<import name>`.
+pub fn libraryDir(arena: Allocator, m: Manifest) Allocator.Error![]const u8 {
+    const written = m.targets.lib orelse return std.fmt.allocPrint(arena, "src/{s}", .{m.package.name});
+    var parts = std.ArrayList([]const u8).init(arena);
+    var it = std.mem.splitScalar(u8, written, '/');
+    while (it.next()) |seg| {
+        if (seg.len == 0 or std.mem.eql(u8, seg, ".")) continue;
+        try parts.append(seg);
+    }
+    return std.mem.join(arena, "/", parts.items);
+}
+
+/// Whether the relative path `path` is `dir` or below it, by whole segments (`src/ab` is not below `src/a`); every path
+/// is below "".
+pub fn atOrBelow(path: []const u8, dir: []const u8) bool {
+    if (dir.len == 0) return true;
+    if (!std.mem.startsWith(u8, path, dir)) return false;
+    return path.len == dir.len or path[dir.len] == '/';
+}
+
+/// The directories of the glob `pattern` before its first segment with a wildcard (`*`, `?` or `[`), or the whole
+/// pattern when it has none: the one path every file it matches lies at or below.
+pub fn literalPath(pattern: []const u8) []const u8 {
+    var end: usize = 0;
+    var it = std.mem.splitScalar(u8, pattern, '/');
+    while (it.next()) |seg| {
+        if (std.mem.indexOfAny(u8, seg, "*?[") != null) return if (end == 0) "" else pattern[0 .. end - 1];
+        end += seg.len + 1;
+    }
+    return pattern;
 }
 
 /// `lib<name>.a`, the name of a static archive: no other dot, no slash.

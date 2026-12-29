@@ -12,7 +12,7 @@ This page lists every setting mopm reads, in `mopm.toml`, in `mopm.lock` and in 
 | which registry | `--registry prod, gamma, beta or a URL` | the command line | the commands that talk to a registry |
 | which Mojo environment | `--prefix`, `CONDA_PREFIX`, `MODULAR_HOME` | the command line, your shell | `build`, `run`, `repl`, `test` |
 
-There is no other file. `mopm run`, `repl` and `test` do not read `mopm.toml`: a test is found by its path, `tests/**/test_*.mojo` and `src/**/tests/test_*.mojo`. `mopm build` reads it for two things only: the `[targets]` it builds when you name no program, and the path dependencies whose source directories it makes importable (see [getting started](getting-started.md)). mopm does not read a global or a per-user settings file besides `credentials.json`, and the Mojo toolchain that a build system gets from `mopm plan` is pinned in mopm's own source (`src/core/toolchain/`), not in a file you edit. Two directories are made for you and are not settings: `.mopm/` (the environment `mopm sync` makes) and `target/` (`target/mopm/` is what `mopm test` builds; `target/build/` is where `mopm build` with no program writes the library and the programs).
+There is no other file. `mopm run`, `repl` and `test` read `mopm.toml` only for `[generated.<id>]` tables (see below) and, for `test`, `[build]`: a test is found by its path, `tests/**/test_*.mojo` and `src/**/tests/test_*.mojo`. `mopm build` reads it for the `[targets]` it builds when you name no program, `[build]`, the path dependencies whose source directories it makes importable (see [getting started](getting-started.md)), and the `[generated.<id>]` tables of the package and of those path dependencies, each of which then needs `--generated <package name>/<id>=<dir>` (see below). mopm does not read a global or a per-user settings file besides `credentials.json`, and the Mojo toolchain that a build system gets from `mopm plan` is pinned in mopm's own source (`src/core/toolchain/`), not in a file you edit. Two directories are made for you and are not settings: `.mopm/` (the environment `mopm sync` makes, and `.mopm/generated/`, the copies of libraries that `--generated` compiles) and `target/` (`target/mopm/` is what `mopm test` builds; `target/build/` is where `mopm build` with no program writes the library and the programs).
 
 ## mopm.toml
 
@@ -42,6 +42,7 @@ Any key other than these is refused, including `workspace`, `tool` and `profile`
 | `dev-dependencies` | table | empty | see Dependencies | `[dev-dependencies]` |
 | `native-dependencies` | table | empty | see Native dependencies | `[native-dependencies]` |
 | `native` | table | empty | one subtable per library, see `[native.<id>]` | `[native.curl_shim]` |
+| `generated` | table | empty | one subtable per generated source, see `[generated.<id>]` | `[generated.protos]` |
 | `targets` | table | empty | see `[targets]` | `[targets]` |
 
 ### `[package]`
@@ -140,7 +141,7 @@ A native library that the package builds and ships. The id is a lowercase identi
 
 `mopm pack` and `mopm publish` pack a library with `kind = "static"` and `mode = "link"`, or with `kind = "shared"` and `mode = "link"` or `mode = "load"` (`load`: the package opens the library itself, by its bare name, such as `libanswer.so` on Linux and `libanswer.dylib` on macOS); `kind = "both"` and a static library with `mode = "load"` are refused. The library is not built by mopm (`build` and `outputs` are descriptive), it is the file named for each subdir with `--native <id>=<subdir>:<file>`. The file name is `lib<stem>.a` for a static archive, and for a shared library `lib<stem>.so` in `linux-64` and `linux-aarch64` and `lib<stem>.dylib` in `osx-arm64`: the name must be the subdir's, `<stem>` has no `.` or `/` and is the same in every subdir, and a versioned name such as `libx.so.1` is not packed. mopm checks the contents against the subdir: an `ar` archive for a static library; for a shared one an ELF64 little-endian shared object for x86_64 (`linux-64`) or aarch64 (`linux-aarch64`), or a thin 64-bit arm64 Mach-O dynamic library (`osx-arm64`; a fat file is refused). A shared library may not set `soname`, which names a static archive. The `soname` of an archive's file is its name; a shared library's soname is its Linux name, and its macOS name is recorded under `macos` in the metadata (`spec/channel.md`). A package that declares a native library has no `noarch` file, and every subdir it packs needs a file for every library it declares. The `.mopm.json` that `pack` writes is the same bytes in every subdir's file; what differs between platforms (the archive's sha256 and size) is in `info/about.json` of each file, under `mopm_native`, which nothing reads back.
 
-`mopm pack`, `mopm publish` and `mopm stage` also write `source_sha256` into the `.mopm.json` whenever the library directory exists: the sha256 of a text with one line `<sha256 of the file> <path>` and a newline for each of the package's `mopm.toml`, every file under its library directory (`[targets] lib`) and the source of each program in `[targets] bins`, sorted by path (as bytes), the paths relative to the package directory and written with `/`. Because the file is the same bytes for every compiler, the files of all the builds of a version carry the same `source_sha256`; the registry compares the metadata of a build to the version's to decide whether a build for another Mojo may be added to a published version (see [publishing a workspace](publishing-a-workspace.md)).
+`mopm pack`, `mopm publish` and `mopm stage` also write `source_sha256` into the `.mopm.json` whenever the library directory exists or the package has a `[generated.<id>]` table: the sha256 of a text with one line `<sha256 of the file> <path>` and a newline for each of the package's `mopm.toml`, every file under its library directory (`[targets] lib`) and the source of each program in `[targets] bins`, sorted by path (as bytes), the paths relative to the package directory and written with `/`. A package with `[generated.<id>]` tables also has a line for each file its `inputs` match outside the library directory, and is refused when a file is committed at or below an `out`; the bytes a generator writes are in no line. Because the file is the same bytes for every compiler, the files of all the builds of a version carry the same `source_sha256`; the registry compares the metadata of a build to the version's to decide whether a build for another Mojo may be added to a published version (see [publishing a workspace](publishing-a-workspace.md)).
 
 ### `[targets]`
 
@@ -163,6 +164,25 @@ The keys of `lib` and of each entry of `bins`:
 A package can publish programs, for example benchmarks users run on their own machine. List each one in `[targets] bins`, with a `name` of lower case letters, digits and underscores and the `path` of the `.mojo` file with the `main`. `mopm pack`, `mopm publish` and `mopm stage` put that file in the package of every subdir, at `lib/mojo/<package>.bins/<name>.mojo`, and refuse a name the registry would refuse, a name listed twice, a path outside the package directory or not ending in `.mojo`, and a file that is missing or empty. What is published is source, never an executable (the registry refuses one): the program is built by the Mojo of the machine that runs it, so it is the same program everywhere and its numbers are that machine's.
 
 `mopm sync` installs the file with the rest of the package. `mopm run --bin <package>:<program>` runs it with the environment's packages importable, as `mopm run <file.mojo>` would run a file; it refuses a package that is not installed and a program the package does not ship (and says which it ships). A program is one file: it imports the package's library and its dependencies, not other files of its source tree. Arguments for the program go after `--` and reach it verbatim, even ones that look like options (`mopm run --bin benchy:agg_state_bench -- --iters 1000`); with no `--` the program gets none. `mopm run` builds with mojo's own default optimisation level unless you choose one: `--opt-level <0-3>` passes `--optimization-level <n>` to `mojo run`, so a benchmark that must be optimised and reproducible names it (`--opt-level 3`). The choice is a flag of the run, not a key of `[targets]` or an environment variable.
+
+### Generated sources: `[generated.<id>]`
+
+A library source that a generator writes and that is not committed. The id is a lowercase identifier. mopm never runs the generator: a build system runs it and gives the output to `mopm unit build` (spec/unit-graph.md, "Generated sources"), and without a build system you run it yourself and pass the output directory to `mopm build`, `mopm build <file>`, `mopm run`, `mopm repl` or `mopm test` as `--generated <package name>/<id>=<dir>`, once for each table of the package in the current directory and of its path dependencies. mopm copies the library and the `.mojo` files of `<dir>` into `.mopm/generated/` and compiles that copy; `<dir>` holds only `.mojo` files (no link, no name starting with `.`, no test-file name, not empty). A command run without the option for a table refuses, naming the table and the option; `--print-cmd` checks the directories and writes nothing; `mopm test --list` needs none, but `mopm test --list --check` builds the tests, so it takes `--generated` and refuses without it like a run. Nothing changes for a package without the table.
+
+| key | type | default | allowed | example |
+|---|---|---|---|---|
+| `generator` | string | none, required | the generator's name and version as text, not empty; it moves the unit graph's keys, so a generator whose output changes for the same inputs bumps it | `generator = "protoc-gen-mojo 2"` |
+| `inputs` | array of strings | none, required | paths or globs of the package's own files the generator reads, not empty; relative, no `..`, no `.` or empty segment, none under an `out`; a pattern that matches no file, or a link, is refused by `mopm plan` | `inputs = ["*.proto"]` |
+| `out` | string | none, required | the directory the output becomes, relative to the package: the library directory or below it, not overlapping another table's `out`; a file committed there is refused by `mopm plan`, `pack`, `publish` and `stage`, and left out of the copy that `--generated` compiles | `out = "src/app/messages"` |
+
+```toml
+[generated.protos]
+generator = "protoc-gen-mojo 2"
+inputs = ["src/app/*.proto"]
+out = "src/app/messages"
+```
+
+`mopm metadata` does not print the table, and `mopm.lock` does not change. An older mopm refuses the file with `unknown key 'generated' in mopm.toml`.
 
 ### `[build]`
 
@@ -217,6 +237,7 @@ Accepted does not mean used. This table says, for every table and key, which com
 | `dependencies` | `lock`, `update`, `tree`, `sync`, `plan`; `pack` writes them as the package's conda dependencies |
 | `dev-dependencies` | `lock`, `tree`, `plan`; not packed |
 | `native-dependencies` | `pack`, `publish` and `stage` write each one with `mode = "load"` as a conda dependency (see Native dependencies) and refuse one with `mode = "link"` or `kind = "static"` |
+| `generated.<id>.generator`, `.inputs`, `.out` | `plan` (a `generate` unit and the library's `generated` list), `unit build`, `build`, `run`, `repl` and `test` (with `--generated`), and `pack`, `publish` and `stage` (the digest); `metadata` does not print them |
 | `native` | `pack`, `publish` and `stage` pack a library with `kind = "static"` and `mode = "link"`, or with `kind = "shared"` and `mode = "link"` or `"load"` (`needs` and `exclusive` go into the package's metadata), and refuse `kind = "both"` and a static library with `mode = "load"`; `metadata` shows it |
 | `targets.lib` | `plan`, which makes a unit of it |
 | `targets.lib.entry` | `plan`, `build`, `pack`, `publish` and `stage`, which refuse a library source that reads the build setting unless it is `true` (see `[build]`) |

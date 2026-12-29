@@ -398,12 +398,12 @@ action runs `mopm unit build|test` (`docs/why-and-design.md:226-244`, `spec/unit
   does not compile. That is the case where mopm has always raised the number
   (`tests/compat/v0.0.108/core/unit_graph.zig:31-47`). A graph with no `[build]` anywhere keeps format 6, byte for
   byte, so every package that exists today is unchanged.
-- **The number, beside generated sources.** The generated-sources design proposes format 7 for a graph with a
-  `generate` unit (`docs/design/generated-sources.md:139-146`). The two features are independent, so the number
-  follows the rule formats 3, 4 and 5 used: a graph has the number of the newest feature it uses, and the fields of
-  older features exactly when they apply. Whichever design lands first takes 7 and the other 8; the pull request that
-  lands second changes the number in the other document in the same pull request. This design landed first (step 5):
-  a graph with the setting is format 7 (`format_setting`, `src/core/unit_graph.zig`).
+- **The number, beside generated sources.** The generated-sources design adds a format for a graph with a
+  `generate` unit (`docs/design/generated-sources.md`, "The graph: format 8"). The two features are independent, so
+  the number follows the rule formats 3, 4 and 5 used: a graph has the number of the newest feature it uses, and the
+  fields of older features exactly when they apply. This design landed first (step 5) and took 7: a graph with the
+  setting is format 7 (`format_setting`, `src/core/unit_graph.zig`). Generated sources take 8, so a graph with a
+  `generate` unit is 8, and a graph with both a `generate` unit and a build setting is 8 as well.
 
 ### komira's own Buck2 rules
 

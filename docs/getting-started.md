@@ -219,6 +219,8 @@ graph of `mopm plan` is for a build farm and is not used here.) The programs imp
 name. If one step fails, the build stops with that program's exit status; the steps before it stay. A `.mojoc`
 is built by the Mojo that compiles it, one per platform; `mopm build` makes the one for the machine it runs on.
 
+A package with a `[generated.<id>]` table (a library source a generator writes, not committed; see [configuration](configuration.md)) is built with `--generated <package name>/<id>=<dir>`, the directory of the generator's output that you made by hand: `mopm build`, `mopm build <file>`, `mopm run`, `mopm repl` and `mopm test` take it, once for each table, and refuse the package without it.
+
 ### Path dependencies
 
 A dependency written `name = { path = "../name" }` (in `[dependencies]` or `[dev-dependencies]`, and the path

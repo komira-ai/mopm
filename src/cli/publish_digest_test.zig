@@ -136,3 +136,31 @@ test "a library source that reads the build setting is not packed; with entry = 
     try fx.put("pkg/src/demo/setting.mojo", "comptime HOST = get_defined_string[\"MOPM_HOST\", \"\"]()\n");
     try std.testing.expect((try publish_cmd.prepare(a, .pack, try fx.flags(a, "1.0.0"))) == null);
 }
+
+test "a package with generated sources: a file below an out is not packed; without one, the output is in no digest" {
+    var st = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer st.deinit();
+    const a = st.allocator();
+    var fx = try Fx.init(a);
+    defer fx.tmp.cleanup();
+    try setup(fx);
+    try fx.put("pkg/mopm.toml", manifest_text ++ "\n[generated.protos]\ngenerator = \"protoc-gen-mojo 0.3.1\"\ninputs = [\"proto/*.proto\"]\nout = \"src/demo/gen\"\n");
+    try fx.put("pkg/src/demo/__init__.mojo", "def f(): pass\n");
+    try fx.put("pkg/proto/greet.proto", "message Hi {}\n");
+
+    const one = (try publish_cmd.prepare(a, .pack, try fx.flags(a, "1.0.0"))).?;
+    try std.testing.expect(one.note == null);
+    // The bytes a generator wrote, kept outside the package, change nothing packed.
+    try fx.put("gen-out/greet.mojo", "def hi(): pass\n");
+    const two = (try publish_cmd.prepare(a, .pack, try fx.flags(a, "1.0.0"))).?;
+    try std.testing.expectEqualSlices(u8, one.packs[0].bytes, two.packs[0].bytes);
+    // An input is a source: a change of it is a change of the digest.
+    try fx.put("pkg/proto/greet.proto", "message Hi { string name = 1; }\n");
+    const three = (try publish_cmd.prepare(a, .pack, try fx.flags(a, "1.0.0"))).?;
+    try std.testing.expect(!std.mem.eql(u8, &one.packs[0].manifest_sha256, &three.packs[0].manifest_sha256));
+
+    // A copy of the output committed below the out: refused before anything is packed, by pack and by publish.
+    try fx.put("pkg/src/demo/gen/greet.mojo", "def hi(): pass\n");
+    try std.testing.expect((try publish_cmd.prepare(a, .pack, try fx.flags(a, "1.0.0"))) == null);
+    try std.testing.expect((try publish_cmd.prepare(a, .publish, try fx.flags(a, "1.0.0"))) == null);
+}

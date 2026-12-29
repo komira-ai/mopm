@@ -1,0 +1,1 @@
+7:1: 'inputs' in [generated.protos]: "src/app/gen/*.proto" lies under "src/app/gen", the out of [generated.protos]; a generator's output is never an input

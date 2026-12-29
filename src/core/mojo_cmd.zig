@@ -60,8 +60,9 @@ pub const Request = struct {
     flags: []const []const u8 = &.{},
     /// run: the program's own arguments, after the file and verbatim (`mopm run f.mojo -- a --b`).
     args: []const []const u8 = &.{},
-    /// Import directories for build, one `-I <dir>` each, after `flags`: the directories that hold the package
-    /// directories of path dependencies (and of the package itself), so `from dep import f` finds the source.
+    /// Import directories, one `-I <dir>` each, after `flags` (for repl, first): the directories that hold the package
+    /// directories of path dependencies (and of the package itself), so `from dep import f` finds the source. `mopm run`
+    /// and `mopm repl` give only the copies of libraries with generated sources (src/cli/generated_tree.zig).
     include_dirs: []const []const u8 = &.{},
     /// repl: the debugserver lldb is pointed at, as `LLDB_DEBUGSERVER_PATH` in the child's environment (see
     /// debugserver.zig). Null leaves the environment as the caller had it.
@@ -133,11 +134,13 @@ pub fn construct(arena: Allocator, req: Request, p: link_planner.Plan) Allocator
         },
         .run => {
             try argv.appendSlice(req.flags);
+            for (req.include_dirs) |dir| try argv.appendSlice(&.{ "-I", dir });
             for (p.run) |so| try argv.appendSlice(&.{ "-Xlinker", so });
             try argv.append(req.file);
             try argv.appendSlice(req.args);
         },
         .repl => {
+            for (req.include_dirs) |dir| try argv.appendSlice(&.{ "-I", dir });
             if (p.preload.len > 0) {
                 const libs = try std.mem.join(arena, ":", p.preload);
                 try argv.append("-O");

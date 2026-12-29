@@ -38,7 +38,7 @@ So the Mojo version is part of what a unit is.
   `:<test file>` follows, relative to the workspace) or `bin` (then
   `:<binary name>`).
 - A graph is made for one **consumer Mojo version** `M`: `--mojo <M>`, or the
-  one version `mopm.toml` lists. Every unit id in it names `M`. The graph says
+  one version `mopm.toml` lists. Every `lib`, `test`, `bin` and `prebuilt` unit id in it names `M`; the ids of `native` and `generate` units do not. The graph says
   so in its top-level `mojo`.
 - The lock is `lock_version` 3 (`lock.md`). It holds,
   per package version, one artifact for each Mojo version it was published
@@ -63,7 +63,7 @@ So the Mojo version is part of what a unit is.
 
 Everything in the graph that names a package names it by its **full name**,
 `<namespace>/<name>` (`komira-ai/json`): the unit ids, a unit's `package`, the
-`package` of a native entry, `native:<full name>/<id>` and the root `package`.
+`package` of a native entry, `native:<full name>/<id>`, `generate:<full name>/<id>` and the root `package`.
 The part after the `/` is the package's **import name** (`json`): what Mojo code
 imports, the name of the library directory (`src/json`), of the `.mojoc`
 (`json.mojoc`, `lib/mojo/json.mojoc` in a conda package) and of the directory
@@ -84,10 +84,12 @@ name alone is enough to stage and import a library.
 }
 ```
 
-`unit_graph` is the format version: 7 for a graph in which a `bin` or `test`
-unit's profile has `runs_on` ("Build setting", below), and 6 for every other
-graph, byte for byte what mopm wrote before the setting. A reader refuses another
-format (`mopm unit`: `<file> is unit graph format <n>; this mopm reads 6 and 7`). Format 6
+`unit_graph` is the format version: 8 for a graph that has a `generate` unit
+("Generated sources", below), whatever else it holds; 7 for a graph without
+one in which a `bin` or `test` unit's profile has `runs_on` ("Build setting",
+below); and 6 for every other graph, byte for byte what mopm wrote before
+either. A reader refuses another format (`mopm unit`: `<file> is unit graph
+format <n>; this mopm reads 6, 7 and 8`). Format 6
 is the first with full names: the unit ids and `package` carry the full name,
 and each unit has `import`. It includes the `native` unit and the `built` native
 entry ("Member natives", below), `system_libs` and the `loads` of a unit
@@ -121,9 +123,11 @@ lock whose recorded hash is not the one this mopm computes.
 |---|---|
 | `id` | the unit id above |
 | `package`, `import`, `version` | the package's full name, its import name, and its version |
-| `kind` | `lib`, `test`, `bin`, `prebuilt` or `native` |
+| `kind` | `lib`, `test`, `bin`, `prebuilt`, `native` or `generate` |
 | `root` | `lib`: the package directory, relative to the workspace (never containing `..`) |
-| `srcs` | `path` (relative to the workspace, never containing `..`) and `sha256` of each source, sorted by path (for a `native` unit: its C sources) |
+| `srcs` | `path` (relative to the workspace, never containing `..`) and `sha256` of each source, sorted by path (for a `native` unit: its C sources; for a `generate` unit: its inputs; a `lib`'s `srcs` hold only hand-written files) |
+| `generator`, `out` | `generate`: the generator's name and version as text, and the directory its output becomes, relative to the workspace: see "Generated sources" |
+| `generated` | `lib`: the ids of the `generate` units whose output it compiles, sorted (left out when none) |
 | `soname`, `hdrs`, `cflags`, `cflags_by_os`, `includes`, `needs` | `native`: see "Member natives" |
 | `deps` | ids of the units this one imports, in the order `mopm.toml` lists them (order is significant) |
 | `natives` | `id`, `soname`, `sha256`, `package` (a full name) of every prebuilt native library in the unit's dependency closure, and `kind`, `needs`, `exclusive` when the lock gives them (left out when `shared`, empty, none); a workspace member's own native library is listed with `id`, `soname`, `package`, `kind`, `mode` (`load` only; left out for `link`), `needs`, `exclusive` (the same omissions) and `built`, the id of the `native` unit that builds or supplies it, and no `sha256`. They are in link order: a library before every library it `needs`, the sonames' order between libraries that do not constrain one another. A closure holding two libraries of one `exclusive` group is refused, naming both (group names are compared exactly: `libcrypto` and `LibCrypto` are two groups; `mopm.toml` refuses a name with leading or trailing whitespace or a control character). The refusal is graph-wide: one unit with a clash refuses the whole graph, so a clash reached only through a dev-only dependency, and so only by the `test:` unit, blocks the build |
@@ -194,7 +198,13 @@ It changes when the unit's id (so `M`), sources, dependency list or order,
 natives, profile or outputs change, when the toolchain closure changes, and,
 through the dependency keys, when anything it imports changes. A built native
 adds the key of its `native` unit, so a unit that links an archive changes
-when that archive's sources, headers or flags do. A unit that loads a system
+when that archive's sources, headers or flags do. A `generate` unit's key is the
+sha256 of its rendering without the key (no toolchain closure: generating does
+not depend on the Mojo version or the platform), and a `lib` with `generated`
+adds `"\ngenerate " <key of the generate unit>` for each id of `generated`,
+after its natives; so an input edit or a change of the generator text moves the
+library's key and every key above it, and the bytes the generator writes are in
+no key. A unit that loads a system
 library changes when the pinned bytes of that library do, not only when its name
 does. A build system
 adds the hash of the mopm binary that runs the unit to its action key. Editing
@@ -374,9 +384,64 @@ A reader that does not know `link` would link without the libraries and fail on
 the undefined symbols. The unit's `key` covers its `link`, so adding a name moves
 the key of every unit that links the archive.
 
+## Generated sources
+
+A package whose `mopm.toml` has `[generated.<id>]` (`mopm-toml.md`) has a
+library source that a generator writes and that is not committed. Each table is
+a unit of kind `generate`, `generate:<full name>/<id>`; like a native unit it
+has no `#mojo<M>`, because generating does not depend on the Mojo version:
+
+```json
+{
+  "id": "generate:example/app/protos",
+  "package": "example/app",
+  "import": "app",
+  "version": "1.0.0",
+  "kind": "generate",
+  "generator": "protoc-gen-mojo 2",
+  "out": "src/app/messages",
+  "srcs": [{"path": "src/app/api.proto", "sha256": "aaaa..."}],
+  "deps": [],
+  "natives": [],
+  "key": "bbbb..."
+}
+```
+
+`srcs` are the table's inputs, relative to the workspace and sorted; `out` is
+the directory the output becomes. A `generate` unit has no `root`, `profile` or
+`outputs`. The library unit that compiles the output names the unit, right after
+its `srcs` and before its `deps`:
+
+```json
+"generated": ["generate:example/app/protos"]
+```
+
+The library's `srcs` list only its hand-written `.mojo` files, none below an
+`out`, and may be empty (it is then left out) when the library directory is all
+output. A library directory counts as present when it exists or when an `out`
+lies at or below it, so a library that is all generated output need not be in
+the tree. A package that has a path dependency with a table has that
+dependency's `generate` unit in its graph too. The key rule is in "key".
+
+`mopm plan` runs no generator. It hashes the inputs from the tree, and refuses
+with exit status 4:
+
+- a file in the tree below an `out`: `<path> is in the tree, but <out> is the
+  output of [generated.<id>]; generated sources are not committed: delete it`
+  (paths relative to the workspace);
+- an input pattern that matches no file: `<manifest path>: input "<pattern>" of
+  [generated.<id>] matches no file`;
+- an input whose literal path is, or passes through, a symbolic link:
+  `<manifest path>: input "<pattern>" of [generated.<id>] is a symbolic link or
+  passes through one; a unit graph reads the files of the member itself`.
+
+The build system runs the generator and gives the output to the library's `mopm
+unit build` with `--generated` ("Running a unit"). Nothing here fetches or
+runs a generator.
+
 ## The workspace
 
-Every path in the graph (`root`, the `path` of each source, the file named by a
+Every path in the graph (`root`, the `path` of each source, the `out` of a `generate` unit, the file named by a
 `test:` unit id) is relative to one directory, the **workspace**, and a path
 never contains `..`. By default the workspace is the directory `mopm plan` runs
 in, so every member is below the package: a path dependency written `../util`
@@ -421,7 +486,7 @@ it was before the flag existed. The flag is valid only with `--unit-graph`.
 | 1 | any other failure |
 | 2 | a usage error: `--unit-graph` and `--locked` are both required; `--mojo` is required when `mopm.toml` lists several versions; `--workspace-root` needs a directory and is valid only with `--unit-graph` |
 | 3 | there is no usable lock, or it is out of date with `mopm.toml` (a requirement, a path dependency or the Mojo versions changed), or it predates namespaces (`lock_version` 1 or 2). Run `mopm lock`; `plan` never repairs |
-| 4 | the graph cannot be made from this project and lock: no toolchain pinned for `M`, a lock that does not lock `M` or records another closure, no `.mojoc` for `M`, a native library without sha256, a member outside the workspace or not listing `M`, a missing source, a `--workspace-root` that is not an existing directory or does not contain the package |
+| 4 | the graph cannot be made from this project and lock: no toolchain pinned for `M`, a lock that does not lock `M` or records another closure, no `.mojoc` for `M`, a native library without sha256, a member outside the workspace or not listing `M`, a missing source, a `--workspace-root` that is not an existing directory or does not contain the package, a file in the tree below the `out` of a `[generated]` table, a generated input that matches no file or is a symbolic link (or passes through one) |
 
 A refusal is one line on standard error, `error: <reason>`.
 
@@ -430,9 +495,10 @@ A refusal is one line on standard error, `error: <reason>`.
     mopm unit build --unit <id> --graph <file> --out <dir> --toolchain <dir>
                     [--src <dir>] [--deps <dir>] [--natives <dir>] [--stage <dir>]
                     [--target-cpu <level>] [--runs-on <place>] [--host <host>]
+                    [--generated <generate unit id>=<dir>]...
     mopm unit test  (the same options)
 
-`unit build` builds one `lib`, `test` or `bin` unit. A `native` unit is the build system's to compile and is refused, like a `prebuilt` one. `unit test` builds one
+`unit build` builds one `lib`, `test` or `bin` unit. A `native` unit is the build system's to compile and is refused, like a `prebuilt` one. A `generate` unit is refused too, with `<id> is a generate unit: the build system runs its generator and gives its output to the library with --generated; 'mopm unit build' builds Mojo units`. `unit test` builds one
 `test` unit and runs the binary; a pass leaves `<test stem>.pass` in `--out`.
 
 | option | the directory holds |
@@ -445,6 +511,7 @@ A refusal is one line on standard error, `error: <reason>`.
 | `--out` | the outputs |
 | `--target-cpu` (none) | the CPU level, see "Target CPU" below |
 | `--runs-on`, `--host` (none) | the build setting over the unit's profile, see "Build setting" below |
+| `--generated <id>=<dir>` (none, repeatable) | `<dir>` is the output of the `generate` unit `<id>`, as the build system made it; see below |
 
 Before any program runs, mopm checks every declared input and stops with exit
 status 4 and `error: <reason>` on the first that fails: the toolchain's
@@ -454,6 +521,8 @@ missing; a source is missing or its sha256 is not the graph's; a dependency's
 not the graph's (a built one: missing, or not an archive or a shared library of the subdir, as its `kind` says). A `prebuilt` unit is refused (it is fetched, not built), and
 so is `unit test` on a unit that is not a test. Nothing is resolved or
 fetched, and nothing but the declared inputs is read.
+
+`--generated` gives a `lib` unit the output of each `generate` unit its `generated` names; the build system runs the generator and mopm never does. A value without `=`, or with an empty side, is a usage error (exit status 2). Exit status 4, before any program runs: a `lib` unit with no `--generated` for a `generate` unit it names; a `--generated` for a unit the unit does not name (for a `test` or `bin` unit every one: it compiles its own file and imports the library's `.mojoc`); the same id twice; and in `<dir>`: a missing or non-directory `<dir>`, a symbolic link, anything that is not a regular file or a directory, a name starting with `.`, a file that is not `.mojo`, a name `plan` would take for a test file (`mopm unit build` checks the path from every directory above the library root, since the graph does not name the package directory, so it refuses a superset), and an empty directory (`<dir>` with no file, or an empty directory inside it). No hash of the output is checked. Every `.mojo` file of `<dir>` is staged below the library root at the unit's `out`, with the other sources.
 
 Then mopm stages the sources and each dependency's `.mojoc` (alone in its own
 `-I` directory: a directory given to the compiler holds one `.mojoc`) and
@@ -549,9 +618,9 @@ Where a program runs (docs/design/build-settings.md). `mopm plan --unit-graph`
 writes the root package's `[build]` into the profile of each of its `bin` and
 `test` units, as written: `"runs_on": "machine", "host": "owned"`, or
 `"runs_on": "aws-lambda"` with no `host` off a machine. A `lib` unit never has
-them, and a package without `[build]` has neither, so its graph is format 6 and
+them, and a package without `[build]` and without `[generated]` has neither, so its graph is format 6 and
 its keys do not move. The profile is part of the unit's text, so the setting is
-part of a `bin` or `test` unit's `key`; a graph with it is format 7.
+part of a `bin` or `test` unit's `key`; a graph with it is format 7 (8 when it also has a `generate` unit).
 
 `--runs-on` and `--host` are the per-build choice, and win over the profile with
 the rules of `mopm build`: `--runs-on` replaces the profile's whole setting (its

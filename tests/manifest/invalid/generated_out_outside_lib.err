@@ -1,0 +1,1 @@
+8:1: 'out' in [generated.protos]: "gen/app" is not the library directory src/app or below it; mopm unit build stages a library from below its root
