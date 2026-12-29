@@ -33,6 +33,22 @@ const Fx = struct {
     }
 };
 
+/// What `prepare` writes to stderr when it refuses: for the call, stderr is a file at the top of the temporary directory,
+/// outside the package, and it is restored before this returns.
+fn refusalOf(a: Allocator, fx: Fx, cmd: publish_cmd.Cmd) ![]const u8 {
+    const posix = std.posix;
+    {
+        const file = try fx.tmp.dir.createFile("stderr.txt", .{});
+        defer file.close();
+        const saved = try posix.dup(posix.STDERR_FILENO);
+        defer posix.close(saved);
+        try posix.dup2(file.handle, posix.STDERR_FILENO);
+        defer posix.dup2(saved, posix.STDERR_FILENO) catch {};
+        try std.testing.expect((try publish_cmd.prepare(a, cmd, try fx.flags(a, "1.0.0"))) == null);
+    }
+    return fx.tmp.dir.readFileAlloc(a, "stderr.txt", 1 << 16);
+}
+
 fn setup(fx: Fx) !void {
     try fx.put("pkg/mopm.toml", manifest_text);
     try fx.put("demo.mojoc", "the mojoc");
@@ -163,4 +179,8 @@ test "a package with generated sources: a file below an out is not packed; witho
     try fx.put("pkg/src/demo/gen/greet.mojo", "def hi(): pass\n");
     try std.testing.expect((try publish_cmd.prepare(a, .pack, try fx.flags(a, "1.0.0"))) == null);
     try std.testing.expect((try publish_cmd.prepare(a, .publish, try fx.flags(a, "1.0.0"))) == null);
+    // The refusal is this line, exactly, and nothing else is written.
+    const want = try std.fmt.allocPrint(a, "mopm: {s}/pkg/mopm.toml: source digest: src/demo/gen/greet.mojo is in the tree, but src/demo/gen is the output of [generated.protos]; generated sources are not committed: delete it\n", .{fx.root});
+    try std.testing.expectEqualStrings(want, try refusalOf(a, fx, .pack));
+    try std.testing.expectEqualStrings(want, try refusalOf(a, fx, .publish));
 }
