@@ -48,12 +48,14 @@ const report = core.test_report;
 const autolink = core.autolink;
 const mojo_cmd = core.mojo_cmd;
 const test_filter = core.test_filter;
+const generated_tree = @import("generated_tree.zig");
 
 const usage =
     \\usage: mopm test [<path>...] [--prefix <dir>] [--timeout <seconds>]
     \\                 [--memory <MiB>] [--opt-level <0-3>] [--format human|json]
     \\                 [--junit <file>] [--allow-empty] [--strict-discovery]
-    \\                 [--retries <n>] [--deny-flaky] [<setting>] [<selection>] [-- <pattern>...]
+    \\                 [--retries <n>] [--deny-flaky] [<setting>]
+    \\                 [--generated <package name>/<id>=<dir>]... [<selection>] [-- <pattern>...]
     \\       mopm test --list [--check [--strict-discovery] [--prefix <dir>] [<setting>]]
     \\                 [<selection>] [<path>...] [-- <pattern>...]
     \\  <selection>: [--skip <pattern>]... [--exact] [--ignored | --include-ignored]
@@ -84,6 +86,8 @@ const Opts = struct {
     ignored: test_filter.Ignored = .skip,
     /// `--runs-on`, `--host`: over each root's `[build]` (core/build_setting.zig).
     setting: core.build_setting.Flags = .{},
+    /// `--generated <full name>/<id>=<dir>`: the output of each generator of the package and its path dependencies.
+    generated: std.ArrayList(core.generated.Given),
     /// Test-only (the supervisor self-test): never kill the process group.
     no_group_kill: bool = false,
     /// Test-only (the supervisor end-to-end test): the deadline counts from the poll that finds this file.
@@ -133,6 +137,7 @@ fn parse(arena: std.mem.Allocator, args: []const []const u8) !Parsed {
         .paths = std.ArrayList([]const u8).init(arena),
         .patterns = std.ArrayList([]const u8).init(arena),
         .skips = std.ArrayList([]const u8).init(arena),
+        .generated = std.ArrayList(core.generated.Given).init(arena),
     };
     var ignored_flag: ?[]const u8 = null;
     var i: usize = 0;
@@ -197,6 +202,9 @@ fn parse(arena: std.mem.Allocator, args: []const []const u8) !Parsed {
         } else if (optValue(args, &i, "--format")) |v| {
             o.format = std.meta.stringToEnum(Format, v) orelse
                 return .{ .usage = try std.fmt.allocPrint(arena, "--format takes human or json, not '{s}'", .{v}) };
+        } else if (optValue(args, &i, "--generated")) |v| {
+            const one = core.generated.parseGiven(v) orelse return .{ .usage = "--generated needs <package name>/<id>=<dir>: a table of mopm.toml and the directory its generator wrote" };
+            try o.generated.append(one);
         } else if (optValue(args, &i, "--junit")) |v| {
             if (v.len == 0) return .{ .usage = "--junit needs a file name" };
             o.junit = v;
@@ -362,6 +370,16 @@ fn run(arena: std.mem.Allocator, args: []const []const u8) !u8 {
     // A package's tests import the package by name (`from my_pkg import f`, as `mopm new` writes them): its
     // sources are on the import path. The package root is each directory given, or the current one for a file.
     var include_list = std.ArrayList([]const u8).init(arena);
+    // The libraries with generated sources, copied with them (src/cli/generated_tree.zig), come first.
+    if (to_run > 0) {
+        switch (try generated_tree.here(arena, o.generated.items, true)) {
+            .ok => |s| for (s.include_dirs) |dir| try include_list.appendSlice(&.{ "-I", dir }),
+            .refused => |why| {
+                try err.print("mopm test: {s}\n", .{why});
+                return 2;
+            },
+        }
+    }
     for (o.paths.items) |p| {
         const st = std.fs.cwd().statFile(p) catch continue;
         const src_dir = try std.fs.path.join(arena, &.{ if (st.kind == .directory) p else ".", "src" });

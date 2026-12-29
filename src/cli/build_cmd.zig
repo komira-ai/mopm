@@ -26,6 +26,7 @@
 //! build`, and never on the library's `mojo precompile`. With no setting there are none (spec/build-settings.md).
 
 const std = @import("std");
+const generated_tree = @import("generated_tree.zig");
 const Allocator = std.mem.Allocator;
 const core = @import("mopm_core");
 const manifest = core.manifest;
@@ -60,6 +61,9 @@ pub const Inputs = struct {
     /// The build setting's defines (src/core/build_setting.zig): the first flags of each program's `mojo build`, none
     /// on the library's `mojo precompile`.
     defines: []const []const u8 = &.{},
+    /// The copy of the library with its generated sources (src/cli/generated_tree.zig), precompiled in place of
+    /// `targets.lib`; null when the package has none.
+    lib_copy: ?[]const u8 = null,
 };
 
 fn contains(list: []const []const u8, s: []const u8) bool {
@@ -82,7 +86,7 @@ pub fn steps(arena: Allocator, in: Inputs, plan: link_planner.Plan) Allocator.Er
         try out.append(.{
             .what = try std.fmt.allocPrint(arena, "library {s}", .{if (in.full_name.len > 0) in.full_name else in.package}),
             .out = dest,
-            .cmd = try mojo_cmd.constructLibrary(arena, .{ .prefix = in.prefix, .package_dir = lib, .include_dirs = in.dep_dirs, .out = dest }),
+            .cmd = try mojo_cmd.constructLibrary(arena, .{ .prefix = in.prefix, .package_dir = in.lib_copy orelse lib, .include_dirs = in.dep_dirs, .out = dest }),
         });
     }
     var dirs = std.ArrayList([]const u8).init(arena);
@@ -151,6 +155,8 @@ pub const Options = struct {
     out_dir: []const u8 = default_out_dir,
     /// `--runs-on`, `--host`: over the manifest's `[build]`.
     setting: core.build_setting.Flags = .{},
+    /// `--generated <full name>/<id>=<dir>`: the output of each generator of the package and its path dependencies.
+    generated: []const core.generated.Given = &.{},
 };
 
 fn getEnv(arena: Allocator, key: []const u8) ?[]const u8 {
@@ -178,7 +184,24 @@ pub fn run(arena: Allocator, o: Options) u8 {
         err.print("mopm build: mopm.toml declares no [targets] lib or bins, so there is nothing to build; name a program: mopm build <file.mojo>\n", .{}) catch {};
         return 1;
     }
-    if (libraryRefusal(arena, ".", project.m.targets) catch return 1) |why| {
+    // The libraries with generated sources are copied with them (not with --print-cmd), and the copies come first.
+    const staged = switch (generated_tree.here(arena, o.generated, !o.print_cmd) catch |e| {
+        err.print("mopm build: {s}\n", .{@errorName(e)}) catch {};
+        return 1;
+    }) {
+        .ok => |s| s,
+        .refused => |why| {
+            err.print("mopm build: {s}\n", .{why}) catch {};
+            return 1;
+        },
+    };
+    // A library with generated sources is checked as it is compiled: the copy. With --print-cmd there is no copy, and
+    // the hand-written files in the tree are checked.
+    var checked = project.m.targets;
+    if (staged.root_lib) |copy| {
+        if (!o.print_cmd and checked.lib != null) checked.lib = copy;
+    }
+    if (libraryRefusal(arena, ".", checked) catch return 1) |why| {
         err.print("mopm build: {s}\n", .{why}) catch {};
         return 1;
     }
@@ -196,10 +219,11 @@ pub fn run(arena: Allocator, o: Options) u8 {
             return 1;
         },
     };
-    const dep_dirs = importDirs(arena, project) catch |e| {
+    const path_dirs = importDirs(arena, project) catch |e| {
         if (e != error.Invalid) err.print("mopm build: reading a path dependency: {s}\n", .{@errorName(e)}) catch {};
         return 1;
     };
+    const dep_dirs = std.mem.concat(arena, []const u8, &.{ staged.include_dirs, path_dirs }) catch return 1;
     const list = steps(arena, .{
         .package = project.m.package.name,
         .full_name = project.m.package.full_name,
@@ -209,6 +233,7 @@ pub fn run(arena: Allocator, o: Options) u8 {
         .dep_dirs = dep_dirs,
         .out_dir = o.out_dir,
         .defines = core.build_setting.defines(arena, setting) catch return 1,
+        .lib_copy = staged.root_lib,
     }, tc.plan) catch return 1;
 
     if (o.print_cmd) {

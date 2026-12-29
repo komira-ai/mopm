@@ -6,6 +6,11 @@
 //! of each program (`[targets] bins`). A symlink is read through, to the file or directory it names; anything that is neither
 //! a file nor a directory (a socket, a device, a pipe) is refused, because its bytes are not a source.
 //!
+//! A package with generated sources (`[generated.<id>]`, docs/design/generated-sources.md) adds the lines of each table's
+//! inputs that lie outside the library directory; the manifest already holds each generator's name and version, and the
+//! bytes a generator writes are in no line. A file in the tree below an `out` is refused, as `mopm plan` refuses it, and a
+//! library directory that is all generated output need not exist.
+//!
 //! The digest says which sources a build was made from, so the registry can tell that two builds of one version, made with
 //! two Mojo compilers, come from the same sources. It does not cover the files a build leaves out, such as tests.
 
@@ -13,6 +18,8 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Sha256 = std.crypto.hash.sha2.Sha256;
 const manifest = @import("manifest.zig");
+const native_files = @import("native_files.zig");
+const generated = @import("generated.zig");
 
 pub const Error = error{
     /// The library directory does not exist: there is nothing to digest, and the caller says so.
@@ -43,6 +50,13 @@ pub fn binPaths(arena: Allocator, m: manifest.Manifest) Allocator.Error![]const 
 /// the files below `lib` and the files `bins` name, all relative to `dir`. `error.NoLibrary` when `lib` does not exist;
 /// `error.Unreadable` with `why` set when something cannot be read or is not a file or directory.
 pub fn compute(arena: Allocator, dir: []const u8, manifest_name: []const u8, lib: []const u8, bins: []const []const u8, why: *[]const u8) Error![64]u8 {
+    return computeWith(arena, dir, manifest_name, lib, bins, &.{}, why);
+}
+
+/// `compute` for a package whose generated sources are `gen`: a file below an `out` is refused, a missing library directory
+/// is all generated output when there is a table (every `out` is the library directory or below it), and the inputs of
+/// each table that lie outside the library directory are files of the digest too.
+pub fn computeWith(arena: Allocator, dir: []const u8, manifest_name: []const u8, lib: []const u8, bins: []const []const u8, gen: []const manifest.Generated, why: *[]const u8) Error![64]u8 {
     var root = std.fs.cwd().openDir(dir, .{}) catch |e| {
         why.* = try std.fmt.allocPrint(arena, "source digest: cannot open {s}: {s}", .{ dir, @errorName(e) });
         return error.Unreadable;
@@ -53,19 +67,50 @@ pub fn compute(arena: Allocator, dir: []const u8, manifest_name: []const u8, lib
     try addFile(arena, root, try normalize(arena, manifest_name, why), &entries, why);
 
     const lib_path = try normalize(arena, lib, why);
-    var lib_dir = root.openDir(lib_path, .{ .iterate = true }) catch |e| switch (e) {
-        error.FileNotFound => return error.NoLibrary,
+    if (root.openDir(lib_path, .{ .iterate = true })) |opened| {
+        var lib_dir = opened;
+        defer lib_dir.close();
+        try walk(arena, lib_dir, lib_path, 0, &entries, why);
+    } else |e| switch (e) {
+        error.FileNotFound => if (gen.len == 0) return error.NoLibrary,
         else => {
             why.* = try std.fmt.allocPrint(arena, "source digest: cannot open the library directory {s}: {s}", .{ lib_path, @errorName(e) });
             return error.Unreadable;
         },
-    };
-    defer lib_dir.close();
-    try walk(arena, lib_dir, lib_path, 0, &entries, why);
+    }
 
     for (bins) |b| try addFile(arena, root, try normalize(arena, b, why), &entries, why);
 
+    for (gen) |g| {
+        const found = native_files.expand(arena, dir, g.inputs) catch |e| {
+            why.* = try std.fmt.allocPrint(arena, "source digest: cannot read the inputs of [generated.{s}]: {s}", .{ g.id, @errorName(e) });
+            return error.Unreadable;
+        };
+        switch (found) {
+            .unmatched => |pat| {
+                why.* = try std.fmt.allocPrint(arena, "source digest: input \"{s}\" of [generated.{s}] matches no file", .{ pat, g.id });
+                return error.Unreadable;
+            },
+            .link => |pat| {
+                why.* = try std.fmt.allocPrint(arena, "source digest: input \"{s}\" of [generated.{s}] is a symbolic link or passes through one", .{ pat, g.id });
+                return error.Unreadable;
+            },
+            // An input below the library directory is already a line of it.
+            .files => |files| for (files) |f| {
+                if (!manifest.atOrBelow(f, lib_path)) try addFile(arena, root, f, &entries, why);
+            },
+        }
+    }
+
     std.mem.sort(Entry, entries.items, {}, lessEntry);
+    // A generated source is not committed: the first file below an out, in the order of the digest, is refused.
+    for (entries.items) |e| {
+        for (gen) |g| {
+            if (!manifest.atOrBelow(e.path, g.out)) continue;
+            why.* = try std.fmt.allocPrint(arena, "source digest: {s}", .{try generated.committedMessage(arena, e.path, g.out, g.id)});
+            return error.Unreadable;
+        }
+    }
     var h = Sha256.init(.{});
     var previous: ?[]const u8 = null;
     for (entries.items) |e| {
@@ -96,7 +141,7 @@ pub const Outcome = union(enum) {
 pub fn ofPackage(arena: Allocator, m: manifest.Manifest, dir: []const u8, manifest_name: []const u8) Allocator.Error!Outcome {
     const lib = try libraryDir(arena, m);
     var why: []const u8 = "";
-    const digest = compute(arena, dir, std.fs.path.basename(manifest_name), lib, try binPaths(arena, m), &why) catch |e| switch (e) {
+    const digest = computeWith(arena, dir, std.fs.path.basename(manifest_name), lib, try binPaths(arena, m), m.generated, &why) catch |e| switch (e) {
         error.NoLibrary => return .{ .no_library = lib },
         error.Unreadable => return .{ .bad = why },
         error.OutOfMemory => return error.OutOfMemory,

@@ -55,6 +55,7 @@ pub const native_catalog = @import("native_catalog.zig");
 pub const natives_libs = @import("natives_libs.zig");
 pub const native_link = @import("native_link.zig");
 pub const native_files = @import("native_files.zig");
+pub const generated = @import("generated.zig");
 pub const unit_graph = @import("unit_graph.zig");
 pub const unit_run = @import("unit_run.zig");
 pub const target_cpu = @import("target_cpu.zig");
@@ -117,6 +118,7 @@ test {
     _ = @import("natives_libs.zig");
     _ = @import("native_link.zig");
     _ = @import("native_files.zig");
+    _ = @import("generated.zig");
     _ = @import("generated_test.zig");
     _ = @import("unit_graph.zig");
     _ = @import("unit_graph_generated_test.zig");

@@ -20,6 +20,7 @@ const build_setting = @import("build_setting.zig");
 const manifest = @import("manifest.zig");
 const metadata = @import("metadata.zig");
 const mojo_cmd = @import("mojo_cmd.zig");
+const generated = @import("generated.zig");
 
 pub const Refused = error{Refused};
 
@@ -45,6 +46,8 @@ pub const Dirs = struct {
     /// The build setting's defines (`settingDefines`): right after `-D ASSERT` on a test's or binary's `mojo build`, never
     /// on a library's `mojo precompile`. None: the command as it was before the setting.
     defines: []const []const u8 = &.{},
+    /// `--generated <generate id>=<dir>`: the output of each generator a library compiles (src/core/generated.zig).
+    generated: []const generated.Given = &.{},
 };
 
 /// `--runs-on` and `--host` of `mopm unit build|test`, as given.
@@ -131,6 +134,13 @@ pub fn verify(arena: Allocator, g: unit_graph.Graph, idx: usize, d: Dirs, why: *
             "the build system supplies the shared library";
         return refuse(arena, why, "{s} is a native unit: {s} {s}; 'mopm unit build' builds Mojo units", .{ u.id, what, u.soname });
     }
+
+    if (std.mem.eql(u8, u.kind, "generate")) {
+        return refuse(arena, why, "{s} is a generate unit: the build system runs its generator and gives its output to the library with --generated; 'mopm unit build' builds Mojo units", .{u.id});
+    }
+
+    // The generators' outputs: exactly those the unit compiles, each a directory of .mojo files.
+    try generated.verify(arena, g, idx, d.generated, why);
 
     // The toolchain: the closure the graph pins, and the wrapper.
     const pinned = readInput(arena, d.toolchain, closure_file) orelse {
@@ -331,6 +341,7 @@ pub fn stage(arena: Allocator, g: unit_graph.Graph, idx: usize, d: Dirs) !void {
         } else s.path;
         try copyInto(arena, from, try join(arena, stage_src, rel));
     }
+    try generated.stage(arena, g, idx, d.generated, stage_src);
     for (try unit_graph.closureOf(arena, g, idx)) |di| {
         const name = mojocName(g.units[di]);
         const stem = name[0 .. name.len - ".mojoc".len];
@@ -391,6 +402,7 @@ pub fn absolute(arena: Allocator, d: Dirs) !Dirs {
         .stage = try cwd.realpathAlloc(arena, d.stage),
         .target_cpu = d.target_cpu,
         .defines = d.defines,
+        .generated = d.generated,
     };
 }
 

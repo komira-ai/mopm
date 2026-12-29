@@ -32,6 +32,8 @@ pub const usage =
     \\                     over the unit's profile, whose host it drops (none: the profile's)
     \\  --host <host>      shared or owned, for runs-on machine; alone, it keeps the
     \\                     profile's runs_on
+    \\  --generated <id>=<dir>  the output of the generate unit <id>, for a lib unit
+    \\                     that compiles it; once for each (no hash is checked)
     \\
 ;
 
@@ -50,6 +52,8 @@ pub const Args = struct {
     target_cpu: ?[]const u8 = null,
     /// `--runs-on`, `--host`: over the unit's profile.
     setting: core.unit_run.SettingFlags = .{},
+    /// `--generated <id>=<dir>`, each given (`generatedOf`).
+    generated: []const core.generated.Given = &.{},
 };
 
 /// The options of `unit <verb>`; null on a usage error.
@@ -87,6 +91,9 @@ pub fn parseArgs(args: []const []const u8) ?Args {
             a.setting.runs_on = v;
         } else if (std.mem.eql(u8, args[i], "--host")) {
             a.setting.host = v;
+        } else if (std.mem.eql(u8, args[i], "--generated")) {
+            // Repeatable: `generatedOf` collects them, once each is known to be `<id>=<dir>`.
+            if (core.generated.parseGiven(v) == null) return null;
         } else return null;
     }
     a.unit = unit orelse return null;
@@ -94,6 +101,17 @@ pub fn parseArgs(args: []const []const u8) ?Args {
     a.out = out orelse return null;
     a.toolchain = toolchain orelse return null;
     return a;
+}
+
+/// The `--generated` values of `args`, options that `parseArgs` has accepted, in order.
+pub fn generatedOf(arena: Allocator, args: []const []const u8) Allocator.Error![]const core.generated.Given {
+    var out = std.ArrayList(core.generated.Given).init(arena);
+    var i: usize = 1;
+    while (i + 1 < args.len) : (i += 2) {
+        if (!std.mem.eql(u8, args[i], "--generated")) continue;
+        if (core.generated.parseGiven(args[i + 1])) |one| try out.append(one);
+    }
+    return out.items;
 }
 
 fn say(comptime fmt: []const u8, args: anytype) void {
@@ -122,10 +140,11 @@ pub fn settingProblem(arena: Allocator, flags: core.unit_run.SettingFlags) Alloc
 }
 
 pub fn main(arena: Allocator, args: []const []const u8) u8 {
-    const a = parseArgs(args) orelse {
+    var a = parseArgs(args) orelse {
         std.io.getStdErr().writeAll(usage) catch {};
         return exit_usage;
     };
+    a.generated = generatedOf(arena, args) catch return 1;
     var why: []const u8 = "";
     const cpu = cpuOf(arena, a, &why) catch {
         say("{s}\n", .{why});
@@ -144,8 +163,8 @@ pub fn main(arena: Allocator, args: []const []const u8) u8 {
 /// Why a graph of format `format` cannot be read, or null when this mopm reads it.
 pub fn formatProblem(arena: Allocator, path: []const u8, format: u32) Allocator.Error!?[]const u8 {
     const g = core.unit_graph;
-    if (format == g.format_version or format == g.format_setting) return null;
-    return try std.fmt.allocPrint(arena, "{s} is unit graph format {d}; this mopm reads {d} and {d}", .{ path, format, g.format_version, g.format_setting });
+    if (format == g.format_version or format == g.format_setting or format == g.format_generated) return null;
+    return try std.fmt.allocPrint(arena, "{s} is unit graph format {d}; this mopm reads {d}, {d} and {d}", .{ path, format, g.format_version, g.format_setting, g.format_generated });
 }
 
 /// Why a graph file cannot be used, or null: a unit has no `import`, the directory its sources are staged in and the
@@ -190,6 +209,7 @@ pub fn dirsOf(arena: Allocator, a: Args, g: core.unit_graph.Graph, idx: usize, c
         .stage = a.stage orelse try std.fmt.allocPrint(arena, "{s}.stage", .{std.mem.trimRight(u8, a.out, "/")}),
         .target_cpu = cpu,
         .defines = try core.unit_run.settingDefines(arena, g, idx, a.setting, why),
+        .generated = a.generated,
     };
 }
 

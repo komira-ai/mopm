@@ -18,6 +18,7 @@ const plan_cmd = @import("plan_cmd.zig");
 const unit_cmd = @import("unit_cmd.zig");
 const stage_cmd = @import("stage_cmd.zig");
 const build_cmd = @import("build_cmd.zig");
+const generated_tree = @import("generated_tree.zig");
 const bin_run = @import("bin_run.zig");
 const scaffold_cmd = @import("scaffold_cmd.zig");
 
@@ -181,6 +182,11 @@ const hand_usage =
     \\    --print-cmd           print the command instead of running it
     \\    --os <linux|macos>    with --print-cmd: the spelling to print
     \\                          (default: this host)
+    \\    --generated <package name>/<id>=<dir>
+    \\                          the output of the generator of [generated.<id>]
+    \\                          (this package's or a path dependency's): the
+    \\                          library is compiled from a copy in
+    \\                          .mopm/generated/ with it; also for test
     \\  options for build, run and test, the build setting:
     \\    --runs-on <aws-lambda|cloud-run|machine>
     \\                          where the program runs, over [build] runs-on of
@@ -263,6 +269,8 @@ pub const Opts = struct {
     debugserver: ?[]const u8 = null,
     /// `build|run --runs-on <place>`, `--host <host>`: the build setting, checked by src/core/build_setting.zig.
     setting: core.build_setting.Flags = .{},
+    /// `--generated <full name>/<id>=<dir>`, each given: the output of a generator (src/cli/generated_tree.zig).
+    generated: []const core.generated.Given = &.{},
 };
 
 pub const Parsed = union(enum) {
@@ -291,6 +299,7 @@ fn isOpt(arg: []const u8, name: []const u8) bool {
 
 pub fn parseOpts(arena: std.mem.Allocator, tool: mojo_cmd.Tool, args: []const []const u8) std.mem.Allocator.Error!Parsed {
     var o = Opts{ .os = mojo_cmd.Os.host() };
+    var given = std.ArrayList(core.generated.Given).init(arena);
     var i: usize = 0;
     while (i < args.len) : (i += 1) {
         const arg = args[i];
@@ -332,6 +341,10 @@ pub fn parseOpts(arena: std.mem.Allocator, tool: mojo_cmd.Tool, args: []const []
             const v = optValue(args, &i, "--host").?;
             if (v.len == 0) return .{ .usage = "--host needs shared or owned" };
             o.setting.host = v;
+        } else if (isOpt(arg, "--generated")) {
+            const v = optValue(args, &i, "--generated").?;
+            const one = core.generated.parseGiven(v) orelse return .{ .usage = "--generated needs <package name>/<id>=<dir>: a table of mopm.toml and the directory its generator wrote" };
+            try given.append(one);
         } else if (tool == .run and isOpt(arg, "--bin")) {
             const v = optValue(args, &i, "--bin").?;
             if (v.len == 0) return .{ .usage = "--bin needs <package>:<program>" };
@@ -351,6 +364,7 @@ pub fn parseOpts(arena: std.mem.Allocator, tool: mojo_cmd.Tool, args: []const []
     if (tool == .build and o.file == null and o.out != null) return .{ .usage = "-o names the file of one program: name the program, or use --out-dir to say where the targets of mopm.toml go" };
     if (tool == .build and o.file != null and o.out_dir != null) return .{ .usage = "--out-dir applies to a build with no program: with a program, -o names its file" };
     if (o.os_given and !o.print_cmd) return .{ .usage = "--os applies only with --print-cmd: a command that runs uses this host's spelling" };
+    o.generated = given.items;
     return .{ .ok = o };
 }
 
@@ -434,6 +448,7 @@ fn autolink(arena: std.mem.Allocator, tool: mojo_cmd.Tool, args: []const []const
             .print_cmd = o.print_cmd,
             .out_dir = o.out_dir orelse build_cmd.default_out_dir,
             .setting = o.setting,
+            .generated = o.generated,
         });
     }
     // A program named on the command line (`build <file.mojo>`, `run`) takes the build setting from the flags only.
@@ -445,10 +460,22 @@ fn autolink(arena: std.mem.Allocator, tool: mojo_cmd.Tool, args: []const []const
         },
     };
     // A program is built with the path dependencies of the package in this directory importable (mopm.toml, if any).
-    const dep_dirs: []const []const u8 = if (tool == .build)
+    const path_dirs: []const []const u8 = if (tool == .build)
         (build_cmd.importDirsHere(arena) catch return 1) orelse return 1
     else
         &.{};
+    // The libraries with generated sources, copied with them (not with --print-cmd), come first, for run and repl too.
+    const staged = switch (generated_tree.here(arena, o.generated, !o.print_cmd) catch |e| {
+        err.print("mopm {s}: {s}\n", .{ name, @errorName(e) }) catch {};
+        return 1;
+    }) {
+        .ok => |s| s,
+        .refused => |why| {
+            err.print("mopm {s}: {s}\n", .{ name, why }) catch {};
+            return 1;
+        },
+    };
+    const dep_dirs = std.mem.concat(arena, []const u8, &.{ staged.include_dirs, path_dirs }) catch return 1;
 
     const chosen = core.env.choosePrefixOrProject(std.fs.cwd(), o.prefix, getEnv(arena, "CONDA_PREFIX"), getEnv(arena, "MODULAR_HOME")) catch |e| {
         switch (e) {
