@@ -191,10 +191,11 @@ given to `mopm unit build` is refused, as a native unit is: the build system run
   every `-I`, so a program in the directory of the tree that holds a library directory with a copy (`src/main.mojo` beside
   `src/<name>`) would still import the tree's library: such a program is compiled from a copy of it in
   `.mopm/generated/<namespace>/<name>/`, beside the library's copy, with its own directory as an import directory after the
-  copies (`generated_tree.program`). Today only `mopm build` and `mopm build <file>`
-  put the path dependencies' directories on the import path (`build_cmd.importDirsHere`), `mopm test` passes
-  `-I <root>/src`, and `mopm run` and `repl` pass no import directory; they gain the scratch `-I` only when a package has
-  tables. Without a `--generated` for a table, the command refuses naming the table and the option (exit 1 for `build`,
+  copies (`generated_tree.program`); a path relative to the program then names one relative to its copy. Today only
+  `mopm build` and `mopm build <file>` put the path dependencies' directories on the import path
+  (`build_cmd.importDirsHere`), `mopm test` passes `-I <root>/src`, and `mopm run` and `repl` pass no import directory;
+  they gain the scratch `-I` only when a package has tables, and `mopm run` the program's own directory too when it
+  compiles the program's copy. Without a `--generated` for a table, the command refuses naming the table and the option (exit 1 for `build`,
   `run` and `repl`, exit 2 for `test`), and a `--generated` that names no table is refused too. With `--print-cmd` the
   directories are checked and the commands printed, but nothing is written. `mopm test --list` without `--check` compiles nothing and
   needs no `--generated`; `--list --check` compiles, so it takes `--generated` and refuses without it (exit 2). A project with no tables and no `--generated` has every command line unchanged. A person

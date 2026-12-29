@@ -450,6 +450,8 @@ fn generatedSources(c: *Ctx, env: *std.process.EnvMap, root: []const u8, prefix:
     rep.check("generated: build --print-cmd writes nothing", !Ctx.exists(try h.join(a, &.{ gen, ".mopm" })) and !Ctx.exists(try h.join(a, &.{ gen, "target" })), ".mopm/ or target/ exists");
     r = try c.mopmRun(env, gen, &.{ "run", "src/main.mojo", "--print-cmd", "--prefix", prefix, "--generated", flag });
     rep.check("generated: run --print-cmd runs the program's copy, with the copy's parent, then the program's own directory, as -I", !r.signaled and r.code == 0 and h.contains(r.text, try h.fmt(a, "{s}/bin/mojo run -I {s} -I src {s}/main.mojo", .{ env_real, copy_dir, copy_dir })), r.text);
+    r = try c.mopmRun(env, gen, &.{ "build", "src/main.mojo", "-o", "out/main", "--print-cmd", "--prefix", prefix, "--generated", flag });
+    rep.check("generated: build <file> --print-cmd of a program beside the library builds its copy, with the copy's parent, then the program's own directory, as -I", !r.signaled and r.code == 0 and h.contains(r.text, try h.fmt(a, "{s}/bin/mojo build -I {s} -I src -Xlinker -rpath -Xlinker {s}/lib -o out/main {s}/main.mojo", .{ env_real, copy_dir, env_real, copy_dir })), r.text);
     r = try c.mopmRun(env, gen, &.{ "repl", "--print-cmd", "--prefix", prefix, "--generated", flag });
     rep.check("generated: repl --print-cmd gives the copy's parent as -I", !r.signaled and r.code == 0 and h.contains(r.text, try h.fmt(a, "{s}/bin/mojo repl -I {s}", .{ env_real, copy_dir })), r.text);
     r = try c.mopmRun(env, gen, &.{ "build", "--print-cmd", "--prefix", prefix, "--generated", flag, "--generated", "example/genapp/schema=x" });

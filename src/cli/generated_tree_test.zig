@@ -402,3 +402,53 @@ test "mopm build compiles a program beside the library from its copy, with -I fo
     try std.testing.expectEqual(tool.len, list[2].cmd.argv.len);
     for (tool, list[2].cmd.argv) |w, g| try std.testing.expectEqualStrings(w, g);
 }
+
+test "a program named by a relative path, and a program beside a library at the package root, are compiled from their copies" {
+    var st = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer st.deinit();
+    const a = st.allocator();
+    var fx = try Fx.init(a);
+    defer fx.tmp.cleanup();
+    // The library is the package directory's own `app/`, and the program sits beside it.
+    try fx.put("mopm.toml", app_head ++ "\n[targets]\nlib = { path = \"app\" }\n\n[generated.protos]\ngenerator = \"g 1\"\ninputs = [\"x.in\"]\nout = \"app/gen\"\n");
+    try fx.put("app/__init__.mojo", "from .gen.greet import hi\n");
+    try fx.put("main.mojo", "from app import hi\n");
+    try fx.put("out-app/greet.mojo", "def hi():\n    pass\n");
+    const given = [_]core.generated.Given{.{ .id = "example/app/protos", .dir = try fx.path(a, "out-app") }};
+    const s = try staged(a, fx, &given, true);
+    try std.testing.expectEqualStrings(fx.root, s.copies[0].tree_parent);
+    const from = try generated_tree.program(a, s, try fx.path(a, "main.mojo"), true);
+    try std.testing.expectEqualStrings(try fx.path(a, ".mopm/generated/example/app/main.mojo"), from.file);
+    try std.testing.expectEqualStrings(fx.root, from.own_dir.?);
+    try std.testing.expectEqualStrings("from app import hi\n", try fx.read(a, ".mopm/generated/example/app/main.mojo"));
+
+    // The same program spelled relative to the current directory, with and without `./`: the copy's path is the copy's
+    // parent as given, and the own directory is the program's directory as spelled.
+    const cwd = try std.process.getCwdAlloc(a);
+    const rel = try std.fs.path.relative(a, cwd, try fx.path(a, "main.mojo"));
+    const dotted = try std.fmt.allocPrint(a, "./{s}", .{rel});
+    for ([_][]const u8{ rel, dotted }) |spelled| {
+        const r = try generated_tree.program(a, s, spelled, false);
+        try std.testing.expectEqualStrings(try fx.path(a, ".mopm/generated/example/app/main.mojo"), r.file);
+        try std.testing.expectEqualStrings(std.fs.path.dirname(spelled).?, r.own_dir.?);
+    }
+}
+
+test "a program copy that cannot be written is an error, not a build of the tree's library" {
+    var st = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer st.deinit();
+    const a = st.allocator();
+    var fx = try Fx.init(a);
+    defer fx.tmp.cleanup();
+    try fx.put("mopm.toml", app_head ++ app_table);
+    try fx.put("src/app/__init__.mojo", "from .gen.greet import hi\n");
+    try fx.put("src/main.mojo", "from app import hi\n");
+    try fx.put("out-app/greet.mojo", "def hi():\n    pass\n");
+    const given = [_]core.generated.Given{.{ .id = "example/app/protos", .dir = try fx.path(a, "out-app") }};
+    const s = try staged(a, fx, &given, true);
+    // A directory where the copy goes.
+    try fx.tmp.dir.makePath(".mopm/generated/example/app/main.mojo");
+    if (generated_tree.program(a, s, try fx.path(a, "src/main.mojo"), true)) |_| {
+        return error.TestUnexpectedResult;
+    } else |_| {}
+}

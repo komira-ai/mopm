@@ -5,8 +5,7 @@
 //! one, its hand-written files with the output below its `out`, made in the scratch tree
 //! `.mopm/generated/<namespace>/<name>/<name>`. A program beside a library directory that has a copy is compiled from a copy
 //! of it beside the library's copy (`program`), since Mojo searches a program's own directory before every `-I`. mopm runs
-//! no generator. A project with no `[generated]` table, given no
-//! option, is not touched: every command line is what it was.
+//! no generator. A project with no `[generated]` table, given no option, is not touched: every command line is what it was.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
