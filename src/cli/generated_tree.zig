@@ -262,3 +262,5 @@ fn copyLibrary(arena: Allocator, from: []const u8, to: []const u8, p: Package) !
         try dir.copyFile(e.path, std.fs.cwd(), dest, .{});
     }
 }
+
+// A comment for the pull request check: a change here reaches //:build_targets_mojo (removed by the next commit).
