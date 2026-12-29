@@ -408,7 +408,7 @@ fn generatedSources(c: *Ctx, env: *std.process.EnvMap, root: []const u8, prefix:
     try h.writeFile(try h.join(a, &.{ gen, "src/genapp/__init__.mojo" }), "from .gen.greeting import greeting\n");
     try h.writeFile(try h.join(a, &.{ gen, "src/main.mojo" }), "from genapp import greeting\n\ndef main():\n    print(greeting())\n");
     try h.writeFile(try h.join(a, &.{ gen, "examples/hello.mojo" }), "from genapp import greeting\n\ndef main():\n    print(greeting())\n");
-    try h.writeFile(try h.join(a, &.{ gen, "tests/test_greeting.mojo" }), "from genapp import greeting\nfrom std.testing import assert_equal\n\ndef test_greeting():\n    assert_equal(greeting(), \"hello, generated!\")\n");
+    try h.writeFile(try h.join(a, &.{ gen, "tests/test_greeting.mojo" }), "from genapp import greeting\nfrom std.testing import assert_equal\n\ndef test_greeting() raises:\n    assert_equal(greeting(), \"hello, generated!\")\n");
     // What the generator wrote, outside the tree.
     const out = try h.join(a, &.{ work, "genapp_out" });
     try h.writeFile(try h.join(a, &.{ out, "__init__.mojo" }), "\n");

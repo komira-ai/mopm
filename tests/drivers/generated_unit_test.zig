@@ -47,7 +47,7 @@ const Ctx = struct {
     mopm: []const u8,
     env: std.process.EnvMap,
 
-    fn mopm(c: *Ctx, dir: []const u8, args: []const []const u8) !h.Ran {
+    fn mopmRun(c: *Ctx, dir: []const u8, args: []const []const u8) !h.Ran {
         const argv = try c.a.alloc([]const u8, args.len + 1);
         argv[0] = c.mopm;
         @memcpy(argv[1..], args);
@@ -118,25 +118,25 @@ fn run(a: Allocator, rep: *h.Report) !void {
     try h.writeFile(try h.join(a, &.{ ws, "mopm.toml" }), manifest);
     try h.writeFile(try h.join(a, &.{ ws, "schema/greeting.txt" }), "greeting: hello, generated!\n");
     try h.writeFile(try h.join(a, &.{ ws, "src/genapp/__init__.mojo" }), "from .gen.greeting import greeting\n");
-    try h.writeFile(try h.join(a, &.{ ws, "tests/test_genapp.mojo" }), "from genapp import greeting\n\ndef test_greeting():\n    pass\n");
+    try h.writeFile(try h.join(a, &.{ ws, "tests/test_genapp.mojo" }), "from genapp import greeting\n\ndef test_greeting() raises:\n    pass\n");
     const out = try h.join(a, &.{ work, "gen_out" });
     try h.writeFile(try h.join(a, &.{ out, "__init__.mojo" }), "\n");
     try h.writeFile(try h.join(a, &.{ out, "greeting.mojo" }), "def greeting() -> String:\n    return \"hello, generated!\"\n");
 
-    var r = try c.mopm(ws, &.{"lock"});
+    var r = try c.mopmRun(ws, &.{"lock"});
     try c.must("mopm lock (no dependencies, offline)", r);
 
     // 1. A committed copy of the output: exit 4, the refusal exactly, no graph.
     const graph = try h.join(a, &.{ work, "graph.json" });
     try h.writeFile(try h.join(a, &.{ ws, "src/genapp/gen/greeting.mojo" }), "def greeting() -> String:\n    return \"stale\"\n");
     const plan = [_][]const u8{ "plan", "--unit-graph", "--locked", "--mojo", "1.0.0", "--subdir", "linux-64", "-o", graph };
-    r = try c.mopm(ws, &plan);
+    r = try c.mopmRun(ws, &plan);
     try c.ends("plan: a file below the out ends 4 with the refusal, exactly", r, 4, "error: src/genapp/gen/greeting.mojo is in the tree, but src/genapp/gen is the output of [generated.protos]; generated sources are not committed: delete it\n");
     rep.check("plan: and writes no graph", !exists(graph), "graph.json exists");
     try cwd.deleteTree(try h.join(a, &.{ ws, "src/genapp/gen" }));
 
     // 2. The graph: format 8, the generate unit, the library's list.
-    r = try c.mopm(ws, &plan);
+    r = try c.mopmRun(ws, &plan);
     try c.must("mopm plan --unit-graph of a package with [generated.protos]", r);
     const text = try h.readFile(a, graph);
     const parsed = try h.parseJson(a, text);
@@ -154,22 +154,22 @@ fn run(a: Allocator, rep: *h.Report) !void {
     const deps = try h.join(a, &.{ work, "deps" });
     try cwd.makePath(deps);
     const base = [_][]const u8{ "--graph", graph, "--out", lib_out, "--toolchain", tc, "--src", ".", "--deps", deps, "--stage", try h.join(a, &.{ work, "stage" }) };
-    r = try c.mopm(ws, try std.mem.concat(a, []const u8, &.{ &.{ "unit", "build", "--unit", lib_id }, &base }));
+    r = try c.mopmRun(ws, try std.mem.concat(a, []const u8, &.{ &.{ "unit", "build", "--unit", lib_id }, &base }));
     try c.ends("unit build: the library without --generated ends 4 naming the option", r, 4, "missing input: --generated " ++ gen_id ++ "=<dir>, the output of the generator of " ++ gen_id ++ ", which " ++ lib_id ++ " compiles");
     const bad = try h.join(a, &.{ work, "bad_out" });
     try h.writeFile(try h.join(a, &.{ bad, "greeting.pb" }), "not mojo\n");
-    r = try c.mopm(ws, try std.mem.concat(a, []const u8, &.{ &.{ "unit", "build", "--unit", lib_id, "--generated", try h.fmt(a, "{s}={s}", .{ gen_id, bad }) }, &base }));
+    r = try c.mopmRun(ws, try std.mem.concat(a, []const u8, &.{ &.{ "unit", "build", "--unit", lib_id, "--generated", try h.fmt(a, "{s}={s}", .{ gen_id, bad }) }, &base }));
     try c.ends("unit build: a <dir> with a file that is not .mojo ends 4 naming it", r, 4, "greeting.pb is not a .mojo file; a library source is Mojo");
-    r = try c.mopm(ws, try std.mem.concat(a, []const u8, &.{ &.{ "unit", "build", "--unit", test_id, "--generated", try h.fmt(a, "{s}={s}", .{ gen_id, out }) }, &base }));
+    r = try c.mopmRun(ws, try std.mem.concat(a, []const u8, &.{ &.{ "unit", "build", "--unit", test_id, "--generated", try h.fmt(a, "{s}={s}", .{ gen_id, out }) }, &base }));
     try c.ends("unit build: --generated on a test unit ends 4", r, 4, "only a lib unit takes --generated");
-    r = try c.mopm(ws, try std.mem.concat(a, []const u8, &.{ &.{ "unit", "build", "--unit", gen_id }, &base }));
+    r = try c.mopmRun(ws, try std.mem.concat(a, []const u8, &.{ &.{ "unit", "build", "--unit", gen_id }, &base }));
     try c.ends("unit build: a generate unit ends 4", r, 4, gen_id ++ " is a generate unit");
-    r = try c.mopm(ws, try std.mem.concat(a, []const u8, &.{ &.{ "unit", "build", "--unit", lib_id, "--generated", gen_id }, &base }));
+    r = try c.mopmRun(ws, try std.mem.concat(a, []const u8, &.{ &.{ "unit", "build", "--unit", lib_id, "--generated", gen_id }, &base }));
     rep.check("unit build: a --generated without =<dir> is a usage error (2)", !r.signaled and r.code == 2, try h.fmt(a, "exit {d}: {s}", .{ r.code, r.text }));
     rep.check("unit build: no compiler ran for any refusal", !exists(log), "the compiler log exists");
 
     // 4. The library, with its output.
-    r = try c.mopm(ws, try std.mem.concat(a, []const u8, &.{ &.{ "unit", "build", "--unit", lib_id, "--generated", try h.fmt(a, "{s}={s}", .{ gen_id, out }) }, &base }));
+    r = try c.mopmRun(ws, try std.mem.concat(a, []const u8, &.{ &.{ "unit", "build", "--unit", lib_id, "--generated", try h.fmt(a, "{s}={s}", .{ gen_id, out }) }, &base }));
     try c.must("mopm unit build of the library with --generated", r);
     rep.check("the library's .mojoc is written", exists(try h.join(a, &.{ lib_out, "genapp.mojoc" })), "genapp.mojoc missing");
     rep.check("the staged tree holds the hand-written file and the output below gen/", exists(try h.join(a, &.{ work, "stage/src/genapp/__init__.mojo" })) and exists(try h.join(a, &.{ work, "stage/src/genapp/gen/greeting.mojo" })) and exists(try h.join(a, &.{ work, "stage/src/genapp/gen/__init__.mojo" })), "a staged file is missing");
