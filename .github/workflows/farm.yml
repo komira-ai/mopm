@@ -56,9 +56,11 @@ jobs:
       # for farm-connect only: the token the farm's network trusts
       id-token: write
     steps:
+      # fetch-depth 2: the pull request build compares the merge commit with its first parent, main (//:pr-tier, below).
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2
       # The condition reads the variable without putting its value in a step's
       # environment, which GitHub prints in the log.
       - name: the farm is not configured (pull request)
@@ -100,29 +102,34 @@ jobs:
             ./buck2 audit config "buildrules_re.$key" --style json | grep -q '": *"[^"]' ||
               { echo "the buckconfig sets no [buildrules_re] $key: this job would build on the runner"; exit 1; }
           done
-      # A pull request and a merge group build the unit tier: every target except the beta ones (the tests that run against the
-      # real Mojo toolchain, and the user walk of the candidate; BUCK gives each of them _MOJO_TOOLS). A push to main builds every
-      # target, so those run after the merge.
-      - name: buck2 build (the unit tier on a pull request or a merge group, every target on a push to main)
+      # A pull request and a merge group build the pull request tier, the list //:pr-tier (tools/pr_tier.zig) writes: every target
+      # that does not depend on the Mojo compiler BUCK's _MOJO_TOOLS names, and each real-Mojo target (the tests that run against
+      # the real Mojo toolchain, and the user walk of the candidate) whose inputs differ from those at HEAD^1, by buck2's target
+      # hashes, or all of them when the rules, the buckconfig or buck2 itself changed. tests/drivers/farm_tier_lint.zig holds this
+      # step to that. A push to main builds every target.
+      - name: buck2 build (the pull request tier on a pull request or a merge group, every target on a push to main)
         if: ${{ vars.FARM_ADDRESS != '' }}
         env:
           # A merge group builds what a pull request builds: it is handed to the script as pull_request, so the script is the same.
           EVENT: ${{ github.event_name == 'merge_group' && 'pull_request' || github.event_name }}
         run: |
-          set -o pipefail
+          set -eo pipefail
           if [ "$EVENT" = pull_request ]; then
-            ./buck2 uquery '//... - set(//:autolink //:build_targets_mojo //:define_reach_mojo //:discovery //:flaky //:group_e2e_mojo //:install_e2e //:mojo_probe //:native_static //:native_workspace_mojo //:supervisor //:user_beta)' > "$RUNNER_TEMP/targets"
+            ./buck2 build //:pr-tier --out "$RUNNER_TEMP/pr-tier" 2>&1 | tee "$RUNNER_TEMP/tool.log"
+            "$RUNNER_TEMP/pr-tier" --base HEAD^1 --compiler toolchains//:mojo_compiler_1.3.0 --out "$RUNNER_TEMP/targets"
             ./buck2 build --skip-incompatible-targets "@$RUNNER_TEMP/targets" 2>&1 | tee "$RUNNER_TEMP/build.log"
           else
             ./buck2 build //... 2>&1 | tee "$RUNNER_TEMP/build.log"
           fi
       # The summary line counts the actions run on this machine: all must have
-      # run on the farm or come from its cache.
+      # run on the farm or come from its cache, in each build (the build of //:pr-tier has its own log).
       - name: no action ran on the runner
         if: ${{ vars.FARM_ADDRESS != '' }}
         run: |
-          grep -Eq 'Commands: [0-9]+ \(.*local: 0\)' "$RUNNER_TEMP/build.log" ||
-            { echo "::error::the build's summary line does not say local: 0"; exit 1; }
+          for log in "$RUNNER_TEMP"/*.log; do
+            grep -Eq 'Commands: [0-9]+ \(.*local: 0\)' "$log" ||
+              { echo "::error::$log: the build's summary line does not say local: 0"; exit 1; }
+          done
       - name: Stop buck2
         if: ${{ always() && vars.FARM_ADDRESS != '' }}
         run: ./buck2 kill || true

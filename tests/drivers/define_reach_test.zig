@@ -24,7 +24,7 @@
 //!      False`, and writes no program.
 //!
 //! One tier only, the real Mojo: a stand-in compiler would check nothing here. `//:define_reach_mojo` runs it on the
-//! farm (beta tier, not built for a pull request), and `zig build test-define-reach -Dmojo-env=<prefix>` natively on a
+//! farm (beta tier: on a pull request when the change reaches it, tools/pr_tier.zig), and `zig build test-define-reach -Dmojo-env=<prefix>` natively on a
 //! GitHub runner (ci.yml, job `mojo e2e`: Linux x86_64, Linux arm64, macOS arm64). MOPM is the built CLI and
 //! MOJO_TOOLCHAIN the real Mojo.
 

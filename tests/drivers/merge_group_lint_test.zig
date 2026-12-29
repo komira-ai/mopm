@@ -125,7 +125,7 @@ test "farm.yml: a merge group with no farm fails, never skips green, and builds 
     // Defect caught: the build step is handed the event as it is (a merge group would build every target), or no EVENT at all.
     try expectVariant("farm.yml", "EVENT: ${{ github.event_name == 'merge_group' && 'pull_request' || github.event_name }}", "EVENT: ${{ github.event_name }}", &.{"farm.yml: job build: the build step's EVENT is \"${{ github.event_name }}\", expected"});
     try expectVariant("farm.yml", "EVENT: ${{ github.event_name == 'merge_group' && 'pull_request' || github.event_name }}", "OTHER: x", &.{"farm.yml: job build: the build step's EVENT is nil, expected"});
-    try expectVariant("farm.yml", "./buck2 uquery", "./buck2 cquery", &.{"farm.yml: job build: no step builds the pull request tier"});
+    try expectVariant("farm.yml", "./buck2 build //:pr-tier ", "./buck2 build //:other ", &.{"farm.yml: job build: no step builds the pull request tier"});
     try expectVariant("farm.yml", "      - name: the farm is not configured (push to main or merge group)\n", "      - name: the farm is not configured (push to main or merge group)\n        continue-on-error: true\n", &.{"farm.yml: job build: the step that refuses must not set continue-on-error"});
 }
 

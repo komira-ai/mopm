@@ -130,7 +130,7 @@ environment `mopm sync --locked` makes in `tests/mojo_env` (the pinned Mojo tool
 zig build test-e2e -Dmojo-env=tests/mojo_env/.mopm/env   # or one driver: test-<name> (CONTRIBUTING.md lists them)
 ```
 
-The REPL checks run where the environment has `bin/mojo-lldb`. On a push to main the build farm (`farm.yml`) runs
+The REPL checks run where the environment has `bin/mojo-lldb`. On a push to main, and on a pull request whose change reaches them, the build farm (`farm.yml`) runs
 the same drivers (`//:autolink`, `//:discovery`, `//:supervisor`, `//:flaky`) on Linux x86_64
 against komira's pinned Mojo compiler.
 

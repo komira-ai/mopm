@@ -50,7 +50,6 @@ test "every file of the repository passes the text rules, and every workflow the
     for (try c.workflowFiles(a, tree)) |f| try hyg.structureProblems(a, f, try tree.read(a, f), &out);
     try hyg.kpinSetsProblems(a, try tree.read(a, ".github/workflows/kpin-update.yml"), tree.files, &out);
     try hyg.autopinSetsProblems(a, try tree.read(a, ".github/workflows/autopin-compute.yml"), tree.files, &out);
-    try hyg.farmExclusionProblems(a, try tree.read(a, "BUCK"), try tree.read(a, ".github/workflows/farm.yml"), &out);
     try hyg.dependabotProblems(a, try tree.read(a, ".github/dependabot.yml"), tree, &out);
     // The only findings are rule B10 of the shared core quoting the trigger's name, in AGENTS.md and its canonical copy (both prose: no
     // workflow reads them). The scan itself has no allow-list; this list is complete, so any other finding, in those files or others, fails.
@@ -851,88 +850,6 @@ test "kpin-update.yml: KPIN_SETS has a line for every pins.lock.bzl, and only fo
     out = c.Out.init(a);
     try hyg.kpinSetsProblems(a, "jobs: {}\n", &tree, &out);
     try c.expectLines("no block", out.items, &.{"no `KPIN_SETS: |` block"});
-}
-
-// ---- the farm's pull request exclusion list, against BUCK's _MOJO_TOOLS targets -----------------
-
-fn farmProblems(a: Allocator, buck: []const u8, farm: []const u8) ![]const []const u8 {
-    var out = c.Out.init(a);
-    try hyg.farmExclusionProblems(a, buck, farm, &out);
-    return out.items;
-}
-
-test "farm.yml's exclusion list is exactly the targets BUCK builds with _MOJO_TOOLS" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    // The parser on a sample: plain, dict(), a rule that does not use the tools, a comment, a name that is not at the rule's level.
-    const buck =
-        \\_MOJO_TOOLS = {
-        \\    "CC_SHIM": ":zigcc",
-        \\}
-        \\zig_test(  # a
-        \\    name = "one",
-        \\    exec_tools = _MOJO_TOOLS,
-        \\)
-        \\zig_test(  # b
-        \\    name = "two",
-        \\    exec_tools = dict(_MOJO_TOOLS, MOPM = ":mopm"),
-        \\)
-        \\zig_test(  # c
-        \\    name = "three",
-        \\    exec_tools = {"MOPM": ":mopm"},
-        \\)
-        \\zig_test(  # d
-        \\    name = "four",
-        \\    # exec_tools = _MOJO_TOOLS,
-        \\)
-        \\
-    ;
-    const got = try hyg.mojoToolTargets(a, buck);
-    try c.expectLines("parsed", got, &.{ "one", "two" });
-    const farm_ok = "          ./buck2 uquery '//... - set(//:one //:two)' > \"$RUNNER_TEMP/targets\"\n";
-    try c.expectLines("equal", try farmProblems(a, buck, farm_ok), &.{});
-    // Defect caught: a target dropped from the list, one added to it, and a list that is gone.
-    try c.expectLines("dropped", try farmProblems(a, buck, "x '//... - set(//:one)' y\n"), &.{"//:two is built with _MOJO_TOOLS in BUCK (a beta target) but is not excluded"});
-    try c.expectLines("added", try farmProblems(a, buck, "x '//... - set(//:one //:two //:five)' y\n"), &.{"//:five is excluded from the pull request build but BUCK does not build it with _MOJO_TOOLS"});
-    try c.expectLines("no list", try farmProblems(a, buck, "x ./buck2 build //...\n"), &.{"no `//... - set(` exclusion list"});
-    try c.expectLines("no tools in BUCK", try farmProblems(a, "zig_test(\n    name = \"x\",\n)\n", farm_ok), &.{ "no target is built with _MOJO_TOOLS", "//:one is excluded", "//:two is excluded" });
-}
-
-/// `text` with `from` replaced by `to` (it must occur once).
-fn replaced(a: Allocator, haystack: []const u8, from: []const u8, to: []const u8) ![]u8 {
-    const at = std.mem.indexOf(u8, haystack, from) orelse {
-        std.debug.print("the variant does not apply: {s} is not in the file\n", .{from});
-        return error.TestUnexpectedResult;
-    };
-    return std.mem.concat(a, u8, &.{ haystack[0..at], to, haystack[at + from.len ..] });
-}
-
-test "the real farm.yml and BUCK: a faulty beta target or a dropped exclusion goes red" {
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const tree = try c.loadTree(a);
-    const buck = try tree.read(a, "BUCK");
-    const farm = try tree.read(a, ".github/workflows/farm.yml");
-    try c.expectLines("real", try farmProblems(a, buck, farm), &.{});
-    // The parser finds every beta target: one per `exec_tools = ` line of BUCK that names _MOJO_TOOLS, counted here
-    // line by line without it (a count written as a number would change with every new beta target).
-    var beta_lines: usize = 0;
-    var buck_lines = std.mem.splitScalar(u8, buck, '\n');
-    while (buck_lines.next()) |line| {
-        const t = std.mem.trim(u8, line, " ");
-        if (std.mem.startsWith(u8, t, "exec_tools = ") and std.mem.indexOf(u8, t, "_MOJO_TOOLS") != null) beta_lines += 1;
-    }
-    try std.testing.expect(beta_lines != 0);
-    try std.testing.expectEqual(beta_lines, (try hyg.mojoToolTargets(a, buck)).len);
-    // Defect caught: a new Mojo test target in BUCK that farm.yml does not exclude.
-    const faulty_buck = try replaced(a, buck, "zig_test(  # buck-only: the pinned Mojo 1.3.0 toolchain works from this cell\n    name = \"mojo_probe\",", "zig_test(\n    name = \"faulty\",\n    exec_tools = _MOJO_TOOLS,\n)\nzig_test(  # buck-only: the pinned Mojo 1.3.0 toolchain works from this cell\n    name = \"mojo_probe\",");
-    try c.expectLines("faulty target", try farmProblems(a, faulty_buck, farm), &.{"//:faulty is built with _MOJO_TOOLS in BUCK"});
-    // Defect caught: farm.yml stops excluding one.
-    try c.expectLines("dropped", try farmProblems(a, buck, try replaced(a, farm, " //:flaky", "")), &.{"//:flaky is built with _MOJO_TOOLS in BUCK"});
-    // Defect caught: farm.yml excludes a unit target.
-    try c.expectLines("unit target excluded", try farmProblems(a, buck, try replaced(a, farm, " //:user_beta)", " //:user_beta //:mopm)")), &.{"//:mopm is excluded"});
 }
 
 // ---- lint.yml and ci.yml: no skipped check ---------------------------------------------------------

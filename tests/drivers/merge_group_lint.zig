@@ -222,9 +222,9 @@ fn farmProblems(a: Allocator, f: []const u8, job: Value, out: *Out) !void {
         if (!std.mem.endsWith(u8, std.mem.trimRight(u8, c.str(c.get(st, "run")) orelse "", "\n "), "exit 1")) try c.problem(a, out, prefix ++ "{s}: job build: the step that refuses must end with exit 1", .{f});
         if (c.get(st, "continue-on-error") != null) try c.problem(a, out, prefix ++ "{s}: job build: the step that refuses must not set continue-on-error", .{f});
     } else try c.problem(a, out, prefix ++ "{s}: job build: no step fails, with an ::error, when a merge group or a push to main finds no farm configured", .{f});
-    if (stepRunning(job, "./buck2 uquery")) |st| {
+    if (stepRunning(job, "./buck2 build //:pr-tier")) |st| {
         if (!c.isStr(c.get(c.get(st, "env"), "EVENT"), farm_tier_env)) try c.problem(a, out, prefix ++ "{s}: job build: the build step's EVENT is {s}, expected {s} (a merge group builds the pull request tier)", .{ f, try c.inspect(a, c.get(c.get(st, "env"), "EVENT")), farm_tier_env });
-    } else try c.problem(a, out, prefix ++ "{s}: job build: no step builds the pull request tier (`./buck2 uquery`)", .{f});
+    } else try c.problem(a, out, prefix ++ "{s}: job build: no step builds the pull request tier (`./buck2 build //:pr-tier`)", .{f});
 }
 
 /// Every problem of the workflow files `workflows` (base names) against the merge queue's needs.
