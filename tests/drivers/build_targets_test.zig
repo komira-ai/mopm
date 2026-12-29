@@ -474,10 +474,12 @@ fn generatedSources(c: *Ctx, env: *std.process.EnvMap, root: []const u8, prefix:
 
     // mopm test: the test file is compiled with the copy's parent as an import directory. The stand-in's program is no
     // test harness, so that tier checks the command line; the real Mojo's test passes.
+    // Only what this run adds to the log counts: the build above already logged `-I <copy> -I src`.
+    const logged_before = if (c.stand_in != null) (try h.readFile(a, log)).len else 0;
     r = try c.mopmRun(env, gen, &.{ "test", "--prefix", prefix, "--generated", flag });
     if (c.stand_in != null) {
-        const logged = try h.readFile(a, log);
-        rep.check("generated: mopm test compiles the test with -I for the copy's parent", h.contains(logged, try h.fmt(a, "-I {s} -I ./src", .{copy_dir})) or h.contains(logged, try h.fmt(a, "-I {s} -I src", .{copy_dir})), logged);
+        const added = (try h.readFile(a, log))[logged_before..];
+        rep.check("generated: mopm test compiles the test with -I for the copy's parent", h.contains(added, try h.fmt(a, "-I {s} -I ./src", .{copy_dir})) or h.contains(added, try h.fmt(a, "-I {s} -I src", .{copy_dir})), try h.fmt(a, "exit {d}: {s}\nlogged by this run: {s}", .{ r.code, r.text, added }));
     } else {
         rep.check("generated: mopm test --generated passes with the real Mojo", !r.signaled and r.code == 0, try h.fmt(a, "exit {d}: {s}", .{ r.code, r.text }));
     }

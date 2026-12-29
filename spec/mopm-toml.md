@@ -178,7 +178,7 @@ A package's name is a full name, `<namespace>/<name>`, such as `komira-ai/json`.
   directory the output becomes, relative to the package, with the same path
   rules. The table has no other key: an unknown key is refused. `mopm plan`
   hashes the inputs into a `generate` unit, and a build system runs the generator
-  and gives its output to `mopm unit build` or, with no build system, to `mopm
+  and gives its output to `mopm unit build` with `--generated generate:<full name>/<id>=<dir>` or, with no build system, to `mopm
   build`, `run`, `repl` and `test` with `--generated <full name>/<id>=<dir>`
   (`unit-graph.md`, "Generated sources"). `mopm metadata` does not print the
   table. `mopm.lock` does not change.

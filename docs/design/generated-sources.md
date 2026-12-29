@@ -84,7 +84,7 @@ The generator's arguments, and inputs from outside the package (komira's AWS cli
 archive), stay in the build system's rule: mopm never runs the generator, so it has nothing to pass them to. Their
 effect reaches mopm as output bytes, which the build makes.
 
-The manifest refuses unknown tables (`src/core/manifest.zig:226`), so a mopm older than this one refuses a manifest
+The manifest refuses unknown tables (`src/core/manifest.zig`), so a mopm older than this one refuses a manifest
 with `[generated]` in every command: `unknown key 'generated' in mopm.toml`. That is the old reader's refusal, and
 it is the right one: an older mopm would otherwise plan the library without its generated sources.
 
@@ -99,10 +99,10 @@ generated/plan_proto is the output of [generated.plan_proto]; generated sources 
 committed copy and a generated one can never both be a source.
 
 A library's sources are then the `.mojo` files of its directory, walked as today (`libSrcs`,
-`src/core/unit_graph.zig:452`) but not below an `out`; the outputs are not listed. The library directory may be
+`src/core/unit_graph.zig`) but not below an `out`; the outputs are not listed. The library directory may be
 missing when an `out` covers it. Today a missing default library directory means the root package has no library
-(`defaultLib`, `src/core/unit_graph.zig:479-485`, adds no `lib` unit) and is an error for a path dependency
-(`src/core/unit_graph.zig:602`, `has no library directory`); in both places a directory an `out` covers counts as
+(`defaultLib` in `src/core/unit_graph.zig` adds no `lib` unit) and is an error for a path dependency
+(`src/core/unit_graph.zig`, `has no library directory`); in both places a directory an `out` covers counts as
 present.
 
 ### The graph: format 8
@@ -163,7 +163,7 @@ generator's output, as the build system made it in this build. Only a `lib` unit
 `verify` in `src/core/unit_run.zig`), mopm refuses a missing `--generated`, one the unit does not name, and in `<dir>` a
 symbolic link, anything that is not a regular file or a directory, a name starting with `.`, a file that is not
 `.mojo` (a library source is Mojo), a name `plan` would take for a test file and leave out of a library
-(`test_harness.isTestPath`, `src/core/test_harness.zig:49`: on the path from the package directory, a
+(`test_harness.isTestPath`, `src/core/test_harness.zig`: on the path from the package directory, a
 `test_*.mojo` whose first directory is `tests`, or whose first directory is `src` and whose direct parent is
 `tests`; since the graph does not name the package directory, `unit build` checks the path from every directory above
 the library root, a superset of that test), and an empty directory. No hash of the output is checked. Then it stages every `.mojo` file of `<dir>`
@@ -192,8 +192,8 @@ given to `mopm unit build` is refused, as a native unit is: the build system run
   `-I <root>/src`, and `mopm run` and `repl` pass no import directory; they gain the scratch `-I` only when a package has
   tables. Without a `--generated` for a table, the command refuses naming the table and the option (exit 1 for `build`,
   `run` and `repl`, exit 2 for `test`), and a `--generated` that names no table is refused too. With `--print-cmd` the
-  directories are checked and the commands printed, but nothing is written. `mopm test --list` compiles nothing and
-  needs no `--generated`. A project with no tables and no `--generated` has every command line unchanged. A person
+  directories are checked and the commands printed, but nothing is written. `mopm test --list` without `--check` compiles nothing and
+  needs no `--generated`; `--list --check` compiles, so it takes `--generated` and refuses without it (exit 2). A project with no tables and no `--generated` has every command line unchanged. A person
   without a build system runs the generator by hand and mopm compiles what it wrote; mopm still runs no generator.
 - `mopm lock`, `update`, `sync`, `add`, `remove`, `tree` and `metadata` parse the table (the manifest must parse) and
   ignore it; `pack` reads it for the digest (above). `link-plan` reads installed packages' `.mopm.json` and no

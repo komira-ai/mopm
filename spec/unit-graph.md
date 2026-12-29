@@ -38,7 +38,7 @@ So the Mojo version is part of what a unit is.
   `:<test file>` follows, relative to the workspace) or `bin` (then
   `:<binary name>`).
 - A graph is made for one **consumer Mojo version** `M`: `--mojo <M>`, or the
-  one version `mopm.toml` lists. Every unit id in it names `M`. The graph says
+  one version `mopm.toml` lists. Every `lib`, `test`, `bin` and `prebuilt` unit id in it names `M`; the ids of `native` and `generate` units do not. The graph says
   so in its top-level `mojo`.
 - The lock is `lock_version` 3 (`lock.md`). It holds,
   per package version, one artifact for each Mojo version it was published
@@ -63,7 +63,7 @@ So the Mojo version is part of what a unit is.
 
 Everything in the graph that names a package names it by its **full name**,
 `<namespace>/<name>` (`komira-ai/json`): the unit ids, a unit's `package`, the
-`package` of a native entry, `native:<full name>/<id>` and the root `package`.
+`package` of a native entry, `native:<full name>/<id>`, `generate:<full name>/<id>` and the root `package`.
 The part after the `/` is the package's **import name** (`json`): what Mojo code
 imports, the name of the library directory (`src/json`), of the `.mojoc`
 (`json.mojoc`, `lib/mojo/json.mojoc` in a conda package) and of the directory
@@ -441,7 +441,7 @@ runs a generator.
 
 ## The workspace
 
-Every path in the graph (`root`, the `path` of each source, the file named by a
+Every path in the graph (`root`, the `path` of each source, the `out` of a `generate` unit, the file named by a
 `test:` unit id) is relative to one directory, the **workspace**, and a path
 never contains `..`. By default the workspace is the directory `mopm plan` runs
 in, so every member is below the package: a path dependency written `../util`
@@ -618,7 +618,7 @@ Where a program runs (docs/design/build-settings.md). `mopm plan --unit-graph`
 writes the root package's `[build]` into the profile of each of its `bin` and
 `test` units, as written: `"runs_on": "machine", "host": "owned"`, or
 `"runs_on": "aws-lambda"` with no `host` off a machine. A `lib` unit never has
-them, and a package without `[build]` has neither, so its graph is format 6 and
+them, and a package without `[build]` and without `[generated]` has neither, so its graph is format 6 and
 its keys do not move. The profile is part of the unit's text, so the setting is
 part of a `bin` or `test` unit's `key`; a graph with it is format 7 (8 when it also has a `generate` unit).
 
