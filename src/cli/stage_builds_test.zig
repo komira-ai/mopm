@@ -709,3 +709,23 @@ test "a build staged against a published version whose artifacts are gone or unr
     const unreadable = try stage.check(a, stub.net(), st.api, "example/pkg_a", "1.0.0", staged.builds, manifest);
     try std.testing.expect(contains(unreadable.bad, "pkg_a.mojoc: IsDir"));
 }
+
+test "a member with a file below the out of a [generated] table stops the run, naming the member, the file and the table" {
+    var arena = st.arenaTest();
+    defer arena.deinit();
+    const a = arena.allocator();
+    var fx = try st.Fx.init(a);
+    defer fx.deinit();
+    try fx.member("pkg_a", "1.0.0", "");
+    const text = try fx.tmp.dir.readFileAlloc(a, "ws/src/pkg_a/mopm.toml", 1 << 16);
+    try fx.put("ws/src/pkg_a/mopm.toml", try std.fmt.allocPrint(a, "{s}\n[generated.protos]\ngenerator = \"protoc-gen-mojo 0.3.1\"\ninputs = [\"proto/*.proto\"]\nout = \"src/pkg_a/gen\"\n", .{text}));
+    try fx.put("ws/src/pkg_a/proto/greet.proto", "message Hi {}\n");
+    try fx.put("ws/src/pkg_a/src/pkg_a/__init__.mojo", "def f(): pass\n");
+    try fx.put("ws/src/pkg_a/src/pkg_a/gen/greet.mojo", "def hi(): pass\n");
+    var stub = st.newStub(a);
+    const r = try runWith(fx, &stub, try named(fx, "bad", &.{.{ "1.0.0", "art" }}));
+    try std.testing.expectEqual(@as(u8, 1), r.code);
+    try std.testing.expectEqualStrings("mopm: example/pkg_a: source digest: src/pkg_a/gen/greet.mojo is in the tree, but src/pkg_a/gen is the output of [generated.protos]; generated sources are not committed: delete it\n", r.err);
+    try std.testing.expect(!fx.exists("bad"));
+    try std.testing.expectEqual(@as(usize, 0), stub.asked.items.len);
+}

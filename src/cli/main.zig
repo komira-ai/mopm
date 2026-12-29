@@ -622,6 +622,7 @@ test {
     _ = @import("bare_name_test.zig");
     _ = @import("install_cmd_project_test.zig");
     _ = build_cmd;
+    _ = @import("generated_tree_test.zig");
 }
 
 test "planned commands are recognised, working ones are not planned" {
@@ -673,6 +674,29 @@ test "options: both spellings, any order" {
     try std.testing.expect(!x.print_cmd);
     try std.testing.expect(!x.os_given);
     try std.testing.expectEqual(mojo_cmd.Os.host(), x.os);
+}
+
+test "options: build, run and repl take --generated <full name>/<id>=<dir>, repeated, in both spellings; a malformed value is a usage error" {
+    var t = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer t.deinit();
+    const a = t.allocator();
+    try std.testing.expectEqual(@as(usize, 0), (try parseOk(a, .build, &.{})).generated.len);
+    for ([_]mojo_cmd.Tool{ .build, .run, .repl }) |tool| {
+        // `run` needs a program; build and repl take none here.
+        const file: []const []const u8 = if (tool == .run) &.{"m.mojo"} else &.{};
+        const o = try parseOk(a, tool, try std.mem.concat(a, []const u8, &.{ file, &.{ "--generated", "example/app/protos=gen/a", "--generated=example/proto/messages=gen/b" } }));
+        try std.testing.expectEqual(@as(usize, 2), o.generated.len);
+        try std.testing.expectEqualStrings("example/app/protos", o.generated[0].id);
+        try std.testing.expectEqualStrings("gen/a", o.generated[0].dir);
+        try std.testing.expectEqualStrings("example/proto/messages", o.generated[1].id);
+        try std.testing.expectEqualStrings("gen/b", o.generated[1].dir);
+        try parseUsage(a, tool, try std.mem.concat(a, []const u8, &.{ file, &.{ "--generated", "example/app/protos" } }));
+        try parseUsage(a, tool, try std.mem.concat(a, []const u8, &.{ file, &.{"--generated"} }));
+        try parseUsage(a, tool, try std.mem.concat(a, []const u8, &.{ file, &.{"--generated=example/app/protos="} }));
+    }
+    const with_file = try parseOk(a, .build, &.{ "m.mojo", "--generated", "example/app/protos=gen" });
+    try std.testing.expectEqualStrings("m.mojo", with_file.file.?);
+    try std.testing.expectEqual(@as(usize, 1), with_file.generated.len);
 }
 
 test "options: build with no program takes --out-dir in both spellings; repl takes --debugserver" {

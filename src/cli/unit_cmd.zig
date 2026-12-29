@@ -276,6 +276,28 @@ test "unit build and test take the unit, the graph, the output and the toolchain
     try std.testing.expect(parseArgs(&empty_host) == null);
 }
 
+test "--generated <id>=<dir> is repeatable and kept in order; a value without '=' or with an empty side is a usage error" {
+    var st = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer st.deinit();
+    const a = st.allocator();
+    const base = [_][]const u8{ "build", "--unit", "example/p@1.0.0#mojo1.0.0/lib", "--graph", "g.json", "--out", "o", "--toolchain", "t" };
+    try std.testing.expectEqual(@as(usize, 0), (try generatedOf(a, &base)).len);
+    const two = base ++ [_][]const u8{ "--generated", "generate:example/p/protos=gen/p", "--src", "w", "--generated", "generate:example/p/schema=gen/s=1" };
+    try std.testing.expect(parseArgs(&two) != null);
+    const got = try generatedOf(a, &two);
+    try std.testing.expectEqual(@as(usize, 2), got.len);
+    try std.testing.expectEqualStrings("generate:example/p/protos", got[0].id);
+    try std.testing.expectEqualStrings("gen/p", got[0].dir);
+    try std.testing.expectEqualStrings("generate:example/p/schema", got[1].id);
+    try std.testing.expectEqualStrings("gen/s=1", got[1].dir);
+    for ([_][]const u8{ "protos", "=gen", "protos=", "" }) |bad| {
+        const args = base ++ [_][]const u8{ "--generated", bad };
+        try std.testing.expect(parseArgs(&args) == null);
+    }
+    const dangling = base ++ [_][]const u8{"--generated"};
+    try std.testing.expect(parseArgs(&dangling) == null);
+}
+
 test "settingProblem: an unknown place or host, a host off a machine and a machine with no host are usage errors; a lone --host waits for the profile" {
     var st = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer st.deinit();
@@ -339,9 +361,12 @@ test "a unit graph of another format is refused with its message; this format is
     // 7: a graph whose units carry the build setting in their profiles.
     try std.testing.expect((try formatProblem(a, "g.json", core.unit_graph.format_setting)) == null);
     try std.testing.expect((try formatProblem(a, "g.json", 7)) == null);
-    try std.testing.expectEqualStrings("g.json is unit graph format 1; this mopm reads 6 and 7", (try formatProblem(a, "g.json", 1)).?);
-    try std.testing.expectEqualStrings("g.json is unit graph format 5; this mopm reads 6 and 7", (try formatProblem(a, "g.json", 5)).?);
-    try std.testing.expectEqualStrings("g.json is unit graph format 8; this mopm reads 6 and 7", (try formatProblem(a, "g.json", 8)).?);
+    // 8: a graph with generate units.
+    try std.testing.expect((try formatProblem(a, "g.json", core.unit_graph.format_generated)) == null);
+    try std.testing.expect((try formatProblem(a, "g.json", 8)) == null);
+    try std.testing.expectEqualStrings("g.json is unit graph format 1; this mopm reads 6, 7 and 8", (try formatProblem(a, "g.json", 1)).?);
+    try std.testing.expectEqualStrings("g.json is unit graph format 5; this mopm reads 6, 7 and 8", (try formatProblem(a, "g.json", 5)).?);
+    try std.testing.expectEqualStrings("g.json is unit graph format 9; this mopm reads 6, 7 and 8", (try formatProblem(a, "g.json", 9)).?);
 
     var with_loads = core.unit_graph.Unit{ .id = "example/p@1.0.0#mojo1.0.0/test:tests/test_p.mojo", .package = "example/p", .import = "p", .version = "1.0.0", .kind = "test" };
     try std.testing.expect((try testLoadsProblem(a, with_loads)) == null);
@@ -367,12 +392,16 @@ test "a unit graph of another format is refused with its message; this format is
     try std.testing.expectEqual(exit_refused, try run(a, new, null));
     try tmp.dir.writeFile("seven.json", try std.mem.replaceOwned(u8, a, no_units, "@F@", "7"));
     try tmp.dir.writeFile("eight.json", try std.mem.replaceOwned(u8, a, no_units, "@F@", "8"));
+    try tmp.dir.writeFile("nine.json", try std.mem.replaceOwned(u8, a, no_units, "@F@", "9"));
     var seven = base;
     seven.graph = try std.fs.path.join(a, &.{ root, "seven.json" });
     try std.testing.expectEqual(exit_refused, try run(a, seven, null));
     var eight = base;
     eight.graph = try std.fs.path.join(a, &.{ root, "eight.json" });
-    try std.testing.expectEqual(@as(u8, 1), try run(a, eight, null));
+    try std.testing.expectEqual(exit_refused, try run(a, eight, null));
+    var nine = base;
+    nine.graph = try std.fs.path.join(a, &.{ root, "nine.json" });
+    try std.testing.expectEqual(@as(u8, 1), try run(a, nine, null));
     // A unit that is there is checked before anything runs: the toolchain directory is missing, so it is refused (4).
     var one = base;
     one.graph = try std.fs.path.join(a, &.{ root, "one.json" });

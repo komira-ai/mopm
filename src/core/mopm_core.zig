@@ -94,6 +94,7 @@ test {
     _ = @import("build_setting.zig");
     _ = @import("setting_reads.zig");
     _ = @import("source_digest.zig");
+    _ = @import("source_digest_generated_test.zig");
     _ = @import("resolve.zig");
     _ = @import("lock.zig");
     _ = @import("lock_test.zig");
@@ -116,7 +117,9 @@ test {
     _ = @import("natives_libs.zig");
     _ = @import("native_link.zig");
     _ = @import("native_files.zig");
+    _ = @import("generated_test.zig");
     _ = @import("unit_graph.zig");
+    _ = @import("unit_graph_generated_test.zig");
     _ = @import("unit_graph_platform_test.zig");
     _ = @import("unit_graph_versions_test.zig");
     _ = @import("unit_graph_loads_test.zig");
@@ -131,6 +134,7 @@ test {
     _ = @import("lock_libs_test.zig");
     _ = @import("system_libs.zig");
     _ = @import("unit_run.zig");
+    _ = @import("unit_run_generated_test.zig");
     _ = @import("unit_run_setting_test.zig");
     _ = @import("target_cpu.zig");
     _ = @import("debugserver.zig");

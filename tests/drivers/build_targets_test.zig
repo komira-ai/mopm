@@ -20,6 +20,10 @@
 //!   7. The build setting: `[build]` of mopm.toml gives the program's `mojo build` `-D MOPM_RUNS_ON` and `-D MOPM_HOST` as its
 //!      first flags and the library's `mojo precompile` none; `--runs-on` replaces both keys; a refused setting (a `--host`
 //!      the place does not take, a place that runs Linux programs built for macOS) ends 1 before any compiler runs.
+//!   8. Generated sources (`[generated.<id>]`, docs/design/generated-sources.md): `mopm build`, `mopm build <file>`, `mopm
+//!      run`, `mopm repl` and `mopm test` without `--generated` are refused before any compiler runs, naming the table and the
+//!      option; with it, the library is compiled from its copy in `.mopm/generated` (precompiled from there, and its parent
+//!      the first `-I`), and `--print-cmd` writes nothing. The program built from the copy prints what the output makes.
 //!
 //! Two tiers run this file (BUCK): `build_targets` (pull requests) stands in for the Mojo compiler
 //! (tests/drivers/fake_toolchain.zig), which logs every command line, so it checks what mopm asked the compiler for and
@@ -102,6 +106,28 @@ const manifest_with_build =
     \\host = "owned"
     \\
 ;
+
+/// A package whose library is a hand-written `__init__.mojo` and the output of a generator below `src/genapp/gen`.
+const manifest_generated =
+    \\[package]
+    \\name = "example/genapp"
+    \\version = "0.1.0"
+    \\
+    \\[toolchain]
+    \\mojo = "1.0.0"
+    \\
+    \\[targets]
+    \\lib = { path = "src/genapp" }
+    \\bins = [{ name = "genapp", path = "src/main.mojo" }]
+    \\
+    \\[generated.protos]
+    \\generator = "fixture-gen 1"
+    \\inputs = ["schema.txt"]
+    \\out = "src/genapp/gen"
+    \\
+;
+
+const generated_prints = "hello, generated!\n";
 
 /// A library source that reads the build setting in a function body, at line 4.
 const setting_source =
@@ -367,4 +393,92 @@ fn run(a: Allocator, rep: *h.Report) !void {
         !r.signaled and r.code == 1 and h.contains(r.text, "mopm build: mopm.toml: [build] runs-on = \"cloud-run\": Cloud Run runs Linux programs; build this on Linux (linux-64 or linux-aarch64)"),
         try h.fmt(a, "exit {d}: {s}", .{ r.code, r.text }),
     );
+
+    try generatedSources(&c, &env, root, prefix, env_real, work);
+}
+
+/// 8. A package with generated sources, built from the copy `.mopm/generated/example/genapp/genapp`.
+fn generatedSources(c: *Ctx, env: *std.process.EnvMap, root: []const u8, prefix: []const u8, env_real: []const u8, work: []const u8) !void {
+    const a = c.a;
+    const rep = c.rep;
+    const cwd = std.fs.cwd();
+    const gen = try h.join(a, &.{ root, "genapp" });
+    try h.writeFile(try h.join(a, &.{ gen, "mopm.toml" }), manifest_generated);
+    try h.writeFile(try h.join(a, &.{ gen, "schema.txt" }), "greeting: hello, generated!\n");
+    try h.writeFile(try h.join(a, &.{ gen, "src/genapp/__init__.mojo" }), "from .gen.greeting import greeting\n");
+    try h.writeFile(try h.join(a, &.{ gen, "src/main.mojo" }), "from genapp import greeting\n\ndef main():\n    print(greeting())\n");
+    try h.writeFile(try h.join(a, &.{ gen, "examples/hello.mojo" }), "from genapp import greeting\n\ndef main():\n    print(greeting())\n");
+    try h.writeFile(try h.join(a, &.{ gen, "tests/test_greeting.mojo" }), "from genapp import greeting\nfrom std.testing import assert_equal\n\ndef test_greeting():\n    assert_equal(greeting(), \"hello, generated!\")\n");
+    // What the generator wrote, outside the tree.
+    const out = try h.join(a, &.{ work, "genapp_out" });
+    try h.writeFile(try h.join(a, &.{ out, "__init__.mojo" }), "\n");
+    try h.writeFile(try h.join(a, &.{ out, "greeting.mojo" }), "def greeting() -> String:\n    return \"hello, generated!\"\n");
+    const flag = try h.fmt(a, "example/genapp/protos={s}", .{out});
+    const missing = "example/genapp: [generated.protos] is the output of a generator, which mopm does not run; run it and pass --generated example/genapp/protos=<dir>";
+    const copy_dir = ".mopm/generated/example/genapp";
+    const log = try h.join(a, &.{ work, "generated.log" });
+    if (c.stand_in != null) try env.put("FAKE_TOOLCHAIN_LOG", log);
+
+    // Without --generated: each command is refused before any compiler runs.
+    const refusals = [_]struct { args: []const []const u8, code: u8, what: []const u8 }{
+        .{ .args = &.{ "build", "--prefix", prefix }, .code = 1, .what = "mopm build" },
+        .{ .args = &.{ "build", "examples/hello.mojo", "-o", "hello", "--prefix", prefix }, .code = 1, .what = "mopm build <file>" },
+        .{ .args = &.{ "run", "src/main.mojo", "--prefix", prefix }, .code = 1, .what = "mopm run" },
+        .{ .args = &.{ "repl", "--print-cmd", "--prefix", prefix }, .code = 1, .what = "mopm repl" },
+        .{ .args = &.{ "test", "--prefix", prefix }, .code = 2, .what = "mopm test" },
+    };
+    for (refusals) |one| {
+        const r = try c.mopmRun(env, gen, one.args);
+        const tool = one.args[0];
+        rep.check(
+            try h.fmt(a, "generated: {s} without --generated ends {d}, naming the table and the option", .{ one.what, one.code }),
+            !r.signaled and r.code == one.code and h.contains(r.text, try h.fmt(a, "mopm {s}: {s}", .{ tool, missing })),
+            try h.fmt(a, "exit {d}: {s}", .{ r.code, r.text }),
+        );
+    }
+    rep.check("generated: and no compiler ran, and nothing was written", !Ctx.exists(log) and !Ctx.exists(try h.join(a, &.{ gen, ".mopm" })) and !Ctx.exists(try h.join(a, &.{ gen, "target" })), "a compiler log, .mopm/ or target/ exists");
+
+    // --print-cmd with --generated: the copy's command lines, and nothing written.
+    var r = try c.mopmRun(env, gen, &.{ "build", "--print-cmd", "--prefix", prefix, "--generated", flag });
+    const want_lib = try h.fmt(a, "{s}/bin/mojo precompile -I {s} {s}/genapp -o target/build/genapp.mojoc", .{ env_real, copy_dir, copy_dir });
+    const want_bin = try h.fmt(a, "{s}/bin/mojo build -I {s} -I src -Xlinker -rpath -Xlinker {s}/lib -o target/build/genapp src/main.mojo", .{ env_real, copy_dir, env_real });
+    rep.check("generated: build --print-cmd precompiles the copy, and the program's first -I is the copy's parent", !r.signaled and r.code == 0 and h.contains(r.text, want_lib) and h.contains(r.text, want_bin), r.text);
+    rep.check("generated: build --print-cmd writes nothing", !Ctx.exists(try h.join(a, &.{ gen, ".mopm" })) and !Ctx.exists(try h.join(a, &.{ gen, "target" })), ".mopm/ or target/ exists");
+    r = try c.mopmRun(env, gen, &.{ "run", "src/main.mojo", "--print-cmd", "--prefix", prefix, "--generated", flag });
+    rep.check("generated: run --print-cmd gives the copy's parent as -I", !r.signaled and r.code == 0 and h.contains(r.text, try h.fmt(a, "{s}/bin/mojo run -I {s} src/main.mojo", .{ env_real, copy_dir })), r.text);
+    r = try c.mopmRun(env, gen, &.{ "repl", "--print-cmd", "--prefix", prefix, "--generated", flag });
+    rep.check("generated: repl --print-cmd gives the copy's parent as -I", !r.signaled and r.code == 0 and h.contains(r.text, try h.fmt(a, "{s}/bin/mojo repl -I {s}", .{ env_real, copy_dir })), r.text);
+    r = try c.mopmRun(env, gen, &.{ "build", "--print-cmd", "--prefix", prefix, "--generated", flag, "--generated", "example/genapp/schema=x" });
+    rep.check("generated: a --generated that names no table ends 1", !r.signaled and r.code == 1 and h.contains(r.text, "mopm build: --generated example/genapp/schema: no [generated] table of this package or its path dependencies is example/genapp/schema"), try h.fmt(a, "exit {d}: {s}", .{ r.code, r.text }));
+
+    // mopm build: the library from the copy, and a program that prints what the output makes.
+    r = try c.mopmRun(env, gen, &.{ "build", "--prefix", prefix, "--generated", flag });
+    try c.must("generated: mopm build --generated", r);
+    rep.check("generated: the copy holds the hand-written file and the output below its out", Ctx.size(try h.join(a, &.{ gen, copy_dir, "genapp/__init__.mojo" })) > 0 and Ctx.size(try h.join(a, &.{ gen, copy_dir, "genapp/gen/greeting.mojo" })) > 0, "missing");
+    rep.check("generated: the tree is unchanged: no output below the out", !Ctx.exists(try h.join(a, &.{ gen, "src/genapp/gen" })), "src/genapp/gen exists");
+    try c.runProgram("generated: target/build/genapp", try h.join(a, &.{ gen, "target/build/genapp" }), generated_prints);
+    if (c.stand_in != null) {
+        const logged = try h.readFile(a, log);
+        rep.check("generated: the compiler was asked for the copy's library and the program, as printed", h.contains(logged, want_lib) and h.contains(logged, want_bin), logged);
+    }
+
+    // mopm build <file>: the copy's parent first.
+    try cwd.makePath(try h.join(a, &.{ gen, "out" }));
+    r = try c.mopmRun(env, gen, &.{ "build", "examples/hello.mojo", "-o", "out/hello", "--prefix", prefix, "--generated", flag });
+    try c.must("generated: mopm build examples/hello.mojo --generated", r);
+    try c.runProgram("generated: out/hello", try h.join(a, &.{ gen, "out/hello" }), generated_prints);
+    if (c.stand_in != null) {
+        const logged = try h.readFile(a, log);
+        rep.check("generated: a program built by file gets the copy's parent as its first -I", h.contains(logged, try h.fmt(a, "{s}/bin/mojo build -I {s} -Xlinker -rpath -Xlinker {s}/lib -o out/hello examples/hello.mojo", .{ env_real, copy_dir, env_real })), logged);
+    }
+
+    // mopm test: the test file is compiled with the copy's parent as an import directory. The stand-in's program is no
+    // test harness, so that tier checks the command line; the real Mojo's test passes.
+    r = try c.mopmRun(env, gen, &.{ "test", "--prefix", prefix, "--generated", flag });
+    if (c.stand_in != null) {
+        const logged = try h.readFile(a, log);
+        rep.check("generated: mopm test compiles the test with -I for the copy's parent", h.contains(logged, try h.fmt(a, "-I {s} -I ./src", .{copy_dir})) or h.contains(logged, try h.fmt(a, "-I {s} -I src", .{copy_dir})), logged);
+    } else {
+        rep.check("generated: mopm test --generated passes with the real Mojo", !r.signaled and r.code == 0, try h.fmt(a, "exit {d}: {s}", .{ r.code, r.text }));
+    }
 }

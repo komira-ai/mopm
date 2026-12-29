@@ -1,0 +1,8 @@
+[package]
+name = "example/app"
+version = "0.1.0"
+
+[generated.protos]
+generator = "protoc-gen-mojo 0.3.1"
+inputs = []
+out = "src/app/gen"

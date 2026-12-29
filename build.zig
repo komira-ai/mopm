@@ -153,6 +153,21 @@ pub fn build(b: *std.Build) void {
     compat_namespaces.root_module.addImport("prev_v0_0_108", prev_v0_0_108);
     test_step.dependOn(&b.addRunArtifact(compat_namespaces).step);
 
+    // The cross-version test of generated sources (docs/design/generated-sources.md, "Older and newer readers"): the core readers of
+    // the previous release (v0.0.172, vendored under tests/compat/v0.0.172) against this code, in one process; the farm runs the
+    // same file as //:compat_generated.
+    const prev_v0_0_172 = b.createModule(.{
+        .root_source_file = b.path("tests/compat/prev_v0_0_172.zig"),
+    });
+    const compat_generated = b.addTest(.{
+        .root_source_file = b.path("tests/drivers/compat_generated_test.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    compat_generated.root_module.addImport("mopm_core", core);
+    compat_generated.root_module.addImport("prev_v0_0_172", prev_v0_0_172);
+    test_step.dependOn(&b.addRunArtifact(compat_generated).step);
+
     // The previous command line's readers (main before versions had several builds, vendored under tests/compat/pre_builds) against
     // what this release writes: a line and an answer with `builds`, a package file with `source_sha256`; the farm runs the same
     // file as //:compat_pre_builds.

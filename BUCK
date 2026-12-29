@@ -113,7 +113,7 @@ zig_exe(
     src = "src/cli/main.zig",
     imports = _CLI_SRCS,
     deps = [":mopm_core", ":build_options"],
-    unit_tests = [":cli_test", ":compat_namespaces", ":compat_pre_builds"],
+    unit_tests = [":cli_test", ":compat_generated", ":compat_namespaces", ":compat_pre_builds"],
     visibility = ["PUBLIC"],
     **_TOOLS
 )
@@ -461,6 +461,24 @@ zig_test(
     imports = ["tests/drivers/inproc_world.zig"],
     deps = [":mopm_core", ":fake_fixture", ":prev_v0_0_108"],
     data = _COMPAT_NS_DATA,
+    **_TOOLS
+)
+
+# The previous release before generated sources (v0.0.172) against this code, for "Older and newer readers" in
+# docs/design/generated-sources.md: its core readers, vendored byte for byte under tests/compat/v0.0.172 (README.md there; SHA256SUMS
+# pins every file, and the test checks it). The vendored core imports only its own files, so it builds as one module, which
+# `zig build test` builds too. Welded into :mopm: a CLI that misreads, or is misread by, the previous release is not built.
+zig_module(
+    name = "prev_v0_0_172",
+    src = "tests/compat/prev_v0_0_172.zig",
+    imports = glob(["tests/compat/v0.0.172/core/**"]),
+)
+
+zig_test(
+    name = "compat_generated",
+    src = "tests/drivers/compat_generated_test.zig",
+    deps = [":mopm_core", ":prev_v0_0_172"],
+    data = {f: f for f in glob(["tests/compat/v0.0.172/**"])},
     **_TOOLS
 )
 
@@ -849,10 +867,12 @@ zig_test(  # buck-only: tools/build_parity.zig reads build.zig and this file
         "registry/fake/groups_test.zig",
         "tests/drivers/group_e2e.zig",
         "tests/drivers/signin_e2e.zig",
+        "tests/drivers/compat_generated_test.zig",
         "tests/drivers/compat_namespaces_test.zig",
         "tests/drivers/compat_pre_builds_test.zig",
         "tests/drivers/registry_client_lint_test.zig",
         "tests/compat/prev_v0_0_108.zig",
+        "tests/compat/prev_v0_0_172.zig",
         "tests/compat/prev_pre_builds.zig",
     ],
     **_TOOLS
@@ -1221,6 +1241,20 @@ zig_test(  # buck-only: the same walk with a stand-in compiler (tests/drivers/fa
         "FAKE_TOOLCHAIN": ":fake-toolchain",
     },
     data = ["tests/e2e/pathdep"],
+    **_TOOLS
+)
+
+zig_test(  # buck-only: a package with [generated.<id>] from mopm lock and mopm plan (format 8, exit 4 for a committed output) to mopm unit build --generated, with a stand-in compiler; it runs on every pull request
+    name = "generated_unit",
+    src = "tests/drivers/generated_unit_test.zig",
+    imports = ["tests/drivers/harness.zig", "tests/drivers/mojo_env.zig"],
+    exec_tools = {
+        "CC_SHIM": ":zigcc",
+        "ZIG_DIR": "buildrules//rules/pins:zig",
+        "MOPM": ":mopm",
+        "FAKE_TOOLCHAIN": ":fake-toolchain",
+        "MOJO_COMPILE_SHIM": ":mojo-compile-shim",
+    },
     **_TOOLS
 )
 
